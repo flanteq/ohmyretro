@@ -1,0 +1,21 @@
+<!-- Interface -->
+<div class="card">
+  <div class="card-header fw-semibold">
+    {{ t.ui.labels.interfaceSettings }}
+  </div>
+
+  <div class="card-body">
+    <div class="input-group">
+      <span class="input-group-text">{{ t.ui.tips.language }}</span>
+      <select class="form-select" data-action="switchLanguage">
+      {{#each languages}}
+        <option value="{{code}}"
+          {{#if (eq ../lang code)}}selected{{/if}}
+        >
+        {{flag}} {{name}}
+        </option>
+      {{/each}}
+      </select>
+    </div>
+  </div>
+</div>

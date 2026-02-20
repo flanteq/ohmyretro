@@ -1,0 +1,17 @@
+<section class="mb-3" data-ui="tools-panel">
+  {{> sidebar/common/ui_blockheader icon='<i class="fa-solid fa-sliders"></i>' text=t.ui.sidebar.blocks.userControls}}
+  <div class="sidebar-block__content">
+    <div data-ui="autosort-controls" class="input-group input-group-sm">
+      <span class="input-group-text"><i class="fa-solid fa-arrow-down-short-wide"></i></span>
+      <span class="input-group-text form-control">{{ t.ui.tips.sortRule }}</span>
+      <input type="radio" class="btn-check" data-action="sortRuleChange" name="sort-rule" id="sort-by-time" autocomplete="off" value="time">
+      <label class="btn btn-outline-success" for="sort-by-time"><i class="fa-solid fa-clock"></i></label>
+      <input type="radio" class="btn-check" data-action="sortRuleChange" name="sort-rule" id="sort-by-likes" autocomplete="off" value="like">
+      <label class="btn btn-outline-success" for="sort-by-likes"><i class="fa-solid fa-thumbs-up"></i></label>
+      <input type="radio" class="btn-check" data-action="sortRuleChange" name="sort-rule" id="sort-by-comments" autocomplete="off" value="comments">
+      <label class="btn btn-outline-success" for="sort-by-comments"><i class="fa-solid fa-comment"></i></label>
+    </div>
+
+    <div data-ui="icebreakers" class="d-none"></div>
+  </div>
+</section>

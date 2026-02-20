@@ -1,0 +1,330 @@
+import { Inject, Injectable } from '@nestjs/common';
+import { Pool } from 'pg';
+import { AuthUser } from '../auth/auth.context';
+
+@Injectable()
+export class BoardsRepository {
+  constructor(
+    @Inject('PG_POOL') private pool: Pool
+  ) {}
+
+  async createBoard(
+    name: string,
+    is_guest: boolean,
+    expires_at: Date | null,
+    password_hash: string | null
+  ) {
+    const { rows } = await this.pool.query(
+      `
+      INSERT INTO boards (name, is_guest, expires_at, password_hash) VALUES ($1, $2, $3, $4) RETURNING *
+      `,
+      [name, is_guest, expires_at, password_hash]
+    );
+    return rows[0];
+  }
+
+  async addOwner(
+    boardId: string,
+    user: AuthUser
+  ) {
+    const { rows } = await this.pool.query(
+      `
+        INSERT INTO board_members(board_id, user_id, role) VALUES ($1, $2, $3) RETURNING *
+      `,
+      [boardId, user.sub, 'owner']
+    );
+    return rows[0];
+  }
+
+  async getBoardRoles(
+    boardId: string
+  ) {
+    const { rows } = await this.pool.query(
+      `
+        SELECT user_id, role FROM board_members WHERE board_id = $1
+      `,
+      [boardId]
+    );
+
+    return rows;
+  }
+
+  async getBoardsByUser(
+    user: AuthUser,
+    role: 'owner' | 'participant',
+    limit: number,
+    offset: number,
+  ) {
+    const { rows } = await this.pool.query(
+      `
+      WITH participant_boards AS (
+        SELECT DISTINCT b.id
+        FROM boards b
+        JOIN board_columns bc ON bc.board_id = b.id
+        JOIN column_cards cc ON cc.column_id = bc.id
+        LEFT JOIN card_comments com ON com.card_id = cc.id
+        LEFT JOIN card_likes cl ON cl.card_id = cc.id
+        WHERE
+          cc.author_id = $1
+          OR com.author_id = $1
+          OR cl.author_id = $1
+      ),
+      member_boards AS (
+        SELECT
+          bm.board_id,
+          bm.role
+        FROM board_members bm
+        WHERE bm.user_id = $1
+      ),
+      all_related_boards AS (
+        SELECT id FROM participant_boards
+        UNION
+        SELECT board_id FROM member_boards
+      ),
+      boards_with_role AS (
+        SELECT
+          b.*,
+          owner.id AS owner_id,
+          owner.name AS owner_name,
+          COUNT(DISTINCT bc.id) AS columns_count,
+          COUNT(DISTINCT cc.id) AS cards_count,
+          COALESCE(mb.role, 'participant') AS role
+
+        FROM all_related_boards arb
+        JOIN boards b ON b.id = arb.id
+        LEFT JOIN board_members owner_member
+          ON owner_member.board_id = b.id
+          AND owner_member.role = 'owner'
+        LEFT JOIN users owner
+          ON owner.id = owner_member.user_id
+        LEFT JOIN member_boards mb
+          ON mb.board_id = b.id
+
+        LEFT JOIN board_columns bc ON bc.board_id = b.id
+        LEFT JOIN column_cards cc ON cc.column_id = bc.id
+
+        GROUP BY b.id, owner.id, mb.role
+      )
+      SELECT *
+      FROM boards_with_role
+      WHERE role = $2
+      ORDER BY created_at DESC
+      LIMIT $3 OFFSET $4;
+      `,
+      [user.sub, role, limit, offset]
+    );
+
+    return rows;
+  }
+
+  async countBoardsByUser(
+    user: AuthUser
+  ) {
+    const { rows } = await this.pool.query(
+      `
+      WITH participant_boards AS (
+        SELECT DISTINCT b.id
+        FROM boards b
+        JOIN board_columns bc ON bc.board_id = b.id
+        JOIN column_cards cc ON cc.column_id = bc.id
+        LEFT JOIN card_comments com ON com.card_id = cc.id
+        LEFT JOIN card_likes cl ON cl.card_id = cc.id
+        WHERE
+          cc.author_id = $1
+          OR com.author_id = $1
+          OR cl.author_id = $1
+      ),
+      member_boards AS (
+        SELECT
+          bm.board_id,
+          bm.role
+        FROM board_members bm
+        WHERE bm.user_id = $1
+      ),
+      all_related_boards AS (
+        SELECT id FROM participant_boards
+        UNION
+        SELECT board_id FROM member_boards
+      )
+      SELECT
+        CASE
+          WHEN mb.role = 'owner' THEN 'owner'
+          ELSE 'participant'
+        END AS role,
+        COUNT(*)::int AS total
+      FROM all_related_boards arb
+      LEFT JOIN member_boards mb
+        ON mb.board_id = arb.id
+      GROUP BY role;
+      `,
+      [user.sub]
+    );
+
+    return {
+      owner: rows.find(r => r.role === 'owner')?.total ?? 0,
+      participant: rows.find(r => r.role === 'participant')?.total ?? 0,
+    };
+  }
+
+
+  async getAllUserBoards(
+    user: AuthUser
+  ) {
+    const { rows } = await this.pool.query(
+      `
+      SELECT DISTINCT b.id
+      FROM boards b
+      LEFT JOIN board_members bm
+        ON bm.board_id = b.id
+        AND bm.user_id = $1
+        AND bm.role = 'owner'
+      LEFT JOIN board_columns col ON col.board_id = b.id
+      LEFT JOIN column_cards c ON c.column_id = col.id
+      LEFT JOIN card_comments cc ON cc.card_id = c.id
+      LEFT JOIN card_likes cl ON cl.card_id = c.id
+      WHERE
+        bm.user_id IS NOT NULL
+        OR c.author_id = $1
+        OR cc.author_id = $1
+        OR cl.author_id = $1
+      `,
+      [user.sub]
+    );
+
+    return rows.map( r => r.id );
+  }
+
+  async deleteBoard(
+    boardId: string
+  ) {
+    const { rows } = await this.pool.query(
+      `
+      DELETE FROM boards WHERE id = $1 RETURNING *
+      `,
+      [boardId],
+    );
+    return rows[0];
+  }
+
+  async getBoardById(
+    boardId: string
+  ) {
+    const { rows } = await this.pool.query(
+      `
+      SELECT
+        b.*,
+        json_build_object(
+          'duration_minutes', t.duration_minutes,
+          'started_at', t.started_at,
+          'is_running', t.is_running
+        ) AS timer
+      FROM boards b
+      LEFT JOIN board_timer t ON t.board_id = b.id
+      WHERE b.id = $1
+      `,
+      [boardId],
+    );
+
+    if (!rows[0]) return null;
+
+    const result = {
+      ...rows[0],
+      timers: rows[0].timer ? rows[0].timer : []
+    };
+    delete result.timer;
+    return result;
+  }
+
+  async getBoardPassword(
+    boardId: string
+  ) {
+    const { rows } = await this.pool.query(
+      `SELECT password_hash FROM boards WHERE id = $1`,
+      [boardId]
+    );
+    return rows[0];
+  }
+
+  async deleteExpiredBoards(): Promise<number>{
+    const result = await this.pool.query(
+      `
+      DELETE FROM boards
+      WHERE is_guest = true
+        AND expires_at IS NOT NULL
+        AND expires_at < NOW()
+      `
+    );
+    return result.rowCount ?? 0;
+  }
+
+  async roleSet(
+    boardId: string,
+    userId: string,
+    role: string,
+    boardType: string
+  ) {
+    const ownerCheck = await this.pool.query(
+      `
+      SELECT 1
+      FROM board_members
+      WHERE board_id = $1 AND user_id = $2 AND role = 'owner'
+      `,
+      [boardId, userId]
+    );
+
+    if ((ownerCheck.rowCount ?? 0) > 0) {
+      throw new Error("ROLE_OWNER_IMMUTABLE");
+    }
+    if (boardType === "public") {
+      if (role === "participant") {
+        await this.pool.query(
+          `
+          DELETE FROM board_members
+          WHERE board_id = $1 AND user_id = $2
+          `,
+          [boardId, userId]
+        );
+        return { user_id: userId, role: "participant" };
+      }
+      await this.pool.query(
+        `
+        INSERT INTO board_members (board_id, user_id, role)
+        VALUES ($1, $2, $3)
+        ON CONFLICT (board_id, user_id)
+        DO UPDATE SET role = EXCLUDED.role
+        `,
+        [boardId, userId, role]
+      );
+      return { user_id: userId, role };
+    }
+    if (boardType === "protected") {
+      await this.pool.query(
+        `
+        INSERT INTO board_members (board_id, user_id, role)
+        VALUES ($1, $2, $3)
+        ON CONFLICT (board_id, user_id)
+        DO UPDATE SET role = EXCLUDED.role
+        `,
+        [boardId, userId, role]
+      );
+      return { user_id: userId, role };
+    }
+
+    throw new Error("BOARD_INVALID_TYPE");
+  }
+
+  async roleGet(
+    boardId: string,
+    userId: string,
+  ){
+    const { rows } = await this.pool.query(
+      `
+      SELECT role
+      FROM board_members
+      WHERE board_id = $1 AND user_id = $2
+      `,
+      [boardId, userId]
+    );
+    return rows[0];
+  }
+}

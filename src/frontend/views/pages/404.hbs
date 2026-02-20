@@ -1,0 +1,10 @@
+<main id="page-content" class="p-3 d-flex gap-3 w-100 bg-body border border-secondary-subtle shadow rounded-4">
+  <div class="container text-center">
+    <p class="display-1">404</p>
+    <p class="lead">{{#if message}}{{{message}}}{{else}}{{ t.ui.labels.notFound }}{{/if}}</p>
+    {{#if path}}
+      <p class="text-muted small">{{t.ui.tips.requestedPage}}: {{path}}</p>
+    {{/if}}
+    <a href="/myboards" class="btn btn-sm btn-primary">{{ t.ui.buttons.toMyBoards }}</a>
+  </div>
+</main>

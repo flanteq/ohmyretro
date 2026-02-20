@@ -1,0 +1,40 @@
+<div class="modal fade" id="cropModal" tabindex="-1" data-ui="cropper-modal">
+  <div class="modal-dialog modal-dialog-centered modal-lg">
+    <div class="modal-content">
+      <div class="modal-header">
+        <h5 class="modal-title">{{ t.ui.modals.avatar.title }}</h5>
+        <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+      </div>
+      <div class="modal-body text-center p-0">
+        <img class="img-fluid" data-ui="cropper-preview">
+      </div>
+      <div class="modal-footer">
+        <button class="btn btn-secondary" data-bs-dismiss="modal">{{ t.ui.buttons.cancel }}</button>
+        <button class="btn btn-primary" data-action="uploadAvatar">{{ t.ui.buttons.save }}</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Profile -->
+<div class="card mb-4">
+  <div class="card-header fw-semibold">
+    {{ t.ui.labels.profile }}
+  </div>
+
+  <div class="card-body">
+    <div class="d-flex align-items-center gap-4 flex-wrap">
+      <!-- Avatar preview -->
+      <div class="img-thumbnail flex-shrink-0" data-ui="avatar-preview"></div>
+      <!-- Avatar controls -->
+      <div class="flex-grow-1">
+        <div class="input-group">
+          <span class="input-group-text">{{ t.ui.labels.avatar }}</span>
+          <input class="form-control" type="file" name="avatar" data-action="selectAvatar" accept="image/png, image/jpeg">
+          <button class="btn btn-outline-danger" data-action="deleteAvatar">{{ t.ui.buttons.orDelete }}</button>
+        </div>
+        <div class="form-text">{{ t.ui.tips.avatarSize }}</div>
+      </div>
+    </div>
+  </div>
+</div>

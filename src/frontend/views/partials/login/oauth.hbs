@@ -1,0 +1,11 @@
+<div class="text-center text-secondary small my-3">
+  {{ t.ui.tips.orLoginOauth }}
+</div>
+<div class="d-flex justify-content-center gap-2 mb-4">
+  {{#if googleOAuthEnabled}}
+    <a href="/api/auth/google{{#if redirect}}?redirect={{redirect}}{{/if}}" class="btn btn-outline-secondary btn-sm"><i class="fa-brands fa-google"></i></a>
+  {{/if}}
+  {{#if githubOAuthEnabled}}
+    <a href="/api/auth/github{{#if redirect}}?redirect={{redirect}}{{/if}}" class="btn btn-outline-secondary btn-sm"><i class="fa-brands fa-github"></i></a>
+  {{/if}}
+</div>

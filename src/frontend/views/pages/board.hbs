@@ -1,0 +1,8 @@
+<main id="page-content" class="d-flex card-group w-100 bg-body border border-secondary-subtle shadow rounded-4" data-board-id="{{board.id}}">
+{{#if needAuth}}
+{{> board/auth}}
+{{/if}}
+</main>
+<script>
+  window.BOARD_POLICY = {{{policyJson}}};
+</script>

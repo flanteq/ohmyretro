@@ -1,0 +1,8 @@
+services:
+  ohmyretro:
+    build: .
+    container_name: ohmyretro
+    ports:
+      - "3000:3000"
+    env_file:
+      - .env

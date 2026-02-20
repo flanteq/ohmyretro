@@ -1,0 +1,95 @@
+class MyBoardsController {
+  constructor( { auth, ui } ) {
+    this.auth = auth;
+    this.ui = ui;
+    this.state = null;
+    this.ui.pagination = {};
+  }
+
+  init() {
+    this.fetchBoards();
+  }
+
+  destroy(){
+  }
+
+  async boardCreate( data, { form } ) {
+    try {
+      const result = await fetch('/api/boards', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify(data)
+      });
+      const payload = await result.json();
+      if ( !result.ok ) throw payload;
+      window.location.href = `/board/${payload.boardId}`;
+    } catch(error) {
+      uiEvents._emit('error', error.message );
+    }
+  }
+
+  async boardDelete( { boardId } ){
+    try {
+      const result = await fetch(`/api/boards/${boardId}`, {
+        method: 'DELETE',
+      });
+      const payload = await result.json();
+      if( !result.ok ) throw payload;
+      const boardElement = new MyBoardView( { id: boardId } );
+      if( boardElement.find() ) boardElement.delete();
+      uiEvents._emit( 'success', payload.message );
+      this.fetchBoards();
+    } catch( error ){
+      uiEvents._emit( 'error', error );
+    }
+  }
+
+  async fetchBoards( params ) {
+    const data = await this.loadBoards(params);
+    this.state = data;
+    this.renderColumns();
+  }
+
+  async loadBoards({ ownerPage, participantPage } = {}){
+    const toOwnerPage = ownerPage || this.ui.pagination.owner;
+    const toParticipantPage = participantPage || this.ui.pagination.participant;
+    try{
+      const result = await fetch(`/api/boards/my?ownerPage=${toOwnerPage}&participantPage=${toParticipantPage}`, {
+        headers: {
+          'Content-Type': 'application/json',
+        }
+      });
+      const payload = await result.json();
+      if (!result.ok) throw payload;
+      return payload;
+    } catch (error) {
+      uiEvents._emit( 'error', error );
+    }
+  }
+
+  renderColumns(){
+    this.state.columns.forEach(column => {
+      column.name = t(`onPage.myboards.columns.${column.id}`);
+      const columnElement = new ColumnView( column );
+      this.ui.pagination[column.id] = column.pagination.page;
+      if( !columnElement.find() ){
+        this.ui.elements.root.appendChild( columnElement.render({
+          footerRenderer: () => columnElement.renderFooterPagination()
+        }));
+        columnElement.ui.content.classList.replace('grid-1', 'grid-2');
+      } else {
+        columnElement.ui.content.replaceChildren();
+        if( columnElement.ui.footer )
+          columnElement.redrawPagination()
+      }
+      columnElement.state.boards.forEach(board => {
+        const myBoard = new MyBoardView( board );
+        columnElement.ui.content.appendChild( myBoard.render({
+          client: this.auth.id
+        }));
+      });
+    });
+  }
+}

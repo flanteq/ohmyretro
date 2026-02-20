@@ -1,0 +1,255 @@
+{
+    "ui": {
+        "buttons": {
+            "cancel": "Cancel",
+            "createBoard": "Create",
+            "joinBoard": "Join",
+            "loginGuest": "Enter",
+            "loginLdap": "Login via LDAP",
+            "orDelete": "... or delete",
+            "refreshBoards": "Refresh",
+            "save": "Save",
+            "send": "Send",
+            "toMyBoards": "To my boards"
+        },
+        "notes": {
+            "appDescription": "Team retrospectives. Together. In real time.",
+            "guestBoards": "Boards created by guests will be deleted in 7 days after creation.",
+            "emptySidebar1": "Nothing important.",
+            "emptySidebar2": "You can focus on the page's content.",
+            "passwordProtection": "If board password is set, users can join board only after entering correct password"
+        },
+        "userDropdown": {
+            "myBoards": "My boards",
+            "profile": "Profile",
+            "signOut": "Sign out",
+            "theme": "Theme"
+        },
+        "sidebar": {
+            "blocks": {
+                "timer": "Timer",
+                "ownerControls": "Manage",
+                "userControls": "Tools",
+                "userlist": "Users",
+                "newBoard": "New board",
+                "refreshBoards": "Refresh board"
+            }
+        },
+        "placeholders": {
+            "boardName": "Board name",
+            "columnName": "Column name",
+            "name": "Your name",
+            "newCard": "New card",
+            "newComment": "New comment",
+            "optional": "Optional",
+            "password": "Password",
+            "username": "Username"
+        },
+        "tabs": {
+            "loginGuest": "Quick join",
+            "loginLdap": "LDAP Auth"
+        },
+        "timer": {
+            "over": "Time is over!",
+            "stopped": "Stopped"
+        },
+        "tips": {
+            "avatarSize": "PNG / JPG, recommended size 256×256",
+            "icebreaker": "Icebreaker",
+            "language": "Language",
+            "name": "Name",
+            "orLoginOauth": "Or continue with",
+            "requestedPage": "Requested page",
+            "sortRule": "Autosort rule"
+        },
+        "roles": {
+            "picker": "Set role for ###USER###",
+            "owner": "Owner",
+            "moderator": "Moderator",
+            "participant": "Participant",
+            "readonly": "Read only"
+        },
+        "modals": {
+            "avatar": {
+                "title": "Image cropping"
+            }
+        },
+        "labels": {
+            "profile": "Profile",
+            "avatar": "Avatar",
+            "interfaceSettings": "Interface settings",
+            "notFound": "Page not found"
+        }
+    },
+    "pages": {
+        "myboards": "My boards",
+        "profile": "Profile"
+    },
+    "onPage": {
+        "myboards": {
+            "columns": {
+                "owner": "My boards",
+                "participant": "Boards with my participation"
+            },
+            "defaultBoards": {
+                "col1": "Went well",
+                "col2": "To improve",
+                "col3": "Action items"
+            },
+            "table": {
+                "cards": "Cards",
+                "created": "Created at",
+                "expires": "Expires at",
+                "layout": "Layout",
+                "owner": "Owner",
+                "role": "Role",
+                "type": "Board type"
+            },
+            "boardTypes": {
+                "public" : "Public",
+                "protected": "Protected with password"
+            }
+        },
+        "board": {
+            "enterPassword": "Enter board password",
+            "passwordTip1": "This board is protected. Put board password to join",
+            "passwordTip2": "This action is required only once, in the future you can connect to the board without putting password"
+        }
+    },
+    "errors": {
+        "ACCESS_DENIED": "Access denied",
+        "AUTH_UNAUTHORIZED": "Unauthorized",
+        "AVATAR_FILETYPE_ALLOWED": "Only PNG allowed for using as avatar image ",
+        "AVATAR_NO_FILE": "File not provided",
+        "BOARD_DELETE_FORBIDDEN": "Only board owner can delete board",
+        "BOARD_EMPTY_NAME": "Board name should be specified",
+        "BOARD_INVALID_PASSWORD": "Invalid password",
+        "BOARD_INVALID_TYPE": "Invalid board type",
+        "BOARD_JOIN_FORBIDDEN": "You cannot join this board",
+        "BOARD_NOT_ALL_COLUMN_NAMES": "All selected column names should be specified",
+        "BOARD_NOT_FOUND": "Board not found",
+        "BOARD_TOO_LESS_COLUMNS": "Board should contain at least 2 columns",
+        "CARD_CREATE_FORBIDDEN": "You can't create cards on this board. Check your role; it might be read-only.",
+        "CARD_DELETE_FORBIDDEN": "You can't delete this card. Only card authors and board owner/moderators can delete cards. Read-only users also can't delete cards even it's their",
+        "CARD_EMPTY_TEXT": "Card should contain text description",
+        "CARD_LIKE_FORBIDDEN": "You can't like cards",
+        "CARD_MOVE_FORBIDDEN": "You can't move this card. Check your role; it might be read-only.",
+        "CARD_NOT_FOUND": "Card not found",
+        "COMMENT_CHILD_CARD": "Can't comment child cards",
+        "COMMENT_CREATE_FORBIDDEN": "You can't leave comments on this board. Check your role; it might be read-only.",
+        "COMMENT_DELETE_FORBIDDEN": "You can't delete this comment. Only comment authors and board owner/moderators can delete comments. Read-only users also can't delete comments even it's their",
+        "COMMENT_EMPTY_TEXT": "Comment should contain text description",
+        "COMMENT_NOT_FOUND": "Comment not found",
+        "GUESTS_FORBIDDEN": "This function is forbidden for guest users",
+        "HTTP_400": "Bad request",
+        "HTTP_401": "Unauthorized",
+        "INVALID_PASSWORD": "Invalid password",
+        "ICEBREAKER_RENEW_FORBIDDEN": "Only board owner/moderators can renew icebreakers",
+        "LIKE_CHILD_CARD": "Can't like child cards",
+        "ROLE_OWNER_IMMUTABLE": "Owner's role is immutable, it cannot be changed",
+        "ROLE_SET_FORBIDDEN": "Only board owner/moderators can change user roles",
+        "ROLE_SET_MODERATOR_DENIED": "Only board owner can set moderator role",
+        "TIMER_CONTROL_FORBIDDEN": "Only board owner/moderators can control timer",
+        "USERNAME_EMPTY": "Username should be specified"
+    },
+    "messages": {
+        "BOARD_DELETED": "Board deleted",
+        "BOARD_DELETED_NOTIFY": "This board deleted by owner. Page will be reloaded"
+    },
+    "icebreakers": {
+        "fun_movie": "If your week was a movie, what would its title be?",
+        "fun_superpower": "What superpower would help you most at work?",
+        "fun_pet": "If your pet could talk, what would it complain about today?",
+        "fun_snack": "Which snack perfectly describes your mood right now?",
+        "fun_dream_job": "If you could do any job for a day, what would it be?",
+        "fun_comic": "What superhero would best represent your current energy level?",
+        "fun_instrument": "Which musical instrument matches your current focus and vibe?",
+        "fun_travel": "If you could teleport anywhere this afternoon, where would it be?",
+        "fun_movie_night": "What movie perfectly describes how your day is going?",
+        "fun_emoji": "Which emoji sums up your current mood at work?",
+        "fun_gadget": "If you had a gadget for your daily tasks, what would it do?",
+        "fun_cartoon": "Which cartoon character matches your attitude today?",
+        "fun_magic": "If you could magically fix one thing today, what would it be?",
+        "fun_game": "If your life was a board game, what rule would change now?",
+        "fun_music": "What song best represents your mood this week?",
+        "fun_weather": "If your last week were a type of weather, what would it be?",
+        "fun_sport": "If this day was a sport, which one would it be?",
+        "fun_alien": "If an alien visited today, what would impress them most?",
+        "fun_color": "What color matches your energy this morning?",
+        "fun_joke": "What’s a joke that perfectly sums up your day?",
+        "fun_hobby": "If you had time for any hobby right now, what would it be?",
+        "fun_game_level": "Which video game level best represents your week so far?",
+        "fun_fiction": "Which fictional world would you like to live in today?",
+        "fun_magic_trick": "If you could magically improve one skill instantly, what would it be?",
+        "fun_scenario": "What absurd scenario could happen today that would be fun?",
+        "fun_story": "If today were a short story, what would be its first line?",
+        "fun_invention": "If you invented something for today, what would it do?",
+        "fun_time_machine": "If a time machine appeared, which moment today would you revisit?",
+        "fun_game_item": "If you could find a magic item today, what would it be?",
+        "fun_magic_door": "What door would you open today if magic allowed it?",
+        "fun_random": "What random event would make today unexpectedly fun?",
+
+        "fun_weird_glitch": "What glitch in reality did you notice today?",
+        "fun_weird_matrix": "Red pill or blue pill choice for today?",
+        "fun_weird_npc": "Do you feel like main character or background NPC?",
+        "fun_weird_sidequest": "What side quest are you currently completing in life?",
+        "fun_weird_parallel": "What’s your parallel universe version doing right now?",
+        "fun_weird_boss": "Who’s the metaphorical boss fight of your day?",
+        "fun_weird_patchnotes": "What patch notes would describe your life today?",
+        "fun_weird_speedrun": "Are you speedrunning your tasks or exploring slowly?",
+        "fun_weird_simulation": "Does today feel like a simulation or real life?",
+        "fun_weird_secret": "Did you unlock a secret achievement in life today?",
+        "fun_weird_inventory": "What’s in your mental inventory at this moment?",
+        "fun_weird_respawn": "If you could respawn today, when would you appear?",
+        "fun_weird_404": "What part of your day felt like a 404 error?",
+        "fun_weird_portal": "If a portal appeared, where would you instantly go?",
+        "fun_weird_bgm": "What’s your life’s current background music?",
+        "fun_weird_cosmic": "Are you aligned with the universe or totally off today?",
+
+        "light_weekend": "How did you spend your last weekend?",
+        "light_music": "Which song best describes your current mood?",
+        "light_breakfast": "What did you eat for breakfast this morning?",
+        "light_weather": "How’s the weather affecting your mood today?",
+        "light_book": "What book are you reading or recently enjoyed?",
+        "light_show": "What TV show or series are you following right now?",
+        "light_movie_snack": "What movie snack brings you comfort these days?",
+        "light_cafe": "Do you prefer working from home or a café?",
+        "light_drink": "What drink refreshes you the most right now?",
+        "light_music_mood": "Which song could lift your energy instantly?",
+        "light_walk_place": "Where would you walk now if you had free time today?",
+        "light_hobby": "What hobby relaxes you after a long day?",
+        "light_weekly_goal": "What simple goal did you achieve this week?",
+        "light_relax": "What helps you relax after a busy day?",
+        "light_tea": "Tea or coffee, which better represents your mood today?",
+        "light_weather_mood": "Which weather reflects your current mental state?",
+        "light_music_energy": "What song energizes your work or focus today?",
+        "light_sleep": "How did you sleep last night?",
+        "light_funny_incident": "What small funny incident made you smile recently?",
+        "light_weekend_plan": "Any plan for the upcoming weekend?",
+        "light_cultural_event": "Have you attended a cultural or local event recently?",
+        "light_gift": "What small gift would make your day better?",
+        "light_song_lyric": "Which song lyric describes your feelings today?",
+        "light_room": "What room or place feels most comfortable to you?",
+        "light_color": "Which color best represents your current mindset?",
+
+        "reflective_proud": "What are you most proud of this sprint?",
+        "reflective_learned": "What new thing did you learn recently?",
+        "reflective_challenge": "What challenge taught you the most this week?",
+        "reflective_success": "What achievement made you feel accomplished lately?",
+        "reflective_feedback": "What constructive feedback helped you improve?",
+        "reflective_change": "What small change had a big impact recently?",
+        "reflective_moment": "What moment this week brought you genuine satisfaction?",
+        "reflective_insight": "What insight did you gain about yourself recently?",
+        "reflective_team": "How did teamwork improve your results this sprint?",
+        "reflective_help": "Who helped you most recently and why?",
+        "reflective_skill": "What skill did you develop or improve recently?",
+        "reflective_habit": "Which habit positively impacted your workflow recently?",
+        "reflective_success_small": "What small success boosted your confidence this week?",
+        "reflective_obstacle": "Which obstacle taught you the most this week?",
+        "reflective_choice": "What decision led to the best outcome recently?",
+        "reflective_motivation": "What motivated you most this week?",
+        "reflective_practice": "Which practice improved your productivity recently?",
+        "reflective_reflection": "What did you learn by reflecting on your actions?",
+        "reflective_growth": "How did you grow personally or professionally this week?"
+    }
+}

@@ -1,0 +1,23 @@
+<aside id="side-bar" class="d-flex flex-column flex-shrink-0 gap-3">
+  <section class="retro-name p-3 bg-body border border-secondary-subtle shadow rounded-4">
+    {{> sidebar/common/ui_header }}
+  </section>
+
+  <section class="sidebar-content d-flex flex-column flex-grow-1 p-3 bg-body border border-secondary-subtle shadow rounded-4 overflow-hidden" style="min-height:0;">
+  {{#if (eq pageType "board")}}
+    {{> sidebar/board/ui_timer }}
+    {{> sidebar/board/controls_owner }}
+    {{> sidebar/board/controls_user }}
+    {{> sidebar/board/ui_userlist }}
+
+  {{else if (eq pageType "myboards")}}
+    {{> sidebar/myboards/controls_newboard }}
+    {{> sidebar/myboards/controls_refresh }}
+  {{else}}
+    {{> sidebar/empty }}
+  {{/if}}
+  </section>
+  <section class="dropdown p-3 bg-body border border-secondary-subtle shadow rounded-4 mt-auto">
+    {{> sidebar/common/ui_dropdown }}
+  </section>
+</aside>

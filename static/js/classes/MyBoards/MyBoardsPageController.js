@@ -1,0 +1,52 @@
+class MyBoardsPageController {
+  constructor( auth ){
+    this.auth = auth;
+    this.board = null;
+    this.ui = {};
+    this.ui.settings = {};
+    this.ui.elements = {};
+  }
+
+  init() {
+    this.boardElement = document.getElementById("page-content");
+    if( !this.boardElement ) return;
+    this.initUI();
+    this.initUIEvents();
+    this.myboards = new MyBoardsController({
+      auth: this.auth,
+      ui: {
+        elements: {
+          root: this.boardElement,
+          ...this.ui.elements
+        },
+        settings: this.ui.settings
+      },
+
+    });
+    this.myboards.init();
+  }
+
+  destroy() {
+    this.myboards?.destroy();
+  }
+
+  initUI(){
+  }
+
+  initUIEvents(){
+    uiEvents.clearPageHandlers();
+    uiEvents.onPage('boardCreate', (data, meta) => {
+      this.myboards.boardCreate(data, meta);
+    });
+    uiEvents.onPage('boardDelete', (data) => {
+      this.myboards.boardDelete(data);
+    });
+    uiEvents.onPage('navigatePages', (data) => {
+      const pageKey = `${data.columnId}Page`
+      this.myboards.fetchBoards( { [pageKey]: data.toPage } );
+    });
+    uiEvents.onPage('fetchBoards', (data) => {
+      this.myboards.fetchBoards();
+    });
+  }
+}

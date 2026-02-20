@@ -1,0 +1,44 @@
+import { BoardsController } from './boards.controller';
+import { BoardsGateway } from './boards.gateway';
+import { BoardsRepository } from './boards.repository';
+import { BoardsService } from './boards.service';
+import { CardsRepository } from '../cards/cards.repository';
+import { CardsService } from '../cards/cards.service';
+import { ColumnsRepository } from '../columns/columns.repository';
+import { CommentsRepository } from '../comments/comments.repository';
+import { CommentsService } from 'src/comments/comments.service';
+import { Module } from '@nestjs/common';
+import { TimerRepository } from '../timer/timer.repository';
+import { UsersRepository } from 'src/users/users.repository';
+import { UsersController } from 'src/users/users.controller';
+import { AuthService } from 'src/auth/auth.service';
+import { PermissionService } from '../permissions/permissions.service';
+import { IcebreakerService } from 'src/icebreaker/icebreaker.service';
+import { I18nService } from 'src/i18n/i18n.service';
+
+@Module({
+  controllers: [
+    BoardsController,
+    UsersController
+  ],
+  providers: [
+    BoardsGateway,
+    BoardsRepository,
+    BoardsService,
+    CardsRepository,
+    CardsService,
+    ColumnsRepository,
+    CommentsRepository,
+    CommentsService,
+    TimerRepository,
+    UsersRepository,
+    AuthService,
+    PermissionService,
+    IcebreakerService,
+    I18nService
+  ],
+  exports: [
+    BoardsService
+  ]
+})
+export class BoardsModule {}

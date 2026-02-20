@@ -1,0 +1,51 @@
+<section class="mb-3">
+  {{> sidebar/common/ui_blockheader icon='<i class="fa-solid fa-square-plus"></i>' text=t.ui.sidebar.blocks.newBoard}}
+  <div class="sidebar-block__content">
+    <div class="d-flex flex-wrap justify-content-center">
+      <form id="createBoardForm" data-action="boardCreate">
+        <div class="input-group">
+          <div class="input-group-text bg-success-subtle rounded-bottom-0">
+            <input class="form-check-input mt-0" type="checkbox" value="0" name="columns" checked>
+          </div>
+          <input type="text" name="column_names" placeholder="{{ t.ui.placeholders.columnName }}" class="form-control rounded-bottom-0" value="{{ t.onPage.myboards.defaultBoards.col1 }}" >
+        </div>
+        <div class="input-group">
+          <div class="input-group-text bg-danger-subtle border-top-0 rounded-0">
+            <input class="form-check-input mt-0" type="checkbox" value="1" name="columns" checked>
+          </div>
+          <input type="text" name="column_names" placeholder="{{ t.ui.placeholders.columnName }}" class="form-control border-top-0 rounded-0" value="{{ t.onPage.myboards.defaultBoards.col2 }}">
+        </div>
+        <div class="input-group">
+          <div class="input-group-text bg-primary-subtle  border-top-0 rounded-0">
+            <input class="form-check-input mt-0" type="checkbox" value="2" name="columns" checked>
+          </div>
+          <input type="text" name="column_names" placeholder="{{ t.ui.placeholders.columnName }}" class="form-control border-top-0 rounded-0" value="{{ t.onPage.myboards.defaultBoards.col3 }}">
+        </div>
+        <div class="input-group">
+          <div class="input-group-text bg-secondary-subtle border-top-0 rounded-0">
+            <input class="form-check-input mt-0" type="checkbox" value="3" name="columns">
+          </div>
+          <input type="text" name="column_names" placeholder="{{ t.ui.placeholders.columnName }}" class="form-control border-top-0 rounded-0">
+        </div>
+        <div class="input-group">
+          <div class="input-group-text bg-info-subtle border-top-0 rounded-top-0">
+            <input class="form-check-input mt-0" type="checkbox" value="4" name="columns">
+          </div>
+          <input type="text" name="column_names" placeholder="{{ t.ui.placeholders.columnName }}" class="form-control border-top-0 rounded-top-0">
+        </div>
+        <div class="input-group mt-2">
+          <span class="input-group-text" id="visible-addon"><i class="fa-solid fa-key"></i></span>
+          <input type="password" class="form-control" placeholder="({{{t.ui.placeholders.optional}}}) {{{t.ui.placeholders.password}}}" name="password">
+        </div>
+        <div class="input-group mt-2">
+          <input id="newBoardName" name="board_name" type="text" class="form-control" placeholder="{{ t.ui.placeholders.boardName }}">
+          <button class="btn btn-primary" type="submit">{{ t.ui.buttons.createBoard }}</button>
+        </div>
+      </form>
+    </div>
+    {{> sidebar/common/ui_note text=t.ui.notes.passwordProtection}}
+    {{#if (isGuest auth)}}
+      {{> sidebar/common/ui_note text=t.ui.notes.guestBoards}}
+    {{/if}}
+  </div>
+</section>
