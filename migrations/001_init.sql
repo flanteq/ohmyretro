@@ -18,7 +18,7 @@ CREATE TABLE IF NOT EXISTS boards (
   id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
   name TEXT DEFAULT 'Retro Board',
   created_at TIMESTAMP NOT NULL DEFAULT now(),
-  INTEGER DEFAULT 10 CHECK (max_likes IS NULL OR max_likes > 0),
+  max_likes INTEGER DEFAULT 10 CHECK (max_likes IS NULL OR max_likes > 0),
   password_hash VARCHAR NULL,
   is_guest BOOLEAN NOT NULL DEFAULT false,
   expires_at TIMESTAMP NULL
