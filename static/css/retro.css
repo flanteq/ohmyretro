@@ -47,6 +47,10 @@ textarea:focus, input:focus{
 table{
     --bs-table-bg: transparent !important;
 }
+.input-40 {
+  flex: 0 0 40% !important;
+  max-width: 40%;
+}
 
 /* --- Sidebar styles --- */
 #side-bar{

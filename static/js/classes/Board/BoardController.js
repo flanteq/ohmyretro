@@ -9,6 +9,7 @@ class BoardController {
     this.boardCards = new Map();
     this.boardColumns = new Map();
     this.boardComments = new Map();
+    this.likesCount = null;
     this.ability = this._createAbility();
   }
 
@@ -73,14 +74,14 @@ class BoardController {
       this._onBoardState();
     });
 
-    this.socket.on('event:board:delete', (data) => {
+    this.socket.on('event:board:delete', ( data ) => {
       if (data.boardId === this.boardId) {
         alert(t('messages.BOARD_DELETED_NOTIFY'));
         window.location.href = '/myboards';
       }
     });
 
-    this.socket.on('event:timer:state', ( timer ) => {
+    this.socket.on('state:timer', ( timer ) => {
       this.ui.elements.boardTimer.stop();
       this.ui.elements.boardTimer.render( timer );
     });
@@ -88,6 +89,17 @@ class BoardController {
     this.socket.on('event:icebreakers:renew', ( icebreakers ) => {
       this.state.icebreakers = icebreakers;
       this.regenerateIcebreakers();
+    });
+
+    this.socket.on('state:likes:count', ( likesCount ) => {
+      this.likesCount = likesCount;
+      this._recountLikes();
+    });
+
+    this.socket.on('state:likes:limit', ( { max_likes } ) => {
+      this.state.board.max_likes = max_likes;
+      this._recountLikes();
+      console.log(this);
     });
   }
 
@@ -297,6 +309,17 @@ class BoardController {
     });
   }
 
+  _recountLikes(){
+    let likesLeft = null;
+    if( !this.state.board.max_likes || this.state.board.max_likes == 0 ){
+      console.log(this.state.board.max_likes)
+      this.ui.elements.likesCounter.innerText = "∞";
+    } else {
+      likesLeft = ( this.state.board.max_likes - this.likesCount > 0) ? this.state.board.max_likes - this.likesCount : 0;
+      this.ui.elements.likesCounter.innerText = likesLeft;
+    }
+  }
+
   _updateRole( role ){
     this.auth.role = role;
     this.ability = this._createAbility();
@@ -308,16 +331,21 @@ class BoardController {
     document.title = this.state.board.name ? `OhMyRetro: ${this.state.board.name}` : 'OhMyRetro';
     this.ui.elements.root.replaceChildren();
     this.ui.elements.boardTimer.render( this.state.board.timers );
+    this.ui.elements.likesLimit.value = this.state.board.max_likes | 0;
+    this.likesCount = this.state.userLikes;
 
     this._prepareUsers();
     this._prepareColumns();
     this._prepareCards();
     this._prepareComments();
+    this._recountLikes();
     this.regenerateIcebreakers();
 
     this.boardColumns.forEach( column => {
       AppUtils.sortElements( column.ui.content, 'column-card', this.ui.settings.sortRule );
     });
+
+    delete this.state.userLikes;
   }
 
   _prepareUsers(){
@@ -436,7 +464,6 @@ class BoardController {
     const boardId = this.boardId;
     if( !this.boardCards.get( cardId )) return;
     const card = this.boardCards.get(cardId);
-    if ( card.state.parent ) return;
     if (!this.ability.can('card:like')) return;
     this.socket.emit('card:like', { cardId, boardId });
   }
@@ -509,6 +536,12 @@ class BoardController {
     const boardId = this.boardId;
     if (!this.ability.can('board:manage')) return;
     this.socket.emit('timer:stop', { boardId })
+  }
+
+  setLikesLimit(){
+    const boardId = this.boardId;
+    if (!this.ability.can('board:manage')) return;
+    this.socket.emit('likes:limit', { boardId, limit: Number( document.querySelector(`input[name="likes-limit"]`).value.trim() ) } );
   }
 
   setRole( data ){

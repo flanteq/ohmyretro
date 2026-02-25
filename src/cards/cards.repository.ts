@@ -171,7 +171,7 @@ export class CardsRepository {
     return rows[0];
   }
 
-  async toggleLike(
+/*  async toggleLike(
     user: AuthUser,
     cardId: string
   ) {
@@ -218,6 +218,92 @@ export class CardsRepository {
       [cardId],
     );
     return rows[0];
+  }*/
+
+  async toggleLike(user: AuthUser, cardId: string) {
+    const client = await this.pool.connect();
+    try {
+      await client.query('BEGIN');
+      const exists = await client.query(
+        `
+        SELECT 1
+        FROM card_likes
+        WHERE card_id = $1 AND author_id = $2
+        FOR UPDATE
+        `,
+        [cardId, user.sub],
+      );
+      const isUnlike = (exists.rowCount ?? 0) > 0;
+      if (isUnlike) {
+        await client.query(
+          `
+          DELETE FROM card_likes
+          WHERE card_id = $1 AND author_id = $2
+          `,
+          [cardId, user.sub],
+        );
+      } else {
+        const { rows: limitRows } = await client.query(
+          `
+          WITH board_of_card AS (
+            SELECT b.id, b.max_likes
+            FROM column_cards cc
+            JOIN board_columns bc ON bc.id = cc.column_id
+            JOIN boards b ON b.id = bc.board_id
+            WHERE cc.id = $1
+            FOR UPDATE
+          ),
+          user_likes AS (
+            SELECT COUNT(*) as cnt
+            FROM card_likes cl
+            JOIN column_cards cc ON cc.id = cl.card_id
+            JOIN board_columns bc ON bc.id = cc.column_id
+            WHERE bc.board_id = (SELECT id FROM board_of_card)
+              AND cl.author_id = $2
+          )
+          SELECT max_likes, cnt
+          FROM board_of_card, user_likes
+          `,
+          [cardId, user.sub],
+        );
+        const { max_likes, cnt } = limitRows[0];
+        if (max_likes !== null && cnt >= max_likes) {
+          throw new Error('LIKE_LIMIT_REACHED');
+        }
+        await client.query(
+          `
+          INSERT INTO card_likes (card_id, author_id)
+          VALUES ($1, $2)
+          `,
+          [cardId, user.sub],
+        );
+      }
+      const { rows } = await client.query(
+        `
+        SELECT
+          c.*,
+          u.name AS author_name,
+          COALESCE(
+            ARRAY_AGG(l.author_id) FILTER (WHERE l.author_id IS NOT NULL),
+            '{}'
+          ) AS likes
+        FROM column_cards c
+        JOIN users u ON u.id = c.author_id
+        LEFT JOIN card_likes l ON l.card_id = c.id
+        WHERE c.id = $1
+        GROUP BY c.id, u.name
+        `,
+        [cardId],
+      );
+
+      await client.query('COMMIT');
+      return rows[0];
+    } catch (err) {
+      await client.query('ROLLBACK');
+      throw err;
+    } finally {
+      client.release();
+    }
   }
 
   async moveCard(

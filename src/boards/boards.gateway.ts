@@ -162,6 +162,7 @@ export class BoardsGateway {
     const roles = await this.boardsRepo.getBoardRoles( boardId );
     const users = await this.boardsService.getUsersByBoard( boardId );
     const clients = this.getBoardClients( boardId );
+    const userLikes = await this.boardsService.getUserLikesCount( boardId, user );
 
     const rolesMap = new Map((roles ?? []).map(r => [r.user_id, r.role]));
     const usersMap = new Map(users.map(u => [u.id, u]));
@@ -187,6 +188,7 @@ export class BoardsGateway {
 
     client.emit('board:state', {
       ...state,
+      userLikes,
       users: boardUsers,
       icebreakers
     });
@@ -239,12 +241,14 @@ export class BoardsGateway {
     const user = client.data.user;
     if( !user ) throw new WsException('AUTH_UNAUTHORIZED');
     const card = await this.cardsService.getCardById( data.boardId, data.cardId );
-    if( card.parent ) throw new WsException('LIKE_CHILD_CARD');
+    if( card.parent && !card.likes.includes(user.sub) ) throw new WsException('LIKE_CHILD_CARD');
 
     try {
       await this.permissionService.assertCan( user, data.boardId, 'card:like' );
       const card = await this.cardsService.toggleLike( user, data.cardId );
-      this.server.to(data.boardId).emit( 'event:card:like', card );
+      const userLikes = await this.boardsService.getUserLikesCount( data.boardId, user );
+      this.server.to( data.boardId ).emit( 'event:card:like', card );
+      client.emit('state:likes:count', userLikes );
     } catch( error ){
       throw new WsException( error.message );
     }
@@ -388,7 +392,7 @@ export class BoardsGateway {
       await this.permissionService.assertCan( user, boardId, 'timer:control' );
       await this.timerRepo.start( boardId, minutes );
       const timer = await this.timerRepo.get( boardId );
-      this.server.to(boardId).emit( 'event:timer:state', timer );
+      this.server.to(boardId).emit( 'state:timer', timer );
     } catch( error ){
       throw new WsException( error.message );
     }
@@ -406,7 +410,24 @@ export class BoardsGateway {
       await this.permissionService.assertCan( user, boardId, 'timer:control' );
       await this.timerRepo.stop( boardId );
       const timer = await this.timerRepo.get( boardId );
-      this.server.to(boardId).emit( 'event:timer:state', timer );
+      this.server.to(boardId).emit( 'state:timer', timer );
+    } catch( error ){
+      throw new WsException( error.message );
+    }
+  }
+
+  @SubscribeMessage('likes:limit')
+  async handleLikesLimit(
+    @MessageBody() data: { boardId: string, limit: number },
+    @ConnectedSocket() client: Socket
+  ) {
+    const user = client.data.user;
+    if( !user ) throw new WsException('AUTH_UNAUTHORIZED');
+
+    try{
+      await this.permissionService.assertCan( user, data.boardId, 'board:manage' );
+      const limit = await this.boardsRepo.setLikesLimit( data.boardId, data.limit );
+      this.server.to(data.boardId).emit( 'state:likes:limit', limit );
     } catch( error ){
       throw new WsException( error.message );
     }

@@ -327,4 +327,39 @@ export class BoardsRepository {
     );
     return rows[0];
   }
+
+  async getUserLikesCount(
+    boardId: string,
+    user: AuthUser
+  ) {
+    const { rows } = await this.pool.query(
+      `
+      SELECT COUNT(*)
+        FROM card_likes cl
+        JOIN column_cards cc ON cc.id = cl.card_id
+        JOIN board_columns bc ON bc.id = cc.column_id
+        WHERE bc.board_id = $1
+          AND cl.author_id = $2;
+      `,
+      [boardId, user.sub]
+    );
+    return rows[0];
+  }
+
+  async setLikesLimit(
+    boardId: string,
+    limit: number
+  ) {
+    const value = limit > 0 ? limit : null;
+    const { rows } = await this.pool.query(
+      `
+      UPDATE boards
+      SET max_likes = $2
+      WHERE id = $1
+      RETURNING id, max_likes
+      `,
+      [boardId, value],
+    );
+    return rows[0];
+  }
 }

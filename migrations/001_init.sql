@@ -18,6 +18,7 @@ CREATE TABLE IF NOT EXISTS boards (
   id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
   name TEXT DEFAULT 'Retro Board',
   created_at TIMESTAMP NOT NULL DEFAULT now(),
+  INTEGER DEFAULT 10 CHECK (max_likes IS NULL OR max_likes > 0),
   password_hash VARCHAR NULL,
   is_guest BOOLEAN NOT NULL DEFAULT false,
   expires_at TIMESTAMP NULL
@@ -79,3 +80,4 @@ CREATE INDEX IF NOT EXISTS idx_users_external_id ON users(external_id);
 CREATE INDEX idx_boards_guest_expiry ON boards (expires_at) WHERE is_guest = true;
 CREATE INDEX IF NOT EXISTS idx_board_members_user ON board_members(user_id);
 CREATE INDEX IF NOT EXISTS idx_board_members_role ON board_members(role);
+CREATE INDEX IF NOT EXISTS idx_card_likes_author ON card_likes(author_id);

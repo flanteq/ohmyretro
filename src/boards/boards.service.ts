@@ -183,6 +183,14 @@ export class BoardsService {
     }));
   }
 
+  async getUserLikesCount(
+    boardId: string,
+    user: AuthUser
+  ) {
+    const likes = await this.boardsRepo.getUserLikesCount( boardId, user );
+    return likes.count;
+  }
+
   async roleGet(
     boardId: string,
     userId: string

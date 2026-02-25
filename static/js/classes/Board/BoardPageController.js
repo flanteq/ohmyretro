@@ -37,6 +37,8 @@ class BoardPageController {
   initUI(){
     this.ui.elements.joinForm = document.getElementById("join-form");
     this.ui.elements.icebreakers = document.querySelector(`[data-ui="icebreakers"]`);
+    this.ui.elements.likesCounter = document.querySelector(`[data-ui="likes-counter"]`);
+    this.ui.elements.likesLimit = document.querySelector(`input[name="likes-limit"]`);
     this.ui.elements.boardTimer = new BoardTimer();
     this.ui.elements.rolePicker = new RolePickerController({
       getCurrentUser: () => {
@@ -75,6 +77,9 @@ class BoardPageController {
     this.ui.settings.sortRule = AppSettings.get('sortRule');
     const currentSortRuleButton = document.querySelector(`input[name="sort-rule"][value="${this.ui.settings.sortRule}"]`);
     if( currentSortRuleButton ) currentSortRuleButton.checked = true;
+
+    const tooltipTriggerList = document.querySelectorAll('[data-bs-toggle="tooltip"]')
+    const tooltipList = [...tooltipTriggerList].map(tooltipTriggerEl => new bootstrap.Tooltip(tooltipTriggerEl))
   }
 
   initUIEvents(){
@@ -132,6 +137,10 @@ class BoardPageController {
       this.board.stopTimer();
     });
 
+    uiEvents.onPage('setLikesLimit', () => {
+      this.board.setLikesLimit();
+    });
+
     uiEvents.onPage('sortRuleChange', (data, {element}) => {
       this.ui.settings.sortRule = element.value;
       AppSettings.set('sortRule', element.value);
@@ -148,6 +157,6 @@ class BoardPageController {
 
     uiEvents.onPage('authBoard', (data, meta) => {
       this.board.authBoard( data, meta );
-    })
+    });
   }
 }

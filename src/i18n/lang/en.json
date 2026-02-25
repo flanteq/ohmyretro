@@ -57,10 +57,20 @@
             "avatarSize": "PNG / JPG, recommended size 256×256",
             "icebreaker": "Icebreaker",
             "language": "Language",
+            "likesLeft": "Left",
+            "likesLimit": "Limit",
             "name": "Name",
             "orLoginOauth": "Or continue with",
             "requestedPage": "Requested page",
-            "sortRule": "Autosort rule"
+            "sortRule": "Autosort rule",
+            "timerMinutes": "Minutes"
+        },
+        "tooltips": {
+            "likesLeft": "The number of remaining likes that can be placed on cards",
+            "likesLimit": "Set likes limit per board. Set 0 for unlimited",
+            "sortRule": "Sort cards by creation time/likes/comments",
+            "timerMinutes": "Set timer duration in minutes",
+            "icebreakers": "Get another random icebreakers questions"
         },
         "roles": {
             "picker": "Set role for ###USER###",
@@ -146,6 +156,7 @@
         "INVALID_PASSWORD": "Invalid password",
         "ICEBREAKER_RENEW_FORBIDDEN": "Only board owner/moderators can renew icebreakers",
         "LIKE_CHILD_CARD": "Can't like child cards",
+        "LIKE_LIMIT_REACHED": "Likes limit reached",
         "ROLE_OWNER_IMMUTABLE": "Owner's role is immutable, it cannot be changed",
         "ROLE_SET_FORBIDDEN": "Only board owner/moderators can change user roles",
         "ROLE_SET_MODERATOR_DENIED": "Only board owner can set moderator role",
