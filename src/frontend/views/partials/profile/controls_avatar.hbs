@@ -2,7 +2,7 @@
   <div class="modal-dialog modal-dialog-centered modal-lg">
     <div class="modal-content">
       <div class="modal-header">
-        <h5 class="modal-title">{{ t.ui.modals.avatar.title }}</h5>
+        <h5 class="modal-title">{{ t.ui.titles.modalAvatar }}</h5>
         <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
       </div>
       <div class="modal-body text-center p-0">
@@ -19,7 +19,7 @@
 <!-- Profile -->
 <div class="card mb-4">
   <div class="card-header fw-semibold">
-    {{ t.ui.labels.profile }}
+    {{ t.ui.titles.sectionProfileSettings }}
   </div>
 
   <div class="card-body">
@@ -33,7 +33,7 @@
           <input class="form-control" type="file" name="avatar" data-action="selectAvatar" accept="image/png, image/jpeg">
           <button class="btn btn-outline-danger" data-action="deleteAvatar">{{ t.ui.buttons.orDelete }}</button>
         </div>
-        <div class="form-text">{{ t.ui.tips.avatarSize }}</div>
+        <div class="form-text">{{ t.ui.hints.avatarSize }}</div>
       </div>
     </div>
   </div>

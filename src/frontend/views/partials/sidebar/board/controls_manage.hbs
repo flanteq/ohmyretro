@@ -1,9 +1,9 @@
 <section class="mb-3 d-none" data-ui="manage-panel">
-  {{> sidebar/common/ui_blockheader icon='<i class="fa-solid fa-gears"></i>' text=t.ui.sidebar.blocks.ownerControls}}
+  {{> sidebar/common/ui_blockheader icon='<i class="fa-solid fa-gears"></i>' text=t.ui.blocks.ownerControls}}
   <div class="sidebar-block__content">
     <div class="input-group input-group-sm">
       <span class="input-group-text" data-bs-toggle="tooltip" data-bs-title="{{{t.ui.tooltips.timerMinutes}}}"><i class="fa-solid fa-stopwatch"></i></span>
-      <span class="input-group-text form-control input-40">{{{t.ui.tips.timerMinutes}}}</span>
+      <span class="input-group-text form-control input-40">{{{t.ui.labels.timerMinutes}}}</span>
       <input type="number" name="timer-minutes" min="1" class="form-control" value="10">
       <button class="btn btn-success" data-action="startTimer">
         <i class="fa-solid fa-play"></i>
@@ -15,7 +15,7 @@
 
     <div class="input-group input-group-sm mt-2">
       <span class="input-group-text" data-bs-toggle="tooltip" data-bs-title="{{{t.ui.tooltips.likesLimit}}}"><i class="fa-solid fa-thumbs-up"></i></span>
-      <span class="input-group-text form-control input-40" >{{{t.ui.tips.likesLimit}}}</span>
+      <span class="input-group-text form-control input-40" >{{{t.ui.labels.likesLimit}}}</span>
       <input type="number" name="likes-limit" min="0" class="form-control" value="">
       <button class="btn btn-primary" data-action="setLikesLimit">
         <i class="fa-solid fa-floppy-disk"></i>
@@ -24,7 +24,7 @@
 
     <div class="input-group input-group-sm mt-2">
       <span class="input-group-text" data-bs-toggle="tooltip" data-bs-title="{{{t.ui.tooltips.icebreakers}}}"><i class="fa-solid fa-circle-question"></i></span>
-      <span class="input-group-text form-control">{{{t.ui.tips.icebreaker}}}</span>
+      <span class="input-group-text form-control">{{{t.ui.labels.icebreaker}}}</span>
       <button class="btn btn-warning" data-action="renewIcebreakers">
         <i class="fa-solid fa-dice"></i>
       </button>

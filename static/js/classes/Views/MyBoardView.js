@@ -53,7 +53,8 @@ class MyBoardView extends BaseView {
         role: 'link',
         action: `/board/${this.state.id}`,
         icon: 'fa-solid fa-up-right-from-square',
-        className: `link-primary`.trim()
+        className: `link-primary`.trim(),
+        title: t('ui.tooltips.btnToBoard')
       })
     );
 
@@ -63,7 +64,8 @@ class MyBoardView extends BaseView {
           role: 'button',
           action: 'boardDelete',
           icon: 'fa-solid fa-trash',
-          className: `link-danger`.trim()
+          className: `link-danger`.trim(),
+          title: t('ui.tooltips.btnDelete')
         })
       );
     }
@@ -79,18 +81,18 @@ class MyBoardView extends BaseView {
     });
 
     const rows = [
-      [t('onPage.myboards.table.owner'), this.state.owner_name],
-      [t('onPage.myboards.table.type'), t(`onPage.myboards.boardTypes.${this.state.board_type}`)],
+      [t('pages.myboards.table.owner'), this.state.owner_name],
+      [t('pages.myboards.table.type'), t(`pages.myboards.boardTypes.${this.state.board_type}`)],
       this.state.owner_id != context.client && [
-        t('onPage.myboards.table.role'), t(`ui.roles.${this.state.role}`)
+        t('pages.myboards.table.role'), t(`ui.roles.${this.state.role}`)
       ],
-      [t('onPage.myboards.table.created'), moment(this.state.created_at).format('DD.MM.YYYY')],
+      [t('pages.myboards.table.created'), moment(this.state.created_at).format('DD.MM.YYYY')],
       this.state.expires_at && [
-        t('onPage.myboards.table.expires'),
+        t('pages.myboards.table.expires'),
         moment(this.state.expires_at).format('DD.MM.YYYY')
       ],
-      [t('onPage.myboards.table.layout'), `${this.state.columns_count} Columns`],
-      [t('onPage.myboards.table.cards'), this.state.cards_count]
+      [t('pages.myboards.table.layout'), `${this.state.columns_count} Columns`],
+      [t('pages.myboards.table.cards'), this.state.cards_count]
     ].filter(Boolean);
     element.appendChild( this.newTable( rows ) );
     return element;

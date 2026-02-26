@@ -10,9 +10,6 @@ export type BoardAction =
   | 'comment:create'
   | 'comment:delete'
   | 'comment:delete:own'
-  | 'role:set'
-  | 'timer:control'
-  | 'icebreaker:renew'
 
 export const BOARD_POLICY: Record<BoardRole, BoardAction[]> = {
   owner: [
@@ -24,9 +21,6 @@ export const BOARD_POLICY: Record<BoardRole, BoardAction[]> = {
     'card:move',
     'comment:create',
     'comment:delete',
-    'role:set',
-    'timer:control',
-    'icebreaker:renew'
   ],
   moderator: [
     'board:manage',
@@ -36,9 +30,6 @@ export const BOARD_POLICY: Record<BoardRole, BoardAction[]> = {
     'card:move',
     'comment:create',
     'comment:delete',
-    'role:set',
-    'timer:control',
-    'icebreaker:renew'
   ],
   participant: [
     'card:create',
@@ -64,7 +55,4 @@ export const ACTION_ERROR_CODES: Record<BoardAction, string> = {
   'comment:create': 'COMMENT_CREATE_FORBIDDEN',
   'comment:delete': 'COMMENT_DELETE_FORBIDDEN',
   'comment:delete:own': 'COMMENT_DELETE_FORBIDDEN',
-  'role:set': 'ROLE_SET_FORBIDDEN',
-  'timer:control': 'TIMER_CONTROL_FORBIDDEN',
-  'icebreaker:renew': 'ICEBREAKER_RENEW_FORBIDDEN'
 };

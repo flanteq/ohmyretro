@@ -76,7 +76,7 @@ class BoardController {
 
     this.socket.on('event:board:delete', ( data ) => {
       if (data.boardId === this.boardId) {
-        alert(t('messages.BOARD_DELETED_NOTIFY'));
+        alert(t('notifications.BOARD_DELETED_NOTIFY'));
         window.location.href = '/myboards';
       }
     });
@@ -99,7 +99,6 @@ class BoardController {
     this.socket.on('state:likes:limit', ( { max_likes } ) => {
       this.state.board.max_likes = max_likes;
       this._recountLikes();
-      console.log(this);
     });
   }
 
@@ -311,13 +310,18 @@ class BoardController {
 
   _recountLikes(){
     let likesLeft = null;
+    let showLimit = true;
+    this.ui.elements.likesLimitDisplay.innerText = this.state.board.max_likes;
     if( !this.state.board.max_likes || this.state.board.max_likes == 0 ){
-      console.log(this.state.board.max_likes)
-      this.ui.elements.likesCounter.innerText = "∞";
+      showLimit = false;
+      this.ui.elements.likesLeftDisplay.innerText = "∞";
     } else {
+      showLimit = true;
       likesLeft = ( this.state.board.max_likes - this.likesCount > 0) ? this.state.board.max_likes - this.likesCount : 0;
-      this.ui.elements.likesCounter.innerText = likesLeft;
+      this.ui.elements.likesLeftDisplay.innerText = likesLeft;
     }
+    this.ui.elements.likesLimitDisplay.classList.toggle('d-none', !showLimit);
+    this.ui.elements.likesLimitDivider.classList.toggle('d-none', !showLimit);
   }
 
   _updateRole( role ){
@@ -548,7 +552,7 @@ class BoardController {
     const boardId = this.boardId;
     const userId = this.ui.elements.rolePicker.getTargetUserId();
     const role = data.role;
-    if (!this.ability.can('role:set')) return;
+    if (!this.ability.can('board:manage')) return;
     this.socket.emit('role:set', { boardId, userId, role });
     this.ui.elements.rolePicker.close();
   }

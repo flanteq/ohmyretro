@@ -121,27 +121,31 @@ class CardView extends BaseView {
         action: 'childrenToggle',
         icon: 'fa-solid fa-layer-group',
         text: ( this.state.children == 0 ) ? "" : this.state.children,
-        className: `link-secondary`.trim()
+        className: `link-secondary`.trim(),
+        title: t('ui.tooltips.btnShowChildren')
       }),
       this.newButton({
         role: 'button',
         action: 'commentToggle',
         icon: 'fa-solid fa-comment',
         text: ( this.state.comments == 0 ) ? "" : this.state.comments,
-        className: `link-secondary`.trim()
+        className: `link-secondary`.trim(),
+        title: t('ui.tooltips.btnShowComments')
       }),
       this.newButton({
         role: 'button',
         action: 'cardLike',
         icon: 'fa-solid fa-thumbs-up',
         text: ( this.state.likes.length == 0 ) ? "" : this.state.likes.length,
-        className: `${this.state.likes.includes(context.client.id) ? 'link-primary' : 'link-secondary'}`.trim()
+        className: `${this.state.likes.includes(context.client.id) ? 'link-primary' : 'link-secondary'}`.trim(),
+        title: t('ui.tooltips.btnLike')
       }),
       this.newButton({
         role: 'button',
         action: 'cardDelete',
         icon: 'fa-solid fa-trash',
-        className: `link-danger`.trim()
+        className: `link-danger`.trim(),
+        title: t('ui.tooltips.btnDelete')
       })
     );
 

@@ -54,7 +54,7 @@ export class BoardsController {
     if (!auth?.isAuthenticated) throw new UnauthorizedException();
     const board = await this.boardsRepo.getBoardPassword( body.boardId );
     const isValid = await bcrypt.compare(body.password, board.password_hash);
-    if (!isValid) throw new ForbiddenException('INVALID_PASSWORD');
+    if (!isValid) throw new ForbiddenException('BOARD_INVALID_PASSWORD');
     return this.boardsService.roleSet( body.boardId, auth.user.sub, 'participant', 'protected' );
   }
 
@@ -86,7 +86,7 @@ export class BoardsController {
     const user = auth.user;
     try {
       const board = await this.boardsService.getBoardById( id );
-      await this.permissionService.assertCan( user, id, 'role:set' );
+      await this.permissionService.assertCan( user, id, 'board:delete' );
       const deletedBoard = await this.boardsService.deleteBoard( id );
       this.boardsGateway.notifyBoardDeleted( id );
       return { message: `BOARD_DELETED`, boardId: deletedBoard.id };

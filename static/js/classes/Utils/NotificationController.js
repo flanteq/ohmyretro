@@ -67,7 +67,7 @@ class NotificationController {
   }
 
   showSuccess( payload ){
-    const message = this.resolveMessage( "messages", payload );
+    const message = this.resolveMessage( "notifications", payload );
     this.showMessage({ code: 0, message: message});
   }
 }

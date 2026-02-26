@@ -1,12 +1,12 @@
 <!-- Interface -->
 <div class="card">
   <div class="card-header fw-semibold">
-    {{ t.ui.labels.interfaceSettings }}
+    {{ t.ui.titles.sectionInterfaceSettings }}
   </div>
 
   <div class="card-body">
     <div class="input-group">
-      <span class="input-group-text">{{ t.ui.tips.language }}</span>
+      <span class="input-group-text" data-bs-toggle="tooltip" data-bs-title="{{{t.ui.tooltips.language}}}"><i class="fa-solid fa-language"></i></span>
       <select class="form-select" data-action="switchLanguage">
       {{#each languages}}
         <option value="{{code}}"

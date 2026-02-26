@@ -71,7 +71,7 @@ class MyBoardsController {
 
   renderColumns(){
     this.state.columns.forEach(column => {
-      column.name = t(`onPage.myboards.columns.${column.id}`);
+      column.name = t(`pages.myboards.columns.${column.id}`);
       const columnElement = new ColumnView( column );
       this.ui.pagination[column.id] = column.pagination.page;
       if( !columnElement.find() ){

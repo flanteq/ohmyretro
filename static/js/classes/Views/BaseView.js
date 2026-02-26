@@ -54,20 +54,28 @@ class BaseView{
     return element;
   }
 
-  newButton( { role = 'button', action, icon, text = '', className } = {} ){
+  newButton( { role = 'button', action, icon, text = '', className, title } = {} ){
     const element = this.newElement({
       tag: role == 'link' ? 'a' : 'button',
       classList: `${BASE_CLASSES.button} ${className}`.trim(),
       ...(role == 'button' && {
-        dataset: { action }
+        dataset: { action },
+        ...(title && {
+          attrs: {
+            title: title
+          }
+        })
       }),
       ...(role == 'link' && {
         attrs: {
           href: action,
           target: '_blank',
-          role: 'button'
-        }
-      }),
+          role: 'button',
+          ...(title && {
+            title: title
+          })
+        },
+      })
     });
     element.append(
       this.newElement({ tag: 'i', classList: icon }),

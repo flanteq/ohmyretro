@@ -37,7 +37,9 @@ class BoardPageController {
   initUI(){
     this.ui.elements.joinForm = document.getElementById("join-form");
     this.ui.elements.icebreakers = document.querySelector(`[data-ui="icebreakers"]`);
-    this.ui.elements.likesCounter = document.querySelector(`[data-ui="likes-counter"]`);
+    this.ui.elements.likesLeftDisplay = document.querySelector(`[data-ui="likes-left-display"]`);
+    this.ui.elements.likesLimitDisplay = document.querySelector(`[data-ui="likes-limit-display"]`);
+    this.ui.elements.likesLimitDivider = document.querySelector(`[data-ui="likes-limit-divider"]`);
     this.ui.elements.likesLimit = document.querySelector(`input[name="likes-limit"]`);
     this.ui.elements.boardTimer = new BoardTimer();
     this.ui.elements.rolePicker = new RolePickerController({
@@ -77,9 +79,6 @@ class BoardPageController {
     this.ui.settings.sortRule = AppSettings.get('sortRule');
     const currentSortRuleButton = document.querySelector(`input[name="sort-rule"][value="${this.ui.settings.sortRule}"]`);
     if( currentSortRuleButton ) currentSortRuleButton.checked = true;
-
-    const tooltipTriggerList = document.querySelectorAll('[data-bs-toggle="tooltip"]')
-    const tooltipList = [...tooltipTriggerList].map(tooltipTriggerEl => new bootstrap.Tooltip(tooltipTriggerEl))
   }
 
   initUIEvents(){
