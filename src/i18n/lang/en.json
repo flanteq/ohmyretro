@@ -1,223 +1,223 @@
 {
-    "ui": {
-        "blocks": {
-            "newBoard": "New board",
-            "ownerControls": "Manage",
-            "refreshBoards": "Refresh board",
-            "timer": "Timer",
-            "userControls": "Tools",
-            "userlist": "Users"
-        },
-        "buttons": {
-            "cancel": "Cancel",
-            "createBoard": "Create",
-            "joinBoard": "Join",
-            "loginGuest": "Enter",
-            "loginLdap": "Login via LDAP",
-            "orDelete": "... or delete",
-            "refreshBoards": "Refresh",
-            "save": "Save",
-            "send": "Send",
-            "toMyBoards": "To my boards"
-        },
-        "hints": {
-            "appDescription": "Team retrospectives. Together. In real time.",
-            "avatarSize": "PNG / JPG, recommended size 256×256",
-            "boardPassword1": "This board is protected. Put board password to join",
-            "boardPassword2": "This action is required only once, in the future you can connect to the board without putting password",
-            "emptySidebar1": "Nothing important.",
-            "emptySidebar2": "You can focus on the page's content.",
-            "guestBoards": "Boards created by guests will be deleted in 7 days after creation."
-        },
-        "labels": {
-            "avatar": "Avatar",
-            "icebreaker": "Icebreaker",
-            "likesLeft": "Left",
-            "likesLimit": "Limit",
-            "name": "Name",
-            "orLoginOauth": "Or continue with",
-            "requestedPage": "Requested page",
-            "sortRule": "Autosort rule",
-            "timerMinutes": "Minutes"
-        },
-        "placeholders": {
-            "boardName": "Board name",
-            "columnName": "Column name",
-            "name": "Your name",
-            "newCard": "New card",
-            "newComment": "New comment",
-            "optional": "Optional",
-            "password": "Password",
-            "username": "Username"
-        },
-        "roles": {
-            "moderator": "Moderator",
-            "owner": "Owner",
-            "participant": "Participant",
-            "picker": "Set role for ###USER###",
-            "readonly": "Read only"
-        },
-        "tabs": {
-            "loginGuest": "Quick join",
-            "loginLdap": "LDAP Auth"
-        },
-        "timer": {
-            "over": "Time is over!",
-            "stopped": "Stopped"
-        },
-        "titles": {
-            "modalAvatar": "Image cropping",
-            "pageNotFound": "Page not found",
-            "sectionBoardPassword": "Enter board password",
-            "sectionInterfaceSettings": "Interface settings",
-            "sectionProfileSettings": "Profile"
-        },
-        "tooltips": {
-            "boardPassword": "If board password is set, users can join board only after entering correct password",
-            "btnDelete": "Delete",
-            "btnLike": "Vote for this card",
-            "btnShowChildren": "Show/hide grouped cards",
-            "btnShowComments": "Show/hide comments",
-            "btnToBoard": "Go to board",
-            "icebreakers": "Get another random icebreakers questions",
-            "language": "Select language",
-            "likesLeft": "The number of remaining likes that can be placed on cards",
-            "likesLimit": "Set likes limit per board. Set 0 for unlimited",
-            "sortRule": "Sort cards by creation time/likes/comments",
-            "timerMinutes": "Set timer duration in minutes"
-        },
-        "userDropdown": {
-            "myBoards": "My boards",
-            "profile": "Profile",
-            "signOut": "Sign out",
-            "theme": "Theme"
-        }
+  "ui": {
+    "blocks": {
+      "newBoard": "New board",
+      "ownerControls": "Manage",
+      "refreshBoards": "Refresh boards",
+      "timer": "Timer",
+      "userControls": "Tools",
+      "userlist": "Users"
     },
-    "pages": {
-        "myboards": {
-            "title": "My boards",
-            "boardTypes": {
-                "public" : "Public",
-                "protected": "Protected with password"
-            },
-            "columns": {
-                "owner": "My boards",
-                "participant": "Boards with my participation"
-            },
-            "defaultColumns": {
-                "col1": "Went well",
-                "col2": "To improve",
-                "col3": "Action items"
-            },
-            "table": {
-                "cards": "Cards",
-                "created": "Created at",
-                "expires": "Expires at",
-                "layout": "Layout",
-                "owner": "Owner",
-                "role": "Role",
-                "type": "Board type"
-            }
-        },
-        "profile": {
-            "title": "Profile"
-        }
+    "buttons": {
+      "cancel": "Cancel",
+      "createBoard": "Create",
+      "joinBoard": "Join",
+      "loginGuest": "Continue as guest",
+      "loginLdap": "Sign in with LDAP",
+      "orDelete": "Or delete",
+      "refreshBoards": "Refresh",
+      "save": "Save",
+      "send": "Send",
+      "toMyBoards": "Back to boards"
     },
-    "errors": {
-        "ACCESS_DENIED": "Access denied",
-        "AUTH_UNAUTHORIZED": "Unauthorized",
-        "AVATAR_FILETYPE_ALLOWED": "Only PNG files are allowed",
-        "AVATAR_NO_FILE": "No file provided",
-        "BOARD_DELETE_FORBIDDEN": "Only the board owner can delete this board",
-        "BOARD_EMPTY_NAME": "Board name is required",
-        "BOARD_INVALID_PASSWORD": "Invalid password",
-        "BOARD_INVALID_TYPE": "Invalid board type",
-        "BOARD_JOIN_FORBIDDEN": "You cannot join this board",
-        "BOARD_MANAGE_FORBIDDEN": "Only owner or moderators can perform this action",
-        "BOARD_NOT_ALL_COLUMN_NAMES": "All selected column names must be specified",
-        "BOARD_NOT_FOUND": "Board not found",
-        "BOARD_TOO_LESS_COLUMNS": "At least 2 columns are required",
-        "CARD_CREATE_FORBIDDEN": "You cannot create cards on this board",
-        "CARD_DELETE_FORBIDDEN": "You cannot delete this card",
-        "CARD_EMPTY_TEXT": "Card text is required",
-        "CARD_LIKE_FORBIDDEN": "You cannot like cards",
-        "CARD_MOVE_FORBIDDEN": "You cannot move this card",
-        "CARD_NOT_FOUND": "Card not found",
-        "COMMENT_CHILD_CARD": "Cannot comment on child cards",
-        "COMMENT_CREATE_FORBIDDEN": "You cannot comment on this board",
-        "COMMENT_DELETE_FORBIDDEN": "You cannot delete this comment",
-        "COMMENT_EMPTY_TEXT": "Comment text is required",
-        "COMMENT_NOT_FOUND": "Comment not found",
-        "GUESTS_FORBIDDEN": "Guests are not allowed to perform this action",
-        "HTTP_400": "Bad request",
-        "HTTP_401": "Unauthorized",
-        "LIKE_CHILD_CARD": "Cannot like child cards",
-        "LIKE_LIMIT_REACHED": "Vote limit reached",
-        "ROLE_OWNER_IMMUTABLE": "Owner role cannot be changed",
-        "ROLE_SET_MODERATOR_DENIED": "Only the owner can assign moderators",
-        "USERNAME_EMPTY": "Username is required"
+    "hints": {
+      "appDescription": "Run team retrospectives together — in real time.",
+      "avatarSize": "PNG or JPG, recommended size 256×256",
+      "boardPassword1": "This board is password protected. Enter the password to join.",
+      "boardPassword2": "You only need to enter the password once.",
+      "emptySidebar1": "Nothing here yet.",
+      "emptySidebar2": "Focus on what matters.",
+      "guestBoards": "Guest boards are automatically deleted after 7 days."
     },
-    "notifications": {
-        "BOARD_DELETED": "Board deleted",
-        "BOARD_DELETED_NOTIFY": "This board deleted by owner. Page will be reloaded"
+    "labels": {
+      "avatar": "Avatar",
+      "icebreaker": "Icebreaker",
+      "likesLeft": "Votes left",
+      "likesLimit": "Vote limit",
+      "name": "Name",
+      "orLoginOauth": "Or continue with",
+      "requestedPage": "Requested page",
+      "sortRule": "Sort by",
+      "timerMinutes": "Minutes"
     },
-    "icebreakers": {
-        "fun_alien": "If an alien visited today, what would impress them most?",
-        "fun_dream_job": "If you could do any job for a day, what would it be?",
-        "fun_emoji": "Which emoji sums up your current mood at work?",
-        "fun_fiction": "Which fictional world would you like to live?",
-        "fun_game_item": "If you could find a magic item today, what would it be?",
-        "fun_game_level": "Which video game best represents your past week so far?",
-        "fun_game": "If your life was a board game, what rule would change now?",
-        "fun_hobby": "If you had time for any hobby right now, what would it be?",
-        "fun_joke": "What’s a joke that perfectly sums up your day?",
-        "fun_magic_trick": "If you could magically improve one skill instantly, what would it be?",
-        "fun_movie_night": "What movie perfectly describes how your day is going?",
-        "fun_movie": "If your past week was a movie, what would its title be?",
-        "fun_random": "What random event would make today unexpectedly fun?",
-        "fun_superpower": "What superpower would help you most at work?",
-        "fun_time_machine": "If a time machine appeared, which moment today would you revisit?",
-        "fun_travel": "If you could teleport anywhere this afternoon, where would it be?",
-        "fun_weird_boss": "Who’s the metaphorical boss fight of your day?",
-        "fun_weird_cosmic": "Are you aligned with the universe or totally off today?",
-        "fun_weird_glitch": "What glitch in reality did you notice today?",
-        "fun_weird_matrix": "Red pill or blue pill choice for today?",
-        "fun_weird_npc": "Do you feel like main character or background NPC?",
-        "fun_weird_patchnotes": "What patch notes would describe your life today?",
-        "fun_weird_respawn": "If you could respawn today, when would you appear?",
-        "fun_weird_secret": "Did you unlock a secret achievement in life today?",
-        "fun_weird_sidequest": "What side quest are you currently completing in life?",
-        "fun_weird_simulation": "Does today feel like a simulation or real life?",
-        "fun_weird_speedrun": "Are you speedrunning your tasks or exploring slowly?",
-        "light_book": "What book are you reading or recently enjoyed?",
-        "light_cafe": "Do you prefer working from home or a café?",
-        "light_cultural_event": "Have you attended a cultural or local event recently?",
-        "light_hobby": "What hobby relaxes you after a long day?",
-        "light_music_mood": "Which song could lift your energy instantly?",
-        "light_music": "Which song best describes your current mood?",
-        "light_relax": "What helps you relax after a busy day?",
-        "light_room": "What room or place feels most comfortable to you?",
-        "light_show": "What TV show or series are you following right now?",
-        "light_song_lyric": "Which song lyric describes your feelings today?",
-        "light_tea": "Tea or coffee, which better represents your mood today?",
-        "light_walk_place": "Where would you walk now if you had free time today?",
-        "light_weather": "How’s the weather affecting your mood today?",
-        "light_weekend_plan": "Any plan for the upcoming weekend?",
-        "light_weekend": "How did you spend your last weekend?",
-        "light_weekly_goal": "What simple goal did you achieve this week?",
-        "reflective_challenge": "What challenge taught you the most this week?",
-        "reflective_change": "What small change had a big impact recently?",
-        "reflective_choice": "What decision led to the best outcome recently?",
-        "reflective_growth": "How did you grow personally or professionally this week?",
-        "reflective_habit": "Which habit positively impacted your workflow recently?",
-        "reflective_insight": "What insight did you gain about yourself recently?",
-        "reflective_learned": "What new thing did you learn recently?",
-        "reflective_moment": "What moment this week brought you genuine satisfaction?",
-        "reflective_motivation": "What motivated you most this week?",
-        "reflective_practice": "Which practice improved your productivity recently?",
-        "reflective_proud": "What are you most proud of this sprint?",
-        "reflective_skill": "What skill did you develop or improve recently?",
-        "reflective_success": "What achievement made you feel accomplished lately?",
-        "reflective_team": "How did teamwork improve your results this sprint?"
+    "placeholders": {
+      "boardName": "Board name",
+      "columnName": "Column name",
+      "name": "Your name",
+      "newCard": "Write a card...",
+      "newComment": "Write a comment...",
+      "optional": "Optional",
+      "password": "Password",
+      "username": "Username"
+    },
+    "roles": {
+      "moderator": "Moderator",
+      "owner": "Owner",
+      "participant": "Participant",
+      "picker": "Set role for ###USER###",
+      "readonly": "Read-only"
+    },
+    "tabs": {
+      "loginGuest": "Quick join",
+      "loginLdap": "LDAP"
+    },
+    "timer": {
+      "over": "Time’s up",
+      "stopped": "Timer stopped"
+    },
+    "titles": {
+      "modalAvatar": "Crop image",
+      "pageNotFound": "Page not found",
+      "sectionBoardPassword": "Board password",
+      "sectionInterfaceSettings": "Interface settings",
+      "sectionProfileSettings": "Profile"
+    },
+    "tooltips": {
+      "boardPassword": "Users must enter the password to join this board if set",
+      "btnDelete": "Delete",
+      "btnLike": "Vote for this card",
+      "btnShowChildren": "Show or hide grouped cards",
+      "btnShowComments": "Show or hide comments",
+      "btnToBoard": "Open board",
+      "icebreakers": "Show another icebreaker questions",
+      "language": "Change language",
+      "likesLeft": "Remaining votes you can place on cards",
+      "likesLimit": "Set a vote limit for this board. Use 0 for unlimited votes.",
+      "sortRule": "Sort cards by time, votes, or comments",
+      "timerMinutes": "Set the timer duration in minutes"
+    },
+    "userDropdown": {
+      "myBoards": "My boards",
+      "profile": "Profile",
+      "signOut": "Sign out",
+      "theme": "Theme"
     }
+  },
+  "pages": {
+    "myboards": {
+      "title": "My boards",
+      "boardTypes": {
+        "public": "Public",
+        "protected": "Password protected"
+      },
+      "columns": {
+        "owner": "Owned by me",
+        "participant": "Participating"
+      },
+      "defaultColumns": {
+        "col1": "Went well",
+        "col2": "To improve",
+        "col3": "Action items"
+      },
+      "table": {
+        "cards": "Cards",
+        "created": "Created",
+        "expires": "Expires",
+        "layout": "Layout",
+        "owner": "Owner",
+        "role": "Role",
+        "type": "Board type"
+      }
+    },
+    "profile": {
+      "title": "Profile"
+    }
+  },
+  "errors": {
+    "ACCESS_DENIED": "You don’t have access",
+    "AUTH_UNAUTHORIZED": "Please sign in to continue",
+    "AVATAR_FILETYPE_ALLOWED": "Only PNG files are allowed",
+    "AVATAR_NO_FILE": "Please select a file",
+    "BOARD_DELETE_FORBIDDEN": "Only the board owner can delete this board",
+    "BOARD_EMPTY_NAME": "Please enter a board name",
+    "BOARD_INVALID_PASSWORD": "Incorrect password",
+    "BOARD_INVALID_TYPE": "Invalid board type",
+    "BOARD_JOIN_FORBIDDEN": "You can’t join this board",
+    "BOARD_MANAGE_FORBIDDEN": "Only the owner or moderators can perform this action",
+    "BOARD_NOT_ALL_COLUMN_NAMES": "Please provide names for all selected columns",
+    "BOARD_NOT_FOUND": "Board not found",
+    "BOARD_TOO_LESS_COLUMNS": "Add at least two columns",
+    "CARD_CREATE_FORBIDDEN": "You can’t create cards on this board",
+    "CARD_DELETE_FORBIDDEN": "You can’t delete this card",
+    "CARD_EMPTY_TEXT": "Card text can’t be empty",
+    "CARD_LIKE_FORBIDDEN": "You can’t vote on cards",
+    "CARD_MOVE_FORBIDDEN": "You can’t move this card",
+    "CARD_NOT_FOUND": "Card not found",
+    "COMMENT_CHILD_CARD": "You can’t comment on grouped cards",
+    "COMMENT_CREATE_FORBIDDEN": "You can’t comment on this board",
+    "COMMENT_DELETE_FORBIDDEN": "You can’t delete this comment",
+    "COMMENT_EMPTY_TEXT": "Comment can’t be empty",
+    "COMMENT_NOT_FOUND": "Comment not found",
+    "GUESTS_FORBIDDEN": "This action isn’t available for guest users",
+    "HTTP_400": "Invalid request",
+    "HTTP_401": "Please sign in",
+    "LIKE_CHILD_CARD": "You can’t vote on grouped cards",
+    "LIKE_LIMIT_REACHED": "You’ve reached the vote limit",
+    "ROLE_OWNER_IMMUTABLE": "The owner role can’t be changed",
+    "ROLE_SET_MODERATOR_DENIED": "Only the owner can assign moderators",
+    "USERNAME_EMPTY": "Please enter a username"
+  },
+  "notifications": {
+    "BOARD_DELETED": "Board deleted",
+    "BOARD_DELETED_NOTIFY": "This board was deleted by the owner. Reloading..."
+  },
+  "icebreakers": {
+    "fun_alien": "If an alien visited today, what would impress them most?",
+    "fun_dream_job": "If you could try any job for a day, what would it be?",
+    "fun_emoji": "Which emoji sums up your mood today?",
+    "fun_fiction": "Which fictional world would you like to live in?",
+    "fun_game_item": "If you could find a magic item today, what would it be?",
+    "fun_game_level": "Which game best represents your week so far?",
+    "fun_game": "If your life were a board game, what rule would change today?",
+    "fun_hobby": "If you had time for any hobby right now, what would you choose?",
+    "fun_joke": "What joke best describes your day?",
+    "fun_magic_trick": "If you could instantly improve one skill, what would it be?",
+    "fun_movie_night": "What movie title fits your day so far?",
+    "fun_movie": "If your week were a movie, what would it be called?",
+    "fun_random": "What unexpected event would make today more fun?",
+    "fun_superpower": "What superpower would help you most at work?",
+    "fun_time_machine": "If you had a time machine, which moment today would you revisit?",
+    "fun_travel": "If you could teleport anywhere right now, where would you go?",
+    "fun_weird_boss": "What feels like the final boss of your day?",
+    "fun_weird_cosmic": "Do you feel aligned with the universe today?",
+    "fun_weird_glitch": "What glitch did you notice in your day?",
+    "fun_weird_matrix": "Red pill or blue pill for today?",
+    "fun_weird_npc": "Do you feel like the main character or a background NPC today?",
+    "fun_weird_patchnotes": "What patch notes would describe your day?",
+    "fun_weird_respawn": "If you could respawn today, when would you start?",
+    "fun_weird_secret": "Did you unlock any secret achievement today?",
+    "fun_weird_sidequest": "What side quest are you currently on?",
+    "fun_weird_simulation": "Does today feel real or like a simulation?",
+    "fun_weird_speedrun": "Are you speedrunning tasks or taking your time?",
+    "light_book": "What book are you reading or recently enjoyed?",
+    "light_cafe": "Home office or café today?",
+    "light_cultural_event": "Have you attended any interesting events recently?",
+    "light_hobby": "What hobby helps you unwind?",
+    "light_music_mood": "Which song instantly boosts your energy?",
+    "light_music": "Which song matches your mood today?",
+    "light_relax": "What helps you relax after a busy day?",
+    "light_room": "Where do you feel most comfortable?",
+    "light_show": "What series are you watching right now?",
+    "light_song_lyric": "Which lyric fits your mood today?",
+    "light_tea": "Tea or coffee — what matches your mood?",
+    "light_walk_place": "If you could go for a walk now, where would you go?",
+    "light_weather": "How’s the weather affecting your mood?",
+    "light_weekend_plan": "Any plans for the weekend?",
+    "light_weekend": "How did you spend your last weekend?",
+    "light_weekly_goal": "What small goal did you achieve this week?",
+    "reflective_challenge": "What challenge taught you the most this week?",
+    "reflective_change": "What small change had a big impact recently?",
+    "reflective_choice": "What decision worked out well recently?",
+    "reflective_growth": "How did you grow this week?",
+    "reflective_habit": "Which habit helped you recently?",
+    "reflective_insight": "What insight did you gain recently?",
+    "reflective_learned": "What’s something new you learned recently?",
+    "reflective_moment": "What moment this week felt especially rewarding?",
+    "reflective_motivation": "What motivated you most this week?",
+    "reflective_practice": "What improved your productivity recently?",
+    "reflective_proud": "What are you most proud of this sprint?",
+    "reflective_skill": "What skill did you improve recently?",
+    "reflective_success": "What recent achievement made you feel proud?",
+    "reflective_team": "How did teamwork help your results this sprint?"
+  }
 }
