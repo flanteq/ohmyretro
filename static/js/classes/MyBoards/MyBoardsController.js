@@ -92,4 +92,25 @@ class MyBoardsController {
       });
     });
   }
+
+  selectTemplate( templateName ){
+    const columnInputs = this.ui.elements.createBoardForm.querySelectorAll(`input[name="column_names"]`);
+    const columnCheckboxes = this.ui.elements.createBoardForm.querySelectorAll('input[name="columns"]');
+    const columns = t(`pages.myboards.templates.${templateName}.columns`);
+    const descriptionBlock = this.ui.elements.templateDescription.querySelector(`.form-control`);
+
+    if (!Array.isArray(columns)) return;
+    for (let i = 0; i < columnInputs.length; i++) {
+      const input = columnInputs[i];
+      const checkbox = columnCheckboxes[i];
+      if (columns[i]) {
+        input.value = columns[i];
+        checkbox.checked = true;
+      } else {
+        input.value = '';
+        checkbox.checked = false;
+      }
+    }
+    descriptionBlock.innerText = t(`pages.myboards.templates.${templateName}.description`);
+  }
 }

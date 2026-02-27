@@ -1,43 +1,58 @@
 <section class="mb-3">
+
+
+
+
+
+
   {{> sidebar/common/ui_blockheader icon='<i class="fa-solid fa-square-plus"></i>' text=t.ui.blocks.newBoard}}
   <div class="sidebar-block__content">
     <div class="d-flex flex-wrap justify-content-center">
-      <form id="createBoardForm" data-action="boardCreate">
-        <div class="input-group">
+      <div class="input-group input-group-sm">
+        <span class="input-group-text" data-bs-toggle="tooltip" data-bs-title="{{{t.ui.tooltips.boardTemplate}}}"><i class="fa-solid fa-table-columns"></i></span>
+        <select class="form-select" data-action="selectTemplate">
+          {{#each t.pages.myboards.templates}}
+          <option value="{{@key}}">{{this.title}}</option>
+          {{/each}}
+        </select>
+      </div>
+      {{> sidebar/common/ui_note text=t.pages.myboards.templates.classic_scrum.description dataUi="template-description"}}
+      <form id="createBoardForm" data-action="boardCreate" class="mt-2 w-100">
+        <div class="input-group input-group-sm">
           <div class="input-group-text bg-success-subtle rounded-bottom-0">
             <input class="form-check-input mt-0" type="checkbox" value="0" name="columns" checked>
           </div>
-          <input type="text" name="column_names" placeholder="{{ t.ui.placeholders.columnName }}" class="form-control rounded-bottom-0" value="{{ t.pages.myboards.defaultColumns.col1 }}" >
+          <input type="text" name="column_names" placeholder="{{ t.ui.placeholders.columnName }}" class="form-control rounded-bottom-0" value="{{ lookup t.pages.myboards.templates.classic_scrum.columns 0 }}" >
         </div>
-        <div class="input-group">
+        <div class="input-group input-group-sm">
           <div class="input-group-text bg-danger-subtle border-top-0 rounded-0">
             <input class="form-check-input mt-0" type="checkbox" value="1" name="columns" checked>
           </div>
-          <input type="text" name="column_names" placeholder="{{ t.ui.placeholders.columnName }}" class="form-control border-top-0 rounded-0" value="{{ t.pages.myboards.defaultColumns.col2 }}">
+          <input type="text" name="column_names" placeholder="{{ t.ui.placeholders.columnName }}" class="form-control border-top-0 rounded-0" value="{{ lookup t.pages.myboards.templates.classic_scrum.columns 1 }}">
         </div>
-        <div class="input-group">
+        <div class="input-group input-group-sm">
           <div class="input-group-text bg-primary-subtle  border-top-0 rounded-0">
             <input class="form-check-input mt-0" type="checkbox" value="2" name="columns" checked>
           </div>
-          <input type="text" name="column_names" placeholder="{{ t.ui.placeholders.columnName }}" class="form-control border-top-0 rounded-0" value="{{ t.pages.myboards.defaultColumns.col3 }}">
+          <input type="text" name="column_names" placeholder="{{ t.ui.placeholders.columnName }}" class="form-control border-top-0 rounded-0" value="{{ lookup t.pages.myboards.templates.classic_scrum.columns 2 }}">
         </div>
-        <div class="input-group">
+        <div class="input-group input-group-sm">
           <div class="input-group-text bg-secondary-subtle border-top-0 rounded-0">
             <input class="form-check-input mt-0" type="checkbox" value="3" name="columns">
           </div>
           <input type="text" name="column_names" placeholder="{{ t.ui.placeholders.columnName }}" class="form-control border-top-0 rounded-0">
         </div>
-        <div class="input-group">
+        <div class="input-group input-group-sm">
           <div class="input-group-text bg-info-subtle border-top-0 rounded-top-0">
             <input class="form-check-input mt-0" type="checkbox" value="4" name="columns">
           </div>
           <input type="text" name="column_names" placeholder="{{ t.ui.placeholders.columnName }}" class="form-control border-top-0 rounded-top-0">
         </div>
-        <div class="input-group mt-2">
+        <div class="input-group mt-2 input-group-sm">
           <span class="input-group-text" data-bs-toggle="tooltip" data-bs-title="{{{t.ui.tooltips.boardPassword}}}"><i class="fa-solid fa-key"></i></span>
           <input type="password" class="form-control" placeholder="({{{t.ui.placeholders.optional}}}) {{{t.ui.placeholders.password}}}" name="password">
         </div>
-        <div class="input-group mt-2">
+        <div class="input-group mt-2 input-group-sm">
           <input id="newBoardName" name="board_name" type="text" class="form-control" placeholder="{{ t.ui.placeholders.boardName }}">
           <button class="btn btn-primary" type="submit">{{ t.ui.buttons.createBoard }}</button>
         </div>

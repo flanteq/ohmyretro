@@ -74,6 +74,7 @@
     },
     "tooltips": {
       "boardPassword": "Users must enter the password to join this board if set",
+      "boardTemplate": "Select one of predefined templates",
       "btnDelete": "Delete",
       "btnLike": "Vote for this card",
       "btnShowChildren": "Show or hide grouped cards",
@@ -104,11 +105,6 @@
         "owner": "Owned by me",
         "participant": "Participating"
       },
-      "defaultColumns": {
-        "col1": "Went well",
-        "col2": "To improve",
-        "col3": "Action items"
-      },
       "table": {
         "cards": "Cards",
         "created": "Created",
@@ -117,6 +113,38 @@
         "owner": "Owner",
         "role": "Role",
         "type": "Board type"
+      },
+      "templates": {
+        "classic_scrum": {
+          "title": "Classic Scrum",
+          "description": "A traditional retrospective format: reflect on what went well, what could be improved, and define the next steps.",
+          "columns": ["Went well", "To improve", "Action items"]
+        },
+        "start_stop_continue": {
+          "title": "Start / Stop / Continue",
+          "description": "Identify what the team should start doing, stop doing, and continue doing.",
+          "columns": ["Start", "Stop", "Continue"]
+        },
+        "mad_sad_glad": {
+          "title": "Mad / Sad / Glad",
+          "description": "An emotion-based format to discuss what caused frustration, disappointment, or satisfaction.",
+          "columns": ["Mad", "Sad", "Glad"]
+        },
+        "four_ls": {
+          "title": "4 Ls",
+          "description": "Review the sprint through four lenses: what we liked, learned, lacked, and longed for.",
+          "columns": ["Liked", "Learned", "Lacked", "Longed for"]
+        },
+        "sailboat": {
+          "title": "Sailboat",
+          "description": "A metaphor-based format: what moves the team forward, what slows it down, what the goal is, and what risks lie ahead.",
+          "columns": ["Wind", "Anchor", "Goal", "Risks"]
+        },
+        "lean_coffee": {
+          "title": "Lean Coffee",
+          "description": "The team proposes topics, votes on priorities, and discusses them in time-boxed sessions.",
+          "columns": ["Topics", "Discussing", "Discussed"]
+        }
       }
     },
     "profile": {

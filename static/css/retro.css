@@ -41,7 +41,7 @@ main{
 textarea{
     resize: none !important;
 }
-textarea:focus, input:focus{
+textarea:focus, input:focus, select:focus{
     box-shadow: none !important;
 }
 table{

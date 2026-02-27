@@ -31,6 +31,8 @@ class MyBoardsPageController {
   }
 
   initUI(){
+    this.ui.elements.createBoardForm = document.querySelector(`form[data-action="boardCreate"]`);
+    this.ui.elements.templateDescription = document.querySelector(`[data-ui="template-description"]`);
   }
 
   initUIEvents(){
@@ -48,5 +50,8 @@ class MyBoardsPageController {
     uiEvents.onPage('fetchBoards', (data) => {
       this.myboards.fetchBoards();
     });
+    uiEvents.onPage('selectTemplate', (data, {element}) => {
+      this.myboards.selectTemplate( element.value );
+    })
   }
 }
