@@ -100,6 +100,22 @@ class BoardController {
       this.state.board.max_likes = max_likes;
       this._recountLikes();
     });
+
+    this.socket.on('state:board:phase', ( { phase }) => {
+      this.state.board.phase = phase;
+      this.ui.elements.boardPhase.innerText = t(`ui.phase.${phase}`);
+      const currentPhaseButton = document.querySelector(`input[name="board-phase"][value="${this.state.board.phase}"]`);
+      if( currentPhaseButton ) {
+        currentPhaseButton.checked = true;
+      } else {
+        const allPhaseButtons = document.querySelectorAll(`input[name="board-phase"]`);
+        allPhaseButtons.forEach( button => {
+          button.checked = false;
+        });
+      }
+      this.ability = this._createAbility();
+      this.updatePermissionsUI();
+    });
   }
 
   _socketCardEvents(){
@@ -335,8 +351,11 @@ class BoardController {
     document.title = this.state.board.name ? `OhMyRetro: ${this.state.board.name}` : 'OhMyRetro';
     this.ui.elements.root.replaceChildren();
     this.ui.elements.boardTimer.render( this.state.board.timers );
+    this.ui.elements.boardPhase.innerText = t(`ui.phase.${this.state.board.phase}`);
     this.ui.elements.likesLimit.value = this.state.board.max_likes | 0;
     this.likesCount = this.state.userLikes;
+    const currentPhaseButton = document.querySelector(`input[name="board-phase"][value="${this.state.board.phase}"]`);
+    if( currentPhaseButton ) currentPhaseButton.checked = true;
 
     this._prepareUsers();
     this._prepareColumns();
@@ -348,7 +367,7 @@ class BoardController {
     this.boardColumns.forEach( column => {
       AppUtils.sortElements( column.ui.content, 'column-card', this.ui.settings.sortRule );
     });
-
+    this.updatePermissionsUI();
     delete this.state.userLikes;
   }
 
@@ -422,13 +441,21 @@ class BoardController {
   _createAbility(){
     var userId = this.auth.id;
     var role = this.auth.role;
-    var policy = window.BOARD_POLICY || {};
-    var allowed = new Set(policy[role] || []);
+    var phase = this.state ? this.state.board.phase : 'created';
+    var rolePolicy = window.BOARD_POLICY || {};
+    var phasePolicy = window.PHASE_POLICY || {};
+    var roleAllowed = new Set(rolePolicy[role] || []);
+    var phaseAllowed = new Set(phasePolicy[phase] || []);
+    var phaseBypassRoles = new Set(['owner', 'moderator']);
     function can(action, subject) {
-      if( allowed.has(action)) return true;
-      if( allowed.has(action + ':own') && subject?.state.author === userId ) return true;
-      return false;
+      if ( phase === 'closed' && !phaseAllowed.has(action) ) return false;
+      var rolePermitted = roleAllowed.has(action) || ( roleAllowed.has(action + ':own') && subject?.state.author === userId );
+      if (!rolePermitted) return false;
+      if (phaseBypassRoles.has(role)) return true;
+      var phasePermitted = phaseAllowed.has(action) || ( phaseAllowed.has(action + ':own') && subject?.state.author === userId );
+      return phasePermitted;
     }
+
     return { can: can };
   }
 
@@ -532,19 +559,19 @@ class BoardController {
 
   startTimer() {
     const boardId = this.boardId;
-    if (!this.ability.can('board:manage')) return;
+    if (!this.ability.can('board:manage:timer')) return;
     this.socket.emit('timer:start', { boardId, minutes: Number( document.querySelector(`input[name="timer-minutes"]`).value.trim() ) } );
   }
 
   stopTimer() {
     const boardId = this.boardId;
-    if (!this.ability.can('board:manage')) return;
+    if (!this.ability.can('board:manage:timer')) return;
     this.socket.emit('timer:stop', { boardId })
   }
 
   setLikesLimit(){
     const boardId = this.boardId;
-    if (!this.ability.can('board:manage')) return;
+    if (!this.ability.can('board:manage:likes')) return;
     this.socket.emit('likes:limit', { boardId, limit: Number( document.querySelector(`input[name="likes-limit"]`).value.trim() ) } );
   }
 
@@ -552,14 +579,20 @@ class BoardController {
     const boardId = this.boardId;
     const userId = this.ui.elements.rolePicker.getTargetUserId();
     const role = data.role;
-    if (!this.ability.can('board:manage')) return;
+    if (!this.ability.can('board:manage:role')) return;
     this.socket.emit('role:set', { boardId, userId, role });
     this.ui.elements.rolePicker.close();
   }
 
+  phaseChange( targetPhase ){
+    const boardId = this.boardId;
+    if( !this.ability.can('board:manage:phase')) return;
+    this.socket.emit('phase:set', { boardId, targetPhase });
+  }
+
   renewIcebreakers(){
     const boardId = this.boardId;
-    if (!this.ability.can('board:manage')) return;
+    if (!this.ability.can('board:manage:icebreaker')) return;
     this.socket.emit('icebreaker:renew', { boardId, });
   }
 
@@ -588,7 +621,6 @@ class BoardController {
       comment.updateUI( { client: this.auth, ability: this.ability } );
     });
     this.boardColumns.forEach( column => {
-      console.log(column)
       column.ui.footer.classList.toggle('d-none', !this.ability.can('card:create'));
     });
   }

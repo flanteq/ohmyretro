@@ -51,6 +51,10 @@ table{
   flex: 0 0 40% !important;
   max-width: 40%;
 }
+.is-disabled{
+    opacity: 0.5;
+    cursor: not-allowed !important;
+}
 
 /* --- Sidebar styles --- */
 #side-bar{
@@ -67,7 +71,7 @@ table{
 }
 
 .sidebar-block__content {
-    padding-top: .5rem !important;
+    padding-top: .25rem !important;
 }
 
 /* --- Common helpers --- */

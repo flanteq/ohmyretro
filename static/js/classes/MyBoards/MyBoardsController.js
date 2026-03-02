@@ -4,6 +4,7 @@ class MyBoardsController {
     this.ui = ui;
     this.state = null;
     this.ui.pagination = {};
+    this.myBoards = new Map();
   }
 
   init() {
@@ -70,6 +71,7 @@ class MyBoardsController {
   }
 
   renderColumns(){
+    this.myBoards.clear();
     this.state.columns.forEach(column => {
       column.name = t(`pages.myboards.columns.${column.id}`);
       const columnElement = new ColumnView( column );
@@ -89,6 +91,8 @@ class MyBoardsController {
         columnElement.ui.content.appendChild( myBoard.render({
           client: this.auth.id
         }));
+        myBoard.updateUI( { client: this.auth.id });
+        this.myBoards.set( board.id, myBoard );
       });
     });
   }
@@ -112,5 +116,26 @@ class MyBoardsController {
       }
     }
     descriptionBlock.innerText = t(`pages.myboards.templates.${templateName}.description`);
+  }
+
+  async boardOpenClose( action, { boardId } ){
+    try {
+      const result = await fetch(`/api/boards/${boardId}/${action}`, {
+        method: 'POST',
+      });
+      const payload = await result.json();
+      if( !result.ok ) throw payload;
+      const boardElement = this.myBoards.get( boardId );
+      boardElement.state.phase = payload.board.phase;
+      boardElement.ui.content.replaceChildren(
+        boardElement.newTable(
+          boardElement._prepareTableRows( { client: this.auth.id } )
+        )
+      );
+      boardElement.updateUI( { client: this.auth.id } );
+      uiEvents._emit( 'success', payload.message );
+    } catch( error ){
+      uiEvents._emit( 'error', error );
+    }
   }
 }

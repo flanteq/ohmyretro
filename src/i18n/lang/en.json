@@ -3,6 +3,7 @@
     "blocks": {
       "newBoard": "New board",
       "ownerControls": "Manage",
+      "phase": "Phase",
       "refreshBoards": "Refresh boards",
       "timer": "Timer",
       "userControls": "Tools",
@@ -36,9 +37,17 @@
       "likesLimit": "Vote limit",
       "name": "Name",
       "orLoginOauth": "Or continue with",
+      "phase": "Phase",
       "requestedPage": "Requested page",
       "sortRule": "Sort by",
       "timerMinutes": "Minutes"
+    },
+    "phase": {
+      "created": "Preparation",
+      "brainstorm": "Brainstorm",
+      "voting": "Voting",
+      "discussion": "Discussion",
+      "closed": "Retro finished"
     },
     "placeholders": {
       "boardName": "Board name",
@@ -75,6 +84,8 @@
     "tooltips": {
       "boardPassword": "Users must enter the password to join this board if set",
       "boardTemplate": "Select one of predefined templates",
+      "btnBoardClose": "Retro is active. Click to close and disallow any changes",
+      "btnBoardReopen": "Retro is closed. Click to reopen and set initial phase",
       "btnDelete": "Delete",
       "btnLike": "Vote for this card",
       "btnShowChildren": "Show or hide grouped cards",
@@ -84,6 +95,7 @@
       "language": "Change language",
       "likesLeft": "Remaining votes you can place on cards",
       "likesLimit": "Set a vote limit for this board. Use 0 for unlimited votes.",
+      "phase": "Set the phase for current board",
       "sortRule": "Sort cards by time, votes, or comments",
       "timerMinutes": "Set the timer duration in minutes"
     },
@@ -111,6 +123,7 @@
         "expires": "Expires",
         "layout": "Layout",
         "owner": "Owner",
+        "phase": "Phase",
         "role": "Role",
         "type": "Board type"
       },
@@ -153,10 +166,13 @@
   },
   "errors": {
     "ACCESS_DENIED": "You don’t have access",
+    "ACTION_NOT_ALLOWED_IN_PHASE": "This action is not aalowed in current retro phase",
     "AUTH_UNAUTHORIZED": "Please sign in to continue",
     "AVATAR_FILETYPE_ALLOWED": "Only PNG files are allowed",
     "AVATAR_NO_FILE": "Please select a file",
     "BOARD_DELETE_FORBIDDEN": "Only the board owner can delete this board",
+    "BOARD_CLOSE_FORBIDDEN": "Only the board owner can close this board",
+    "BOARD_REOPEN_FORBIDDEN": "Only the board owner can reopen this board",
     "BOARD_EMPTY_NAME": "Please enter a board name",
     "BOARD_INVALID_PASSWORD": "Incorrect password",
     "BOARD_INVALID_TYPE": "Invalid board type",
@@ -181,13 +197,18 @@
     "HTTP_401": "Please sign in",
     "LIKE_CHILD_CARD": "You can’t vote on grouped cards",
     "LIKE_LIMIT_REACHED": "You’ve reached the vote limit",
+    "PHASE_BOARD_CLOSED": "Can't change phase on closed board",
+    "PHASE_INVALID_TARGET": "Can't change phase to initial state",
+    "PHASE_INVALID_TRANSITION": "Invalid phase transistion",
     "ROLE_OWNER_IMMUTABLE": "The owner role can’t be changed",
     "ROLE_SET_MODERATOR_DENIED": "Only the owner can assign moderators",
     "USERNAME_EMPTY": "Please enter a username"
   },
   "notifications": {
-    "BOARD_DELETED": "Board deleted",
-    "BOARD_DELETED_NOTIFY": "This board was deleted by the owner. Reloading..."
+    "BOARD_DELETED": "Board successfully deleted",
+    "BOARD_DELETED_NOTIFY": "This board was deleted by the owner. Reloading...",
+    "BOARD_CLOSED": "Board successfully closed",
+    "BOARD_REOPENED": "Board successfully reopened"
   },
   "icebreakers": {
     "fun_alien": "If an alien visited today, what would impress them most?",

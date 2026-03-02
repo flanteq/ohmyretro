@@ -77,6 +77,7 @@ class CardView extends BaseView {
     this.ui.buttonComments.classList.toggle('link-primary', !this.ui.commentsCollapsed );
     this.ui.buttonComments.classList.toggle('link-secondary', this.ui.commentsCollapsed );
     this.ui.buttonLikes.classList.toggle('d-none', !showLikeButton);
+    this.ui.buttonLikes.classList.toggle('is-disabled', !context.ability.can('card:like', this));
     this.ui.buttonLikes.classList.toggle('link-primary', this.state.likes.includes(context.client.id) );
     this.ui.buttonLikes.classList.toggle('link-secondary', !this.state.likes.includes(context.client.id));
     this.ui.buttonDelete.classList.toggle('d-none', !showDeleteButton);

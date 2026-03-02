@@ -52,6 +52,12 @@ class MyBoardsPageController {
     });
     uiEvents.onPage('selectTemplate', (data, {element}) => {
       this.myboards.selectTemplate( element.value );
-    })
+    });
+    uiEvents.onPage('boardClose', (data) => {
+      this.myboards.boardOpenClose( 'close', data );
+    });
+    uiEvents.onPage('boardReopen', (data) => {
+      this.myboards.boardOpenClose( 'reopen', data );
+    });
   }
 }

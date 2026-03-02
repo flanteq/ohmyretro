@@ -58,6 +58,46 @@ export class BoardsController {
     return this.boardsService.roleSet( body.boardId, auth.user.sub, 'participant', 'protected' );
   }
 
+  @Post(':id/close')
+  async handleCloseBoard(
+    @Param('id') id: string,
+    @Req() req: Request
+  ) {
+    const auth = (req as any).auth;
+    if (!auth?.isAuthenticated) throw new UnauthorizedException();
+    const user = auth.user;
+    try {
+      //const board = await this.boardsService.getBoardById( id );
+      await this.permissionService.assertCan( user, id, 'board:close' );
+      const board = await this.boardsRepo.changePhase( id, 'closed' );
+      this.boardsGateway.notifyBoardPhase( board );
+      console.log(`[board] Board ${board.name} manually closed`);
+      return { message: `BOARD_CLOSED`, board };
+    } catch( error ){
+      throw new BadRequestException( error.message );
+    }
+  }
+
+  @Post(':id/reopen')
+  async handleReopenBoard(
+    @Param('id') id: string,
+    @Req() req: Request
+  ) {
+    const auth = (req as any).auth;
+    if (!auth?.isAuthenticated) throw new UnauthorizedException();
+    const user = auth.user;
+    try {
+      //const board = await this.boardsService.getBoardById( id );
+      await this.permissionService.assertCan( user, id, 'board:reopen' );
+      const board = await this.boardsRepo.changePhase( id, 'created' );
+      this.boardsGateway.notifyBoardPhase( board );
+      console.log(`[board] Board ${board.name} manually reopened`);
+      return { message: `BOARD_REOPENED`, board };
+    } catch( error ){
+      throw new BadRequestException( error.message );
+    }
+  }
+
   @Get('my')
   async getMyBoards(
     @Req() req: Request,

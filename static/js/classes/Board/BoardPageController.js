@@ -42,6 +42,7 @@ class BoardPageController {
     this.ui.elements.likesLimitDivider = document.querySelector(`[data-ui="likes-limit-divider"]`);
     this.ui.elements.likesLimit = document.querySelector(`input[name="likes-limit"]`);
     this.ui.elements.boardTimer = new BoardTimer();
+    this.ui.elements.boardPhase = document.querySelector(`[data-ui="phase-display"]`);
     this.ui.elements.rolePicker = new RolePickerController({
       getCurrentUser: () => {
         return this.auth;
@@ -156,6 +157,10 @@ class BoardPageController {
 
     uiEvents.onPage('authBoard', (data, meta) => {
       this.board.authBoard( data, meta );
+    });
+
+    uiEvents.onPage('phaseChange', (data, {element}) => {
+      this.board.phaseChange( element.value );
     });
   }
 }

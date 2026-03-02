@@ -4,6 +4,9 @@ BEGIN
   IF NOT EXISTS (SELECT 1 FROM pg_type WHERE typname = 'board_role') THEN
     CREATE TYPE board_role AS ENUM ('owner', 'moderator', 'participant', 'readonly');
   END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_type WHERE typname = 'board_phase') THEN
+    CREATE TYPE board_phase AS ENUM ('created', 'brainstorm', 'voting', 'discussion', 'closed');
+  END IF;
 END$$;
 
 CREATE TABLE IF NOT EXISTS users (
@@ -18,6 +21,7 @@ CREATE TABLE IF NOT EXISTS boards (
   id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
   name TEXT DEFAULT 'Retro Board',
   created_at TIMESTAMP NOT NULL DEFAULT now(),
+  phase board_phase NOT NULL DEFAULT 'created',
   max_likes INTEGER DEFAULT 10 CHECK (max_likes IS NULL OR max_likes > 0),
   password_hash VARCHAR NULL,
   is_guest BOOLEAN NOT NULL DEFAULT false,
