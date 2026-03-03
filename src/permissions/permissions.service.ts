@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { BoardsService } from '../boards/boards.service';
-import { BoardAction, BOARD_POLICY, ACTION_ERROR_CODES, PHASE_BYPASS_ROLES, PHASE_POLICY } from '../boards/boards.policy';
+import { BoardAction, BOARD_POLICY, ACTION_ERROR_CODES, PHASE_POLICY, GLOBAL_POLICY } from '../boards/boards.policy';
 import { AuthUser } from 'src/auth/auth.context';
 
 @Injectable()
@@ -16,46 +16,25 @@ export class PermissionService {
     const board = await this.boardsService.getBoardById( boardId );
     const role = await this.boardsService.roleGet( boardId, user.sub );
 
-    if( board.phase === 'closed' && !['board:manage:role', 'board:close', 'board:reopen'].includes(action) ) throw new Error('BOARD_CLOSED');
+    const globalRoles = GLOBAL_POLICY[action];
+    if( globalRoles?.includes(role) ) return;
 
-    const roleAllowed = BOARD_POLICY[role] || [];
+    const boardPolicy = BOARD_POLICY[role];
     let rolePermitted = false;
-    if (roleAllowed.includes(action)) {
+    if( boardPolicy.includes(action) )
       rolePermitted = true;
-    }
-    if ( !rolePermitted && action.endsWith(':delete') ) {
-      const ownAction = `${action}:own` as BoardAction;
-      if (
-        roleAllowed.includes(ownAction) &&
-        subject?.author === user.sub
-      ) {
-        rolePermitted = true;
-      }
-    }
-    if (!rolePermitted) {
-      throw new Error( ACTION_ERROR_CODES[action] || 'ACCESS_DENIED' );
-    }
+    if( boardPolicy.includes(`${action}:own`) && subject?.author === user.sub )
+      rolePermitted = true;
+    if( !rolePermitted ) throw new Error( ACTION_ERROR_CODES[action] || 'ACCESS_DENIED' );
 
-    // Phase bypass
-    if (PHASE_BYPASS_ROLES.includes(role)) {
-      return;
-    }
-
-    const phaseAllowed = PHASE_POLICY[board.phase] || [];
+    const phasePolicy = PHASE_POLICY[board.phase];
     let phasePermitted = false;
-    if (phaseAllowed.includes(action)) {
+    if( phasePolicy[action]?.includes(role) )
       phasePermitted = true;
-    }
+    if( phasePolicy[`${action}:own`]?.includes(role) && subject?.author === user.sub )
+      phasePermitted = true;
+    if( !phasePermitted ) throw new Error('ACTION_NOT_ALLOWED_IN_PHASE');
 
-    if ( !phasePermitted && action.endsWith(':delete') ) {
-      const ownAction = `${action}:own` as BoardAction;
-      if ( phaseAllowed.includes(ownAction) && subject?.author === user.sub ) {
-        phasePermitted = true;
-      }
-    }
-
-    if (!phasePermitted) {
-      throw new Error('ACTION_NOT_ALLOWED_IN_PHASE');
-    }
+    return;
   }
 }

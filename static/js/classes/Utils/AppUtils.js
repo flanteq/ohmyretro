@@ -33,46 +33,28 @@ class AppUtils {
     return hash;
   }
 
-  /*static collectDataset(element) {
-    const data = {};
-    while (element && element !== this.root) {
-      Object.assign(data, element.dataset);
-      element = element.parentElement;
-    }
-    return data;
-  }*/
   static collectDataset(element) {
     const data = {};
-
     while (element && element !== this.root) {
       for (const [key, value] of Object.entries(element.dataset)) {
         if (!(key in data)) {
           data[key] = value;
         }
       }
-
       element = element.parentElement;
     }
-
     return data;
   }
 
   static sortElements(root, itemClass, sortRule) {
     if (!root) return;
-
-    // Берём ТОЛЬКО прямых детей root
-    const items = Array.from(root.children)
-      .filter(el => el.classList.contains(itemClass));
-
+    const items = Array.from(root.children).filter(el => el.classList.contains(itemClass));
     if (!items.length) return;
-
-    // Запоминаем стартовые позиции
     const firstPositions = new Map();
     items.forEach(item => {
       firstPositions.set(item, item.getBoundingClientRect());
     });
 
-    // Сортировка
     items.sort((a, b) => {
       if (sortRule === "like") {
         return Number(b.dataset.likes) - Number(a.dataset.likes);
@@ -85,21 +67,15 @@ class AppUtils {
       if (sortRule === "comments") {
         return Number(b.dataset.comments) - Number(a.dataset.comments);
       }
-
       return 0;
     });
 
-    // Переставляем элементы
     items.forEach(item => root.appendChild(item));
-
-    // FLIP-анимация
     items.forEach(item => {
       const first = firstPositions.get(item);
       const last = item.getBoundingClientRect();
-
       const dx = first.left - last.left;
       const dy = first.top - last.top;
-
       item.style.transform = `translate(${dx}px, ${dy}px)`;
       item.style.transition = "none";
     });

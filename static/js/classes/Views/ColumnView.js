@@ -73,12 +73,25 @@ class ColumnView extends BaseView{
       }
     });
 
+    const formIconHolder = this.newElement({
+      tag: 'span',
+      classList: `input-group-text`.trim()
+    });
+
+    const formIcon = this.newElement({
+      tag: 'i',
+      classList: `fa-solid fa-file-circle-plus`.trim()
+    });
+
     const formInput = this.newElement({
       tag: `textarea`,
+      id: `form-${this.state.id}`,
       classList: `form-control`,
       placeholder: t('ui.placeholders.newCard'),
       name: 'text'
     });
+
+    formIconHolder.append( formIcon );
 
     const formButton = this.newElement({
       tag: 'button',
@@ -89,7 +102,7 @@ class ColumnView extends BaseView{
       }
     });
 
-    element.append(formInput, formButton);
+    element.append(formIconHolder, formInput, formButton);
     this.ui.footer = element;
     return element;
   }

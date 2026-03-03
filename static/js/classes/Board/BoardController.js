@@ -442,18 +442,24 @@ class BoardController {
     var userId = this.auth.id;
     var role = this.auth.role;
     var phase = this.state ? this.state.board.phase : 'created';
-    var rolePolicy = window.BOARD_POLICY || {};
-    var phasePolicy = window.PHASE_POLICY || {};
-    var roleAllowed = new Set(rolePolicy[role] || []);
-    var phaseAllowed = new Set(phasePolicy[phase] || []);
-    var phaseBypassRoles = new Set(['owner', 'moderator']);
-    function can(action, subject) {
-      if ( phase === 'closed' && !phaseAllowed.has(action) ) return false;
-      var rolePermitted = roleAllowed.has(action) || ( roleAllowed.has(action + ':own') && subject?.state.author === userId );
-      if (!rolePermitted) return false;
-      if (phaseBypassRoles.has(role)) return true;
-      var phasePermitted = phaseAllowed.has(action) || ( phaseAllowed.has(action + ':own') && subject?.state.author === userId );
-      return phasePermitted;
+
+    const globalPolicy = window.GLOBAL_POLICY || {};
+    const boardPolicy  = window.BOARD_POLICY || {};
+    const phasePolicy  = window.PHASE_POLICY || {};
+
+    function can( action, subject ){
+      const globalRoles = globalPolicy[action];
+      if( globalRoles && globalRoles.includes( role ) ) return true;
+
+      const roleActions = boardPolicy[role] || [];
+      const rolePermitted = roleActions.includes( action ) || ( roleActions.includes(action + ":own") && subject?.state.author === userId );
+      if( !rolePermitted ) return false;
+
+      const phaseConfig = phasePolicy[phase] || {};
+      const phasePermitted = phaseConfig[action]?.includes( role ) || ( phaseConfig[action + ':own']?.includes(role) && subject?.state?.author === userId);
+      if( !phasePermitted ) return false;
+
+      return true;
     }
 
     return { can: can };

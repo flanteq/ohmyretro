@@ -24,6 +24,7 @@ class CardView extends BaseView {
       buttonChildren: this.element.querySelector(`button[data-action="childrenToggle"]`),
       buttonComments: this.element.querySelector(`button[data-action="commentToggle"]`),
       buttonLikes: this.element.querySelector(`button[data-action="cardLike"]`),
+      buttonEdit: this.element.querySelector(`button[data-action="cardGetEdit"]`),
       buttonDelete: this.element.querySelector(`button[data-action="cardDelete"]`),
       childrenCount: this.element.querySelector(`button[data-action="childrenToggle"] span`),
       commentsCount: this.element.querySelector(`button[data-action="commentToggle"] span`),
@@ -91,6 +92,8 @@ class CardView extends BaseView {
 
     this.element.dataset.likes = this.state.likes.length;
     this.element.dataset.comments = this.state.comments;
+
+    this.element.setAttribute( 'draggable', context.ability.can('card:move', this) );
   }
 
   renderContent(){

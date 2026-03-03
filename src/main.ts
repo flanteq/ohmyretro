@@ -6,8 +6,10 @@ import { NotFoundExceptionFilter } from './frontend/notfound.exception';
 import { i18nMiddleware } from './i18n/i18n.middleware';
 import { I18nService } from './i18n/i18n.service';
 import cookieParser from 'cookie-parser';
+import { validatePolicies } from './boards/boards.policy';
 
 async function bootstrap() {
+  validatePolicies();
   const app = await NestFactory.create<NestExpressApplication>(AppModule);
   const i18n = app.get(I18nService);
 

@@ -62,6 +62,10 @@ table{
     /* height: 100vh; */
 }
 
+.sidebar-content section:not(:last-child){
+    margin-bottom: .75rem !important;
+}
+
 .retro-name{
     text-align: center;
 }

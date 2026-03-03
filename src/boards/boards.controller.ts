@@ -67,8 +67,7 @@ export class BoardsController {
     if (!auth?.isAuthenticated) throw new UnauthorizedException();
     const user = auth.user;
     try {
-      //const board = await this.boardsService.getBoardById( id );
-      await this.permissionService.assertCan( user, id, 'board:close' );
+      await this.permissionService.assertCan( user, id, 'board:state:close' );
       const board = await this.boardsRepo.changePhase( id, 'closed' );
       this.boardsGateway.notifyBoardPhase( board );
       console.log(`[board] Board ${board.name} manually closed`);
@@ -87,8 +86,7 @@ export class BoardsController {
     if (!auth?.isAuthenticated) throw new UnauthorizedException();
     const user = auth.user;
     try {
-      //const board = await this.boardsService.getBoardById( id );
-      await this.permissionService.assertCan( user, id, 'board:reopen' );
+      await this.permissionService.assertCan( user, id, 'board:state:reopen' );
       const board = await this.boardsRepo.changePhase( id, 'created' );
       this.boardsGateway.notifyBoardPhase( board );
       console.log(`[board] Board ${board.name} manually reopened`);

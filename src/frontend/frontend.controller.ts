@@ -2,7 +2,7 @@ import { BoardsService } from '../boards/boards.service';
 import { Controller, Get, Param, Res, Req, NotFoundException, Next } from '@nestjs/common';
 import { getAuthContext } from '../auth/auth.helper';
 import type { Response, Request } from 'express';
-import { BOARD_POLICY, PHASE_POLICY } from 'src/boards/boards.policy';
+import { GLOBAL_POLICY, BOARD_POLICY, PHASE_POLICY } from 'src/boards/boards.policy';
 
 @Controller()
 export class FrontendController {
@@ -59,8 +59,9 @@ export class FrontendController {
       board,
       auth,
       needAuth,
-      rolePolicyJson: JSON.stringify(BOARD_POLICY),
-      phasePolicyJson: JSON.stringify(PHASE_POLICY)
+      globalPolicy: JSON.stringify(GLOBAL_POLICY),
+      boardPolicy: JSON.stringify(BOARD_POLICY),
+      phasePolicy: JSON.stringify(PHASE_POLICY)
     });
   }
 
