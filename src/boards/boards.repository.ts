@@ -1,6 +1,7 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { Pool } from 'pg';
 import { AuthUser } from '../auth/auth.context';
+import { RetroPhase } from './boards.policy';
 
 @Injectable()
 export class BoardsRepository {
@@ -257,6 +258,33 @@ export class BoardsRepository {
     return result.rowCount ?? 0;
   }
 
+  async closeInactiveBoards(): Promise<number>{
+    const { rows } = await this.pool.query(
+      `
+      WITH closed_boards AS (
+        UPDATE boards b
+        SET phase = 'closed'
+        WHERE b.phase <> 'closed'
+          AND (
+            SELECT GREATEST(
+              COALESCE(MAX(cc.created_at), b.created_at),
+              COALESCE(MAX(cl.created_at), b.created_at),
+              COALESCE(MAX(cm.created_at), b.created_at)
+            )
+            FROM board_columns bc
+            LEFT JOIN column_cards cc ON cc.column_id = bc.id
+            LEFT JOIN card_likes cl ON cl.card_id = cc.id
+            LEFT JOIN card_comments cm ON cm.card_id = cc.id
+            WHERE bc.board_id = b.id
+          ) < NOW() - INTERVAL '12 hours'
+        RETURNING b.id
+      )
+      SELECT COUNT(*) AS closed_count FROM closed_boards;
+      `
+    );
+    return rows[0].closed_count;
+  }
+
   async roleSet(
     boardId: string,
     userId: string,
@@ -361,5 +389,21 @@ export class BoardsRepository {
       [boardId, value],
     );
     return rows[0];
+  }
+
+  async changePhase(
+    boardId: string,
+    phase: RetroPhase
+  ) {
+    const { rows } = await this.pool.query(
+      `
+      UPDATE boards
+      SET phase = $2
+      WHERE id = $1
+      RETURNING *
+      `,
+      [boardId, phase]
+    );
+    return rows[0]
   }
 }

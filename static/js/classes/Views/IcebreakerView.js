@@ -2,7 +2,7 @@ class IcebreakerView extends BaseView {
   render( text ){
     const element = this.newElement({
       tag: 'div',
-      classList: `input-group input-group-sm mt-2`
+      classList: `input-group input-group-sm mt-1`
     })
     const iconWrapper = this.newElement({
       tag: 'div',

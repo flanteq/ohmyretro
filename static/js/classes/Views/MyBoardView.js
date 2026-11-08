@@ -15,18 +15,38 @@ class MyBoardView extends BaseView {
     return found;
   }
 
+  parse() {
+    this.ui = {
+      content: this.element.querySelector(`.board-content`),
+      buttonClose: this.element.querySelector(`button[data-action="boardClose"]`),
+      buttonReopen: this.element.querySelector(`button[data-action="boardReopen"]`),
+      buttonDelete: this.element.querySelector(`button[data-action="boardDelete"]`),
+    };
+  }
+
+  updateUI( context ){
+    const showButtonClose = ( this.state.owner_id === context.client && this.state.phase !== 'closed' );
+    const showButtonReopen = ( this.state.owner_id === context.client && this.state.phase === 'closed' );
+    const showButtonDelete = this.state.owner_id === context.client;
+
+    this.ui.buttonClose.classList.toggle('d-none', !showButtonClose );
+    this.ui.buttonReopen.classList.toggle('d-none', !showButtonReopen );
+    this.ui.buttonDelete.classList.toggle('d-none', !showButtonDelete );
+  }
+
   render( context = {} ){
     this.assertContext( context );
-    const element = this.newElement({
+    this.element = this.newElement({
       tag: 'div',
       classList: `${this.constructor.mainClass} ${BASE_CLASSES.myboard.wrapper}`,
       dataset: { boardId: this.state.id }
     });
-    element.append(
+    this.element.append(
       this.renderHeader( context ),
       this.renderContent( context )
     );
-    return element;
+    this.parse();
+    return this.element;
   }
 
   renderHeader( context ){
@@ -53,23 +73,53 @@ class MyBoardView extends BaseView {
         role: 'link',
         action: `/board/${this.state.id}`,
         icon: 'fa-solid fa-up-right-from-square',
-        className: `link-primary`.trim()
+        className: `link-primary`.trim(),
+        title: t('ui.tooltips.btnToBoard')
+      }),
+      this.newButton({
+        role: 'button',
+        action: 'boardClose',
+        icon: 'fa-solid fa-lock-open',
+        className: `link-secondary`.trim(),
+        title: t('ui.tooltips.btnBoardClose')
+      }),
+      this.newButton({
+        role: 'button',
+        action: 'boardReopen',
+        icon: 'fa-solid fa-lock',
+        className: `link-primary`.trim(),
+        title: t('ui.tooltips.btnBoardReopen')
+      }),
+      this.newButton({
+        role: 'button',
+        action: 'boardDelete',
+        icon: 'fa-solid fa-trash',
+        className: `link-danger`.trim(),
+        title: t('ui.tooltips.btnDelete')
       })
     );
 
-    if( this.state.owner_id == context.client ){
-      buttons.append(
-        this.newButton({
-          role: 'button',
-          action: 'boardDelete',
-          icon: 'fa-solid fa-trash',
-          className: `link-danger`.trim()
-        })
-      );
-    }
-
     element.append(name, buttons);
     return element;
+  }
+
+  _prepareTableRows( context ){
+    const rows = [
+      [t('pages.myboards.table.owner'), this.state.owner_name],
+      [t('pages.myboards.table.type'), t(`pages.myboards.boardTypes.${this.state.board_type}`)],
+      [t('pages.myboards.table.phase'), t(`ui.phase.${this.state.phase}`)],
+      this.state.owner_id != context.client && [
+        t('pages.myboards.table.role'), t(`ui.roles.${this.state.role}`)
+      ],
+      [t('pages.myboards.table.created'), moment(this.state.created_at).format('DD.MM.YYYY')],
+      this.state.expires_at && [
+        t('pages.myboards.table.expires'),
+        moment(this.state.expires_at).format('DD.MM.YYYY')
+      ],
+      [t('pages.myboards.table.layout'), `${this.state.columns_count} Columns`],
+      [t('pages.myboards.table.cards'), this.state.cards_count]
+    ].filter(Boolean);
+    return rows;
   }
 
   renderContent( context ){
@@ -78,20 +128,7 @@ class MyBoardView extends BaseView {
       classList: `${this.constructor.prefix}-content ${BASE_CLASSES.myboard.content}`
     });
 
-    const rows = [
-      [t('onPage.myboards.table.owner'), this.state.owner_name],
-      [t('onPage.myboards.table.type'), t(`onPage.myboards.boardTypes.${this.state.board_type}`)],
-      this.state.owner_id != context.client && [
-        t('onPage.myboards.table.role'), t(`ui.roles.${this.state.role}`)
-      ],
-      [t('onPage.myboards.table.created'), moment(this.state.created_at).format('DD.MM.YYYY')],
-      this.state.expires_at && [
-        t('onPage.myboards.table.expires'),
-        moment(this.state.expires_at).format('DD.MM.YYYY')
-      ],
-      [t('onPage.myboards.table.layout'), `${this.state.columns_count} Columns`],
-      [t('onPage.myboards.table.cards'), this.state.cards_count]
-    ].filter(Boolean);
+    const rows = this._prepareTableRows( context );
     element.appendChild( this.newTable( rows ) );
     return element;
   }

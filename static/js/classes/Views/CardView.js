@@ -24,6 +24,7 @@ class CardView extends BaseView {
       buttonChildren: this.element.querySelector(`button[data-action="childrenToggle"]`),
       buttonComments: this.element.querySelector(`button[data-action="commentToggle"]`),
       buttonLikes: this.element.querySelector(`button[data-action="cardLike"]`),
+      buttonEdit: this.element.querySelector(`button[data-action="cardGetEdit"]`),
       buttonDelete: this.element.querySelector(`button[data-action="cardDelete"]`),
       childrenCount: this.element.querySelector(`button[data-action="childrenToggle"] span`),
       commentsCount: this.element.querySelector(`button[data-action="commentToggle"] span`),
@@ -77,6 +78,7 @@ class CardView extends BaseView {
     this.ui.buttonComments.classList.toggle('link-primary', !this.ui.commentsCollapsed );
     this.ui.buttonComments.classList.toggle('link-secondary', this.ui.commentsCollapsed );
     this.ui.buttonLikes.classList.toggle('d-none', !showLikeButton);
+    this.ui.buttonLikes.classList.toggle('is-disabled', !context.ability.can('card:like', this));
     this.ui.buttonLikes.classList.toggle('link-primary', this.state.likes.includes(context.client.id) );
     this.ui.buttonLikes.classList.toggle('link-secondary', !this.state.likes.includes(context.client.id));
     this.ui.buttonDelete.classList.toggle('d-none', !showDeleteButton);
@@ -90,6 +92,8 @@ class CardView extends BaseView {
 
     this.element.dataset.likes = this.state.likes.length;
     this.element.dataset.comments = this.state.comments;
+
+    this.element.setAttribute( 'draggable', context.ability.can('card:move', this) );
   }
 
   renderContent(){
@@ -121,27 +125,31 @@ class CardView extends BaseView {
         action: 'childrenToggle',
         icon: 'fa-solid fa-layer-group',
         text: ( this.state.children == 0 ) ? "" : this.state.children,
-        className: `link-secondary`.trim()
+        className: `link-secondary`.trim(),
+        title: t('ui.tooltips.btnShowChildren')
       }),
       this.newButton({
         role: 'button',
         action: 'commentToggle',
         icon: 'fa-solid fa-comment',
         text: ( this.state.comments == 0 ) ? "" : this.state.comments,
-        className: `link-secondary`.trim()
+        className: `link-secondary`.trim(),
+        title: t('ui.tooltips.btnShowComments')
       }),
       this.newButton({
         role: 'button',
         action: 'cardLike',
         icon: 'fa-solid fa-thumbs-up',
         text: ( this.state.likes.length == 0 ) ? "" : this.state.likes.length,
-        className: `${this.state.likes.includes(context.client.id) ? 'link-primary' : 'link-secondary'}`.trim()
+        className: `${this.state.likes.includes(context.client.id) ? 'link-primary' : 'link-secondary'}`.trim(),
+        title: t('ui.tooltips.btnLike')
       }),
       this.newButton({
         role: 'button',
         action: 'cardDelete',
         icon: 'fa-solid fa-trash',
-        className: `link-danger`.trim()
+        className: `link-danger`.trim(),
+        title: t('ui.tooltips.btnDelete')
       })
     );
 

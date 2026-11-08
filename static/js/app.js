@@ -4,7 +4,7 @@ const THEME_ICONS = {
 };
 
 const BASE_CLASSES = {
-  form: 'input-group',
+  form: 'input-group input-group-sm',
   button: 'btn btn-sm',
   userName: 'mx-2',
   column: {

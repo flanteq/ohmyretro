@@ -41,7 +41,7 @@ main{
 textarea{
     resize: none !important;
 }
-textarea:focus, input:focus{
+textarea:focus, input:focus, select:focus{
     box-shadow: none !important;
 }
 table{
@@ -51,11 +51,19 @@ table{
   flex: 0 0 40% !important;
   max-width: 40%;
 }
+.is-disabled{
+    opacity: 0.5;
+    cursor: not-allowed !important;
+}
 
 /* --- Sidebar styles --- */
 #side-bar{
     width: 300px;
     /* height: 100vh; */
+}
+
+.sidebar-content section:not(:last-child){
+    margin-bottom: .75rem !important;
 }
 
 .retro-name{
@@ -67,7 +75,7 @@ table{
 }
 
 .sidebar-block__content {
-    padding-top: .5rem !important;
+    padding-top: .25rem !important;
 }
 
 /* --- Common helpers --- */

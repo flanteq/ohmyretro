@@ -66,7 +66,8 @@ class CommentView extends BaseView {
         role: 'button',
         action: 'commentDelete',
         icon: 'fa-solid fa-trash',
-        className: `link-danger ${ !context.ability.can('comment:delete', this) ? 'd-none' : ''}`.trim()
+        className: `link-danger ${ !context.ability.can('comment:delete', this) ? 'd-none' : ''}`.trim(),
+        title: t('ui.tooltips.btnDelete')
       })
     );
     return element;

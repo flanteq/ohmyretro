@@ -76,7 +76,7 @@ class BoardController {
 
     this.socket.on('event:board:delete', ( data ) => {
       if (data.boardId === this.boardId) {
-        alert(t('messages.BOARD_DELETED_NOTIFY'));
+        alert(t('notifications.BOARD_DELETED_NOTIFY'));
         window.location.href = '/myboards';
       }
     });
@@ -99,7 +99,22 @@ class BoardController {
     this.socket.on('state:likes:limit', ( { max_likes } ) => {
       this.state.board.max_likes = max_likes;
       this._recountLikes();
-      console.log(this);
+    });
+
+    this.socket.on('state:board:phase', ( { phase }) => {
+      this.state.board.phase = phase;
+      this.ui.elements.boardPhase.innerText = t(`ui.phase.${phase}`);
+      const currentPhaseButton = document.querySelector(`input[name="board-phase"][value="${this.state.board.phase}"]`);
+      if( currentPhaseButton ) {
+        currentPhaseButton.checked = true;
+      } else {
+        const allPhaseButtons = document.querySelectorAll(`input[name="board-phase"]`);
+        allPhaseButtons.forEach( button => {
+          button.checked = false;
+        });
+      }
+      this.ability = this._createAbility();
+      this.updatePermissionsUI();
     });
   }
 
@@ -311,13 +326,18 @@ class BoardController {
 
   _recountLikes(){
     let likesLeft = null;
+    let showLimit = true;
+    this.ui.elements.likesLimitDisplay.innerText = this.state.board.max_likes;
     if( !this.state.board.max_likes || this.state.board.max_likes == 0 ){
-      console.log(this.state.board.max_likes)
-      this.ui.elements.likesCounter.innerText = "∞";
+      showLimit = false;
+      this.ui.elements.likesLeftDisplay.innerText = "∞";
     } else {
+      showLimit = true;
       likesLeft = ( this.state.board.max_likes - this.likesCount > 0) ? this.state.board.max_likes - this.likesCount : 0;
-      this.ui.elements.likesCounter.innerText = likesLeft;
+      this.ui.elements.likesLeftDisplay.innerText = likesLeft;
     }
+    this.ui.elements.likesLimitDisplay.classList.toggle('d-none', !showLimit);
+    this.ui.elements.likesLimitDivider.classList.toggle('d-none', !showLimit);
   }
 
   _updateRole( role ){
@@ -331,8 +351,11 @@ class BoardController {
     document.title = this.state.board.name ? `OhMyRetro: ${this.state.board.name}` : 'OhMyRetro';
     this.ui.elements.root.replaceChildren();
     this.ui.elements.boardTimer.render( this.state.board.timers );
+    this.ui.elements.boardPhase.innerText = t(`ui.phase.${this.state.board.phase}`);
     this.ui.elements.likesLimit.value = this.state.board.max_likes | 0;
     this.likesCount = this.state.userLikes;
+    const currentPhaseButton = document.querySelector(`input[name="board-phase"][value="${this.state.board.phase}"]`);
+    if( currentPhaseButton ) currentPhaseButton.checked = true;
 
     this._prepareUsers();
     this._prepareColumns();
@@ -344,7 +367,7 @@ class BoardController {
     this.boardColumns.forEach( column => {
       AppUtils.sortElements( column.ui.content, 'column-card', this.ui.settings.sortRule );
     });
-
+    this.updatePermissionsUI();
     delete this.state.userLikes;
   }
 
@@ -418,13 +441,27 @@ class BoardController {
   _createAbility(){
     var userId = this.auth.id;
     var role = this.auth.role;
-    var policy = window.BOARD_POLICY || {};
-    var allowed = new Set(policy[role] || []);
-    function can(action, subject) {
-      if( allowed.has(action)) return true;
-      if( allowed.has(action + ':own') && subject?.state.author === userId ) return true;
-      return false;
+    var phase = this.state ? this.state.board.phase : 'created';
+
+    const globalPolicy = window.GLOBAL_POLICY || {};
+    const boardPolicy  = window.BOARD_POLICY || {};
+    const phasePolicy  = window.PHASE_POLICY || {};
+
+    function can( action, subject ){
+      const globalRoles = globalPolicy[action];
+      if( globalRoles && globalRoles.includes( role ) ) return true;
+
+      const roleActions = boardPolicy[role] || [];
+      const rolePermitted = roleActions.includes( action ) || ( roleActions.includes(action + ":own") && subject?.state.author === userId );
+      if( !rolePermitted ) return false;
+
+      const phaseConfig = phasePolicy[phase] || {};
+      const phasePermitted = phaseConfig[action]?.includes( role ) || ( phaseConfig[action + ':own']?.includes(role) && subject?.state?.author === userId);
+      if( !phasePermitted ) return false;
+
+      return true;
     }
+
     return { can: can };
   }
 
@@ -528,19 +565,19 @@ class BoardController {
 
   startTimer() {
     const boardId = this.boardId;
-    if (!this.ability.can('board:manage')) return;
+    if (!this.ability.can('board:manage:timer')) return;
     this.socket.emit('timer:start', { boardId, minutes: Number( document.querySelector(`input[name="timer-minutes"]`).value.trim() ) } );
   }
 
   stopTimer() {
     const boardId = this.boardId;
-    if (!this.ability.can('board:manage')) return;
+    if (!this.ability.can('board:manage:timer')) return;
     this.socket.emit('timer:stop', { boardId })
   }
 
   setLikesLimit(){
     const boardId = this.boardId;
-    if (!this.ability.can('board:manage')) return;
+    if (!this.ability.can('board:manage:likes')) return;
     this.socket.emit('likes:limit', { boardId, limit: Number( document.querySelector(`input[name="likes-limit"]`).value.trim() ) } );
   }
 
@@ -548,14 +585,20 @@ class BoardController {
     const boardId = this.boardId;
     const userId = this.ui.elements.rolePicker.getTargetUserId();
     const role = data.role;
-    if (!this.ability.can('role:set')) return;
+    if (!this.ability.can('board:manage:role')) return;
     this.socket.emit('role:set', { boardId, userId, role });
     this.ui.elements.rolePicker.close();
   }
 
+  phaseChange( targetPhase ){
+    const boardId = this.boardId;
+    if( !this.ability.can('board:manage:phase')) return;
+    this.socket.emit('phase:set', { boardId, targetPhase });
+  }
+
   renewIcebreakers(){
     const boardId = this.boardId;
-    if (!this.ability.can('board:manage')) return;
+    if (!this.ability.can('board:manage:icebreaker')) return;
     this.socket.emit('icebreaker:renew', { boardId, });
   }
 
@@ -584,7 +627,6 @@ class BoardController {
       comment.updateUI( { client: this.auth, ability: this.ability } );
     });
     this.boardColumns.forEach( column => {
-      console.log(column)
       column.ui.footer.classList.toggle('d-none', !this.ability.can('card:create'));
     });
   }

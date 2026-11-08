@@ -8,6 +8,7 @@ import { UsersRepository } from '../users/users.repository';
 import { Cron } from '@nestjs/schedule';
 import * as bcrypt from 'bcrypt';
 import { CommentsService } from 'src/comments/comments.service';
+import { RetroPhase, PHASE_TRANSITIONS } from './boards.policy';
 
 const LIMIT = 10;
 const BOARDS_COLUMNS_CONFIG = {
@@ -70,6 +71,8 @@ export class BoardsService {
       user
     );
 
+    console.log(`[board] Board ${board_data.name} (${board.id}) created`);
+
     return {
       boardId: board.id,
       url: `/board/${board.id}`,
@@ -82,6 +85,7 @@ export class BoardsService {
   ) {
     const board = await this.boardsRepo.deleteBoard( boardId );
     if (!board) throw new Error('BOARD_NOT_FOUND');
+    console.log(`[board] Board ${board.name} (${board.id}) deleted`);
     return board;
   }
 
@@ -218,9 +222,32 @@ export class BoardsService {
     };
   }
 
+  async changePhase(
+    boardId: string,
+    nextPhase: RetroPhase,
+  ) {
+    const board = await this.getBoardById( boardId );
+    const current = board.phase;
+    if( current == nextPhase ) return null;
+    if (nextPhase === 'created') throw new Error('PHASE_INVALID_TARGET');
+    if (current === 'closed') throw new Error('PHASE_BOARD_CLOSED');
+    const allowed = PHASE_TRANSITIONS[current] || [];
+    if (!allowed.includes( nextPhase )) throw new Error('PHASE_INVALID_TRANSITION');
+    const result = await this.boardsRepo.changePhase(boardId, nextPhase);
+    return {
+      phase: result.phase
+    }
+  }
+
   @Cron('0 3 * * *')
   async cleanupExpiredBoards(){
     const deleted = await this.boardsRepo.deleteExpiredBoards();
     console.log(`[cleanup] Deleted ${deleted} guest boards`);
+  }
+
+  @Cron('0 4 * * *')
+  async closeInactiveBoards(){
+    const closed = await this.boardsRepo.closeInactiveBoards();
+    console.log(`[cleanup] Closed ${closed} boards due to inactivity`);
   }
 }

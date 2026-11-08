@@ -5,9 +5,10 @@
 
   <section class="sidebar-content d-flex flex-column flex-grow-1 p-3 bg-body border border-secondary-subtle shadow rounded-4 overflow-hidden" style="min-height:0;">
   {{#if (eq pageType "board")}}
+    {{> sidebar/board/ui_phase }}
     {{> sidebar/board/ui_timer }}
-    {{> sidebar/board/controls_owner }}
-    {{> sidebar/board/controls_user }}
+    {{> sidebar/board/controls_manage }}
+    {{> sidebar/board/controls_usertools }}
     {{> sidebar/board/ui_userlist }}
 
   {{else if (eq pageType "myboards")}}

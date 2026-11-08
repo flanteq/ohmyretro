@@ -13,6 +13,7 @@ import { AuthUserExtended } from '../auth/auth.context';
 import { getAvatarUrl } from 'src/auth/avatar.util';
 import { PermissionService } from '../permissions/permissions.service';
 import { IcebreakerService } from 'src/icebreaker/icebreaker.service';
+import { RetroPhase } from './boards.policy';
 
 @WebSocketGateway({
   cors: {
@@ -389,7 +390,7 @@ export class BoardsGateway {
     if (!user) throw new WsException('AUTH_UNAUTHORIZED');
 
     try {
-      await this.permissionService.assertCan( user, boardId, 'timer:control' );
+      await this.permissionService.assertCan( user, boardId, 'board:manage:timer' );
       await this.timerRepo.start( boardId, minutes );
       const timer = await this.timerRepo.get( boardId );
       this.server.to(boardId).emit( 'state:timer', timer );
@@ -407,7 +408,7 @@ export class BoardsGateway {
     if (!user) throw new WsException('AUTH_UNAUTHORIZED');
 
     try {
-      await this.permissionService.assertCan( user, boardId, 'timer:control' );
+      await this.permissionService.assertCan( user, boardId, 'board:manage:timer' );
       await this.timerRepo.stop( boardId );
       const timer = await this.timerRepo.get( boardId );
       this.server.to(boardId).emit( 'state:timer', timer );
@@ -425,7 +426,7 @@ export class BoardsGateway {
     if( !user ) throw new WsException('AUTH_UNAUTHORIZED');
 
     try{
-      await this.permissionService.assertCan( user, data.boardId, 'board:manage' );
+      await this.permissionService.assertCan( user, data.boardId, 'board:manage:likes' );
       const limit = await this.boardsRepo.setLikesLimit( data.boardId, data.limit );
       this.server.to(data.boardId).emit( 'state:likes:limit', limit );
     } catch( error ){
@@ -442,12 +443,30 @@ export class BoardsGateway {
     if( !user ) throw new WsException('AUTH_UNAUTHORIZED');
 
     try {
-      await this.permissionService.assertCan( user, data.boardId, 'role:set' );
+      await this.permissionService.assertCan( user, data.boardId, 'board:manage:role' );
       const userRole = await this.boardsService.roleGet( data.boardId, data.userId );
       if( userRole == "moderator" && data.role == "moderator ") throw new WsException('ROLE_SET_MODERATOR_DENIED');
       const board = await this.boardsService.getBoardById( data.boardId );
       const role = await this.boardsService.roleSet( data.boardId, data.userId, data.role, board.board_type );
       this.server.to(data.boardId).emit( 'event:role:set', role );
+    } catch( error ){
+      throw new WsException( error.message );
+    }
+  }
+
+  @SubscribeMessage('phase:set')
+  async handlePhaseSet(
+    @MessageBody() data: { boardId: string, targetPhase: RetroPhase },
+    @ConnectedSocket() client: Socket
+  ) {
+    const user = client.data.user;
+    if( !user ) throw new WsException('AUTH_UNAUTHORIZED');
+
+    try {
+      await this.permissionService.assertCan( user, data.boardId, 'board:manage:phase' );
+      const board = await this.boardsService.changePhase( data.boardId, data.targetPhase );
+      if( board !== null)
+        this.server.to(data.boardId).emit( 'state:board:phase', board );
     } catch( error ){
       throw new WsException( error.message );
     }
@@ -462,7 +481,7 @@ export class BoardsGateway {
     if( !user ) throw new WsException('AUTH_UNAUTHORIZED');
 
     try {
-      await this.permissionService.assertCan( user, data.boardId, 'icebreaker:renew' );
+      await this.permissionService.assertCan( user, data.boardId, 'board:manage:icebreaker' );
       const icebreakers = await this.icebreakerService.regenerate(data.boardId);
       this.server.to(data.boardId).emit('event:icebreakers:renew', icebreakers);
     } catch( error ){
@@ -474,6 +493,12 @@ export class BoardsGateway {
     boardId: string
   ) {
     this.server.to(boardId).emit('event:board:delete', { boardId });
+  }
+
+  async notifyBoardPhase(
+    board: any
+  ) {
+    this.server.to(board.id).emit( 'state:board:phase', board );
   }
 
   async notifyUserUpdated(

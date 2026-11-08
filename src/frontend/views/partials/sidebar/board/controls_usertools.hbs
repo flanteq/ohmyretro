@@ -1,9 +1,9 @@
-<section class="mb-3" data-ui="tools-panel">
-  {{> sidebar/common/ui_blockheader icon='<i class="fa-solid fa-sliders"></i>' text=t.ui.sidebar.blocks.userControls}}
+<section class="" data-ui="tools-panel">
+  {{> sidebar/common/ui_blockheader icon='<i class="fa-solid fa-sliders"></i>' text=t.ui.blocks.userControls}}
   <div class="sidebar-block__content">
     <div data-ui="autosort-controls" class="input-group input-group-sm">
       <span class="input-group-text" data-bs-toggle="tooltip" data-bs-title="{{{t.ui.tooltips.sortRule}}}"><i class="fa-solid fa-arrow-down-short-wide"></i></span>
-      <span class="input-group-text form-control">{{ t.ui.tips.sortRule }}</span>
+      <span class="input-group-text form-control">{{ t.ui.labels.sortRule }}</span>
       <input type="radio" class="btn-check" data-action="sortRuleChange" name="sort-rule" id="sort-by-time" autocomplete="off" value="time">
       <label class="btn btn-outline-success" for="sort-by-time"><i class="fa-solid fa-clock"></i></label>
       <input type="radio" class="btn-check" data-action="sortRuleChange" name="sort-rule" id="sort-by-likes" autocomplete="off" value="like">
@@ -12,10 +12,10 @@
       <label class="btn btn-outline-success" for="sort-by-comments"><i class="fa-solid fa-comment"></i></label>
     </div>
 
-    <div class="input-group input-group-sm mt-2">
+    <div class="input-group input-group-sm mt-1">
       <span class="input-group-text" data-bs-toggle="tooltip" data-bs-title="{{{t.ui.tooltips.likesLeft}}}"><i class="fa-solid fa-thumbs-up"></i></span>
-      <span class="input-group-text form-control">{{{t.ui.tips.likesLeft}}}</span>
-      <span class="input-group-text w-25 justify-content-center" data-ui="likes-counter"></span>
+      <span class="input-group-text form-control">{{{t.ui.labels.likesLeft}}}</span>
+      <div class="input-group-text w-25 justify-content-center"><span data-ui="likes-left-display"></span><span class="mx-1" data-ui="likes-limit-divider">/</span><span class="likes-limit" data-ui="likes-limit-display"></span></div>
     </div>
 
     <div data-ui="icebreakers" class="d-none"></div>

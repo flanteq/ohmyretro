@@ -52,6 +52,8 @@ class RetroApp {
     }
     this.notificationController = new NotificationController();
     this.notificationController.init();
+    const tooltipTriggerList = document.querySelectorAll('[data-bs-toggle="tooltip"]')
+    const tooltipList = [...tooltipTriggerList].map(tooltipTriggerEl => new bootstrap.Tooltip(tooltipTriggerEl))
   }
 
   initUIevents() {

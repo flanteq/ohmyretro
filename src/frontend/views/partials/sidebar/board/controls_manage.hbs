@@ -1,0 +1,45 @@
+<section class="d-none" data-ui="manage-panel">
+  {{> sidebar/common/ui_blockheader icon='<i class="fa-solid fa-gears"></i>' text=t.ui.blocks.ownerControls}}
+  <div class="sidebar-block__content">
+
+    <div data-ui="phase-controls" class="input-group input-group-sm">
+      <span class="input-group-text" data-bs-toggle="tooltip" data-bs-title="{{{t.ui.tooltips.phase}}}"><i class="fa-solid fa-diagram-project"></i></span>
+      <span class="input-group-text form-control">{{{t.ui.labels.phase}}}</span>
+      <input type="radio" class="btn-check" data-action="phaseChange" name="board-phase" id="phase-brainstorm" autocomplete="off" value="brainstorm">
+      <label class="btn btn-outline-success" for="phase-brainstorm"><i class="fa-solid fa-brain"></i></label>
+      <input type="radio" class="btn-check" data-action="phaseChange" name="board-phase" id="phase-voting" autocomplete="off" value="voting">
+      <label class="btn btn-outline-success" for="phase-voting"><i class="fa-solid fa-thumbs-up"></i></label>
+      <input type="radio" class="btn-check" data-action="phaseChange" name="board-phase" id="phase-discussion" autocomplete="off" value="discussion">
+      <label class="btn btn-outline-success" for="phase-discussion"><i class="fa-solid fa-comments"></i></label>
+    </div>
+
+    <div class="input-group input-group-sm mt-1">
+      <span class="input-group-text" data-bs-toggle="tooltip" data-bs-title="{{{t.ui.tooltips.timerMinutes}}}"><i class="fa-solid fa-stopwatch"></i></span>
+      <span class="input-group-text form-control input-40">{{{t.ui.labels.timerMinutes}}}</span>
+      <input type="number" name="timer-minutes" min="1" class="form-control" value="10">
+      <button class="btn btn-success" data-action="startTimer">
+        <i class="fa-solid fa-play"></i>
+      </button>
+      <button class="btn btn-danger" data-action="stopTimer">
+        <i class="fa-solid fa-stop"></i>
+      </button>
+    </div>
+
+    <div class="input-group input-group-sm mt-1">
+      <span class="input-group-text" data-bs-toggle="tooltip" data-bs-title="{{{t.ui.tooltips.likesLimit}}}"><i class="fa-solid fa-thumbs-up"></i></span>
+      <span class="input-group-text form-control input-40" >{{{t.ui.labels.likesLimit}}}</span>
+      <input type="number" name="likes-limit" min="0" class="form-control" value="">
+      <button class="btn btn-primary" data-action="setLikesLimit">
+        <i class="fa-solid fa-floppy-disk"></i>
+      </button>
+    </div>
+
+    <div class="input-group input-group-sm mt-1">
+      <span class="input-group-text" data-bs-toggle="tooltip" data-bs-title="{{{t.ui.tooltips.icebreakers}}}"><i class="fa-solid fa-circle-question"></i></span>
+      <span class="input-group-text form-control">{{{t.ui.labels.icebreaker}}}</span>
+      <button class="btn btn-primary" data-action="renewIcebreakers">
+        <i class="fa-solid fa-dice"></i>
+      </button>
+    </div>
+  </div>
+</section>

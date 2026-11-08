@@ -54,8 +54,46 @@ export class BoardsController {
     if (!auth?.isAuthenticated) throw new UnauthorizedException();
     const board = await this.boardsRepo.getBoardPassword( body.boardId );
     const isValid = await bcrypt.compare(body.password, board.password_hash);
-    if (!isValid) throw new ForbiddenException('INVALID_PASSWORD');
+    if (!isValid) throw new ForbiddenException('BOARD_INVALID_PASSWORD');
     return this.boardsService.roleSet( body.boardId, auth.user.sub, 'participant', 'protected' );
+  }
+
+  @Post(':id/close')
+  async handleCloseBoard(
+    @Param('id') id: string,
+    @Req() req: Request
+  ) {
+    const auth = (req as any).auth;
+    if (!auth?.isAuthenticated) throw new UnauthorizedException();
+    const user = auth.user;
+    try {
+      await this.permissionService.assertCan( user, id, 'board:state:close' );
+      const board = await this.boardsRepo.changePhase( id, 'closed' );
+      this.boardsGateway.notifyBoardPhase( board );
+      console.log(`[board] Board ${board.name} manually closed`);
+      return { message: `BOARD_CLOSED`, board };
+    } catch( error ){
+      throw new BadRequestException( error.message );
+    }
+  }
+
+  @Post(':id/reopen')
+  async handleReopenBoard(
+    @Param('id') id: string,
+    @Req() req: Request
+  ) {
+    const auth = (req as any).auth;
+    if (!auth?.isAuthenticated) throw new UnauthorizedException();
+    const user = auth.user;
+    try {
+      await this.permissionService.assertCan( user, id, 'board:state:reopen' );
+      const board = await this.boardsRepo.changePhase( id, 'created' );
+      this.boardsGateway.notifyBoardPhase( board );
+      console.log(`[board] Board ${board.name} manually reopened`);
+      return { message: `BOARD_REOPENED`, board };
+    } catch( error ){
+      throw new BadRequestException( error.message );
+    }
   }
 
   @Get('my')
@@ -86,7 +124,7 @@ export class BoardsController {
     const user = auth.user;
     try {
       const board = await this.boardsService.getBoardById( id );
-      await this.permissionService.assertCan( user, id, 'role:set' );
+      await this.permissionService.assertCan( user, id, 'board:delete' );
       const deletedBoard = await this.boardsService.deleteBoard( id );
       this.boardsGateway.notifyBoardDeleted( id );
       return { message: `BOARD_DELETED`, boardId: deletedBoard.id };
