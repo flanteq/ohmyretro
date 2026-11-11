@@ -3,7 +3,7 @@ FROM node:20-alpine
 # psql + pnpm
 RUN apk add --no-cache postgresql-client \
   && corepack enable \
-  && corepack prepare pnpm@latest --activate
+  && corepack prepare pnpm@10.28.2 --activate
 
 WORKDIR /app
 
