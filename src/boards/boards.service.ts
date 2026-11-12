@@ -1,3 +1,4 @@
+import { DEFAULT_COLUMN_COLORS } from '../columns/column-colors';
 import { AuthUser } from '../auth/auth.context';
 import { BoardsRepository } from './boards.repository';
 import { CardsService } from '../cards/cards.service';
@@ -34,7 +35,13 @@ export class BoardsService {
 
   async createBoard(
     user: AuthUser,
-    board_data: { name: string, columns: string[], column_names: string[], password?: string | null; }
+    board_data: {
+      name: string;
+      columns: string[];
+      column_names: string[];
+      column_colors?: string[];
+      password?: string | null;
+    },
   ) {
     let passwordHash: string | null = null;
     if (board_data.password && board_data.password.trim() !== '') {
@@ -42,34 +49,26 @@ export class BoardsService {
       passwordHash = await bcrypt.hash(board_data.password.trim(), saltRounds);
     }
     const isGuest = user.type === 'guest';
-    const expires_at = isGuest ? new Date(Date.now() + 7 * 24 * 60 * 60 * 1000) : null;
+    const expires_at = isGuest
+      ? new Date(Date.now() + 7 * 24 * 60 * 60 * 1000)
+      : null;
     const board = await this.boardsRepo.createBoard(
       board_data.name,
       isGuest,
       expires_at,
-      passwordHash
+      passwordHash,
     );
-    const columnStyles = [
-      'border-success-subtle bg-success-subtle',
-      'border-danger-subtle bg-danger-subtle',
-      'border-primary-subtle bg-primary-subtle',
-      'border-secondary-subtle bg-secondary-subtle',
-      'border-info-subtle bg-info-subtle'
-    ];
-
     for (let i = 0; i < board_data.columns.length; i++) {
       await this.columnsRepo.createColumn(
         board.id,
-        board_data.column_names[ board_data.columns[i] ],
-        columnStyles[ board_data.columns[i] ],
+        board_data.column_names[board_data.columns[i]],
+        board_data.column_colors?.[board_data.columns[i]] ??
+          DEFAULT_COLUMN_COLORS[board_data.columns[i]],
         i,
       );
     }
 
-    await this.boardsRepo.addOwner(
-      board.id,
-      user
-    );
+    await this.boardsRepo.addOwner(board.id, user);
 
     console.log(`[board] Board ${board_data.name} (${board.id}) created`);
 
@@ -233,9 +232,10 @@ export class BoardsService {
     if (current === 'closed') throw new Error('PHASE_BOARD_CLOSED');
     const allowed = PHASE_TRANSITIONS[current] || [];
     if (!allowed.includes( nextPhase )) throw new Error('PHASE_INVALID_TRANSITION');
-    const result = await this.boardsRepo.changePhase(boardId, nextPhase);
+    const result = await this.boardsRepo.changePhase(boardId, nextPhase, current);
     return {
-      phase: result.phase
+      phase: result.phase,
+      timers: result.timers,
     }
   }
 

@@ -1,0 +1,114 @@
+<script setup>
+import { ref } from 'vue';
+import { useRoute, useRouter } from 'vue-router';
+import { api } from '../lib/api';
+import { session, loadSession, report, safeRedirect } from '../lib/session';
+import { t } from '../lib/i18n';
+import Icon from '../components/Icon.vue';
+const route = useRoute(),
+  router = useRouter();
+const name = ref(''),
+  password = ref(''),
+  mode = ref('guest'),
+  busy = ref(false);
+async function login() {
+  if (!name.value.trim() || busy.value) return;
+  busy.value = true;
+  try {
+    await api(`/api/auth/${mode.value}`, {
+      method: 'POST',
+      body:
+        mode.value === 'guest'
+          ? { username: name.value.trim() }
+          : { username: name.value.trim(), password: password.value },
+    });
+    await loadSession(true);
+    await router.replace(safeRedirect(route.query.redirect));
+  } catch (error) {
+    report(error);
+  } finally {
+    busy.value = false;
+  }
+}
+function oauth(provider) {
+  return `/api/auth/${provider}?redirect=${encodeURIComponent(safeRedirect(route.query.redirect))}`;
+}
+</script>
+<template>
+  <div class="login-page">
+    <section class="login-story">
+      <span class="eyebrow">A LITTLE SPACE TO REFLECT</span>
+      <h1>{{ t('app.welcome') }}</h1>
+      <p>{{ t('app.welcomeHint') }}</p>
+      <div class="illustration" aria-hidden="true">
+        <div class="note note-blue">
+          <span>01</span><Icon name="sparkles" :size="36" /><i></i><i></i>
+        </div>
+        <div class="note note-peach">
+          <span>02</span><Icon name="comments" :size="36" /><i></i><i></i>
+        </div>
+        <div class="note note-purple">
+          <span>03</span><Icon name="next" :size="36" /><i></i><i></i>
+        </div>
+      </div>
+      <span class="story-foot">REFLECT. CONNECT. MOVE FORWARD.</span>
+    </section>
+    <section class="login-panel panel">
+      <span class="eyebrow">OH, HELLO!</span>
+      <h2>{{ t('app.enter') }}</h2>
+      <div v-if="session.config?.providers.ldap" class="segmented">
+        <button :class="{ active: mode === 'guest' }" @click="mode = 'guest'">
+          {{ t('ui.tabs.loginGuest') }}</button
+        ><button :class="{ active: mode === 'ldap' }" @click="mode = 'ldap'">
+          LDAP
+        </button>
+      </div>
+      <form class="form-stack" @submit.prevent="login">
+        <label
+          >{{ mode === 'guest' ? t('app.name') : t('ui.placeholders.username')
+          }}<input
+            v-model="name"
+            :autocomplete="mode === 'guest' ? 'nickname' : 'username'"
+            :placeholder="t('ui.placeholders.name')"
+            maxlength="100"
+            required /></label
+        ><label v-if="mode === 'ldap'"
+          >{{ t('app.password')
+          }}<input
+            v-model="password"
+            type="password"
+            autocomplete="current-password"
+            required /></label
+        ><button class="button primary full-width" :disabled="busy">
+          {{
+            busy
+              ? t('app.loading')
+              : mode === 'guest'
+                ? t('ui.buttons.loginGuest')
+                : t('ui.buttons.loginLdap')
+          }}<Icon name="next" />
+        </button>
+      </form>
+      <p v-if="mode === 'guest'" class="hint">{{ t('app.guestHint') }}</p>
+      <template
+        v-if="
+          session.config?.providers.google || session.config?.providers.github
+        "
+        ><div class="divider">{{ t('app.or') }}</div>
+        <div class="oauth-options">
+          <a
+            v-if="session.config.providers.google"
+            class="button secondary"
+            :href="oauth('google')"
+            >Google</a
+          ><a
+            v-if="session.config.providers.github"
+            class="button secondary"
+            :href="oauth('github')"
+            >GitHub</a
+          >
+        </div></template
+      >
+    </section>
+  </div>
+</template>

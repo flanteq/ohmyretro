@@ -1,0 +1,145 @@
+<script setup>
+import { ref, computed } from 'vue';
+import { useRouter } from 'vue-router';
+import Modal from './Modal.vue';
+import Icon from './Icon.vue';
+import SelectMenu from './SelectMenu.vue';
+import { api } from '../lib/api';
+import { session, report } from '../lib/session';
+import { t } from '../lib/i18n';
+import {
+  COLUMN_COLORS,
+  DEFAULT_COLUMN_COLORS,
+} from '../../../src/columns/column-colors';
+const emit = defineEmits(['close']);
+const router = useRouter();
+const template = ref('classic_scrum'),
+  name = ref(''),
+  password = ref(''),
+  busy = ref(false);
+const templates = computed(() => t('pages.myboards.templates'));
+const columns = ref([]);
+function selectTemplate() {
+  columns.value = Array.from({ length: 5 }, (_, i) => ({
+    name: templates.value[template.value].columns[i] || '',
+    color: columns.value[i]?.color || DEFAULT_COLUMN_COLORS[i],
+    enabled: Boolean(templates.value[template.value].columns[i]),
+  }));
+}
+selectTemplate();
+async function create() {
+  const selected = columns.value
+    .map((column, i) => (column.enabled ? String(i) : null))
+    .filter((i) => i !== null);
+  if (selected.length < 2) {
+    report({ message: 'BOARD_TOO_LESS_COLUMNS' });
+    return;
+  }
+  busy.value = true;
+  try {
+    const board = await api('/api/boards', {
+      method: 'POST',
+      body: {
+        board_name: name.value.trim(),
+        columns: selected,
+        column_names: columns.value.map((column) => column.name.trim()),
+        column_colors: columns.value.map((column) => column.color),
+        password: password.value || null,
+      },
+    });
+    emit('close');
+    await router.push(`/board/${board.boardId}`);
+  } catch (error) {
+    report(error);
+  } finally {
+    busy.value = false;
+  }
+}
+</script>
+<template>
+  <Modal :title="t('app.newBoard')" @close="emit('close')"
+    ><form class="form-stack" @submit.prevent="create">
+      <label
+        >{{ t('ui.placeholders.boardName')
+        }}<input
+          v-model="name"
+          :placeholder="t('app.boardName')"
+          maxlength="150"
+          autofocus
+          required
+      /></label>
+      <div class="form-field">
+        <span>{{ t('app.template') }}</span>
+        <SelectMenu
+          v-model="template"
+          :label="t('app.template')"
+          :options="
+            Object.entries(templates).map(([value, item]) => ({
+              value,
+              label: item.title,
+            }))
+          "
+          @update:model-value="selectTemplate"
+        />
+      </div>
+      <p class="hint">{{ templates[template].description }}</p>
+      <fieldset>
+        <legend>{{ t('app.columns') }}</legend>
+        <div
+          v-for="(column, index) in columns"
+          :key="index"
+          class="column-input"
+        >
+          <input
+            v-model="column.enabled"
+            type="checkbox"
+            :aria-label="`${t('app.columns')} ${index + 1}`"
+          /><input
+            v-model="column.name"
+            :required="column.enabled"
+            :disabled="!column.enabled"
+            :aria-label="`${t('ui.placeholders.columnName')} ${index + 1}`"
+            :placeholder="t('ui.placeholders.columnName')"
+            maxlength="100"
+          /><SelectMenu
+            v-model="column.color"
+            class="column-color-select"
+            :label="`${t('app.columnColor')} ${index + 1}`"
+            :disabled="!column.enabled"
+            :options="
+              COLUMN_COLORS.map((color) => ({
+                value: color,
+                label: t(`app.colors.${color}`),
+                color,
+              }))
+            "
+          />
+        </div>
+      </fieldset>
+      <label
+        >{{ t('app.access')
+        }}<input
+          v-model="password"
+          type="password"
+          :placeholder="t('app.optionalPassword')"
+          maxlength="200"
+          autocomplete="new-password"
+      /></label>
+      <p class="hint">
+        {{ t('app.boardHint') }}
+        <span v-if="session.user.type === 'guest'">{{
+          t('app.expiration')
+        }}</span>
+      </p>
+      <div class="modal-actions">
+        <button type="button" class="button secondary" @click="emit('close')">
+          {{ t('app.cancel') }}</button
+        ><button class="button primary" :disabled="busy">
+          <Icon name="plus" />{{
+            busy ? t('app.saving') : t('ui.buttons.createBoard')
+          }}
+        </button>
+      </div>
+    </form></Modal
+  >
+</template>

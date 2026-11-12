@@ -15,6 +15,8 @@ export type BoardAction =
   | 'board:state:close'
   | 'board:state:reopen'
   | 'card:create'
+  | 'card:edit'
+  | 'card:edit:own'
   | 'card:delete:own'
   | 'card:delete'
   | 'card:like'
@@ -51,6 +53,7 @@ export const GLOBAL_POLICY: Partial<Record<BoardAction, BoardRole[]>>= {
 
 export const BOARD_POLICY: Partial<Record<BoardRole, BoardAction[]>> = {
   owner: [
+    'card:edit',
     'board:manage:timer',
     'card:create',
     'card:delete',
@@ -60,6 +63,7 @@ export const BOARD_POLICY: Partial<Record<BoardRole, BoardAction[]>> = {
     'comment:delete',
   ],
   moderator: [
+    'card:edit',
     'board:manage:timer',
     'card:create',
     'card:delete',
@@ -69,6 +73,7 @@ export const BOARD_POLICY: Partial<Record<BoardRole, BoardAction[]>> = {
     'comment:delete',
   ],
   participant: [
+    'card:edit:own',
     'card:create',
     'card:delete:own',
     'card:like',
@@ -86,6 +91,8 @@ export const PHASE_POLICY: Record<RetroPhase, Partial<Record<BoardAction, BoardR
 
   },
   brainstorm: {
+    'card:edit': ['owner', 'moderator'],
+    'card:edit:own': ['participant'],
     'board:manage:timer': ['owner', 'moderator'],
     'card:create':        ['owner', 'moderator', 'participant'],
     'card:delete':        ['owner', 'moderator'],
@@ -99,9 +106,13 @@ export const PHASE_POLICY: Record<RetroPhase, Partial<Record<BoardAction, BoardR
     'board:manage:timer': ['owner', 'moderator'],
     'card:delete':        ['owner', 'moderator'],
     'card:like':          ['owner', 'moderator', 'participant', 'readonly'],
+    'comment:create':     ['owner', 'moderator', 'participant'],
     'comment:delete':     ['owner', 'moderator'],
+    'comment:delete:own': ['participant'],
   },
   discussion: {
+    'card:edit': ['owner', 'moderator'],
+    'card:edit:own': ['participant'],
     'board:manage:timer': ['owner', 'moderator'],
     'card:delete':        ['owner', 'moderator'],
     'comment:create':     ['owner', 'moderator', 'participant'],
@@ -124,6 +135,8 @@ export const ACTION_ERROR_CODES: Record<BoardAction, string> = {
   'board:state:close': 'BOARD_CLOSE_FORBIDDEN',
   'board:state:reopen': 'BOARD_REOPEN_FORBIDDEN',
   'card:create': 'CARD_CREATE_FORBIDDEN',
+  'card:edit': 'CARD_EDIT_FORBIDDEN',
+  'card:edit:own': 'CARD_EDIT_FORBIDDEN',
   'card:delete': 'CARD_DELETE_FORBIDDEN',
   'card:delete:own': 'CARD_DELETE_FORBIDDEN',
   'card:like': 'CARD_LIKE_FORBIDDEN',

@@ -8,6 +8,14 @@ export class CardsRepository {
     @Inject('PG_POOL') private pool: Pool
   ) {}
 
+  async assertColumnsOnBoard(boardId: string, columnIds: string[]) {
+    const ids = [...new Set(columnIds)];
+    const { rows } = await this.pool.query(
+      'SELECT id FROM board_columns WHERE board_id = $1 AND id = ANY($2::uuid[])', [boardId, ids],
+    );
+    if (rows.length !== ids.length) throw new Error('ACCESS_DENIED');
+  }
+
   async createCard(
     user: AuthUser,
     columnId: string,
@@ -24,13 +32,32 @@ export class CardsRepository {
     return rows[0];
   }
 
+  async editCard(boardId: string, cardId: string, text: string) {
+    const { rows } = await this.pool.query(
+      'UPDATE column_cards SET text = $3 WHERE id = $2 AND column_id IN (SELECT id FROM board_columns WHERE board_id = $1) RETURNING id, text',
+      [boardId, cardId, text],
+    );
+    if (!rows[0]) throw new Error('CARD_NOT_FOUND');
+    return rows[0];
+  }
+
+  async getCardFamilyIds(boardId: string, cardId: string): Promise<string[]> {
+    const { rows } = await this.pool.query(
+      `WITH root AS (SELECT COALESCE(parent_id, id) AS id FROM column_cards WHERE id = $2)
+       SELECT id FROM column_cards WHERE (id = (SELECT id FROM root) OR parent_id = (SELECT id FROM root))
+       AND column_id IN (SELECT id FROM board_columns WHERE board_id = $1)`,
+      [boardId, cardId],
+    );
+    return rows.map(row => row.id);
+  }
+
   async deleteCard(
     boardId: string,
     cardId: string
   ) {
     const { rows } = await this.pool.query(
       `
-      DELETE FROM column_cards WHERE id = $1 AND column_id IN (SELECT column_id FROM board_columns WHERE board_id = $2) RETURNING *
+      DELETE FROM column_cards WHERE id = $1 AND column_id IN (SELECT id FROM board_columns WHERE board_id = $2) RETURNING *
       `,
       [cardId, boardId],
     );
@@ -48,7 +75,7 @@ export class CardsRepository {
       WHERE
         parent_id = $1
         AND column_id IN
-          (SELECT column_id FROM board_columns WHERE board_id = $2)
+          (SELECT id FROM board_columns WHERE board_id = $2)
       RETURNING *
       `,
       [cardId, boardId]

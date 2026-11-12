@@ -19,7 +19,8 @@ export class PermissionService {
     const globalRoles = GLOBAL_POLICY[action];
     if( globalRoles?.includes(role) ) return;
 
-    const boardPolicy = BOARD_POLICY[role];
+    if (!role) throw new Error('ACCESS_DENIED');
+    const boardPolicy = BOARD_POLICY[role] || [];
     let rolePermitted = false;
     if( boardPolicy.includes(action) )
       rolePermitted = true;

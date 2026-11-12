@@ -9,6 +9,18 @@ export class CardsService {
     private cardsRepo: CardsRepository
   ) {}
 
+  async assertColumnsOnBoard(boardId: string, columnIds: string[]) {
+    return this.cardsRepo.assertColumnsOnBoard(boardId, columnIds);
+  }
+
+  async editCard(boardId: string, cardId: string, text: string) {
+    return this.cardsRepo.editCard(boardId, cardId, text);
+  }
+
+  async getCardFamilyIds(boardId: string, cardId: string) {
+    return this.cardsRepo.getCardFamilyIds(boardId, cardId);
+  }
+
   async createCard(
     user: AuthUser,
     columnId: string,
@@ -81,6 +93,7 @@ export class CardsService {
     cardId: string
   ) {
     const result = await this.cardsRepo.getCardById( boardId, cardId );
+    if (!result) throw new Error('CARD_NOT_FOUND');
     return {
       id: result.id,
       text: result.text,

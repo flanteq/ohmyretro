@@ -7,4 +7,5 @@ export type BoardClient = {
   sockets: Set<string>;
   status: 'online' | 'idle';
   disconnectTimer?: NodeJS.Timeout;
+  disconnectSession?: string;
 };

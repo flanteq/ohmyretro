@@ -6,6 +6,7 @@ import { GoogleStrategy } from './strategies/google.strategy';
 import { PassportModule } from '@nestjs/passport';
 import { GithubStrategy } from './strategies/github.strategy';
 import { LdapStrategy } from './strategies/ldap.strategy';
+import { BoardsModule } from '../boards/boards.module';
 
 @Module({
   controllers: [
@@ -13,6 +14,7 @@ import { LdapStrategy } from './strategies/ldap.strategy';
   ],
   imports: [
     PassportModule.register({ session: false }),
+    BoardsModule,
   ],
   providers: [
     AuthService,

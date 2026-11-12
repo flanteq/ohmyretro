@@ -4,3 +4,13 @@ dist
 .gitignore
 .env
 npm-debug.log
+
+client-dist
+test-results
+playwright-report
+static/fontawesome
+
+.pnpm-store
+coverage
+
+static/avatars

@@ -1,3 +1,4 @@
+import { COLUMN_COLORS } from '../columns/column-colors';
 import { BoardsGateway } from './boards.gateway';
 import { BoardsService } from './boards.service';
 import { Controller, Get, Delete, Param, Post, Req, Query, Body, BadRequestException, UnauthorizedException, ForbiddenException } from '@nestjs/common';
@@ -20,29 +21,58 @@ export class BoardsController {
   @Post()
   async createBoard(
     @Req() req: Request,
-    @Body() body: { board_name: string, column: string[], column_name: string[], password?: string | null }
+    @Body()
+    body: {
+      board_name: string;
+      columns: string[];
+      column_names: string[];
+      column_colors?: string[];
+      password?: string | null;
+    },
   ) {
     const auth = (req as any).auth;
     if (!auth?.isAuthenticated) throw new UnauthorizedException();
 
     const user = auth.user;
-    if( body['board_name'] == "" )
+    if (typeof body.board_name !== 'string' || !body.board_name.trim())
       throw new BadRequestException('BOARD_EMPTY_NAME');
-    if( !body['columns'] || body['columns'].length < 2)
+    if (
+      !Array.isArray(body.columns) ||
+      body.columns.length < 2 ||
+      body.columns.length > 5 ||
+      new Set(body.columns).size !== body.columns.length ||
+      body.columns.some(
+        (slot) => typeof slot !== 'string' || !/^[0-4]$/.test(slot),
+      )
+    )
       throw new BadRequestException('BOARD_TOO_LESS_COLUMNS');
-    for (let i = 0; i < body['columns'].length; i++) {
-      if( body['column_names'][body['columns'][i]] == "" )
-        throw new BadRequestException('BOARD_NOT_ALL_COLUMN_NAMES');
-    }
-    return this.boardsService.createBoard(
-      user,
-      {
-        name: body['board_name'],
-        columns: body['columns'],
-        column_names: body['column_names'],
-        password: body.password ?? null
-      }
-    );
+    if (
+      !Array.isArray(body.column_names) ||
+      body.columns.some(
+        (slot) =>
+          typeof body.column_names[slot] !== 'string' ||
+          !body.column_names[slot].trim(),
+      )
+    )
+      throw new BadRequestException('BOARD_NOT_ALL_COLUMN_NAMES');
+    if (
+      body.column_colors !== undefined &&
+      (!Array.isArray(body.column_colors) ||
+        body.columns.some(
+          (slot) =>
+            !COLUMN_COLORS.includes(
+              body.column_colors![slot] as (typeof COLUMN_COLORS)[number],
+            ),
+        ))
+    )
+      throw new BadRequestException('BOARD_INVALID_COLUMN_COLOR');
+    return this.boardsService.createBoard(user, {
+      name: body['board_name'],
+      columns: body['columns'],
+      column_names: body['column_names'],
+      column_colors: body.column_colors,
+      password: body.password ?? null,
+    });
   }
 
   @Post('auth')

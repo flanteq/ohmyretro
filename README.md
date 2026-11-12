@@ -1,98 +1,103 @@
-<p align="center">
-  <a href="http://nestjs.com/" target="blank"><img src="https://nestjs.com/img/logo-small.svg" width="120" alt="Nest Logo" /></a>
-</p>
+# OhMyRetro
 
-[circleci-image]: https://img.shields.io/circleci/build/github/nestjs/nest/master?token=abc123def456
-[circleci-url]: https://circleci.com/gh/nestjs/nest
+Collaborative retrospectives with Vue 3, NestJS, Socket.IO and PostgreSQL.
+The client uses Vite, custom CSS and Lucide SVG icons. No Bootstrap, Font Awesome or Handlebars is used.
 
-  <p align="center">A progressive <a href="http://nodejs.org" target="_blank">Node.js</a> framework for building efficient and scalable server-side applications.</p>
-    <p align="center">
-<a href="https://www.npmjs.com/~nestjscore" target="_blank"><img src="https://img.shields.io/npm/v/@nestjs/core.svg" alt="NPM Version" /></a>
-<a href="https://www.npmjs.com/~nestjscore" target="_blank"><img src="https://img.shields.io/npm/l/@nestjs/core.svg" alt="Package License" /></a>
-<a href="https://www.npmjs.com/~nestjscore" target="_blank"><img src="https://img.shields.io/npm/dm/@nestjs/common.svg" alt="NPM Downloads" /></a>
-<a href="https://circleci.com/gh/nestjs/nest" target="_blank"><img src="https://img.shields.io/circleci/build/github/nestjs/nest/master" alt="CircleCI" /></a>
-<a href="https://discord.gg/G7Qnnhy" target="_blank"><img src="https://img.shields.io/badge/discord-online-brightgreen.svg" alt="Discord"/></a>
-<a href="https://opencollective.com/nest#backer" target="_blank"><img src="https://opencollective.com/nest/backers/badge.svg" alt="Backers on Open Collective" /></a>
-<a href="https://opencollective.com/nest#sponsor" target="_blank"><img src="https://opencollective.com/nest/sponsors/badge.svg" alt="Sponsors on Open Collective" /></a>
-  <a href="https://paypal.me/kamilmysliwiec" target="_blank"><img src="https://img.shields.io/badge/Donate-PayPal-ff3f59.svg" alt="Donate us"/></a>
-    <a href="https://opencollective.com/nest#sponsor"  target="_blank"><img src="https://img.shields.io/badge/Support%20us-Open%20Collective-41B883.svg" alt="Support us"></a>
-  <a href="https://twitter.com/nestframework" target="_blank"><img src="https://img.shields.io/twitter/follow/nestframework.svg?style=social&label=Follow" alt="Follow us on Twitter"></a>
-</p>
-  <!--[![Backers on Open Collective](https://opencollective.com/nest/backers/badge.svg)](https://opencollective.com/nest#backer)
-  [![Sponsors on Open Collective](https://opencollective.com/nest/sponsors/badge.svg)](https://opencollective.com/nest#sponsor)-->
+## Requirements
 
-## Description
+- Node.js **26.13.0 LTS** (`.nvmrc` and `package.json`)
+- pnpm **10.28.2** (`npm install --global pnpm@10.28.2`)
+- PostgreSQL 16 and the `psql` client for migrations
 
-[Nest](https://github.com/nestjs/nest) framework TypeScript starter repository.
+Copy `.env.example` to `.env` and configure `DATABASE_URL`, `JWT_SECRET` and any login providers.
 
-## Project setup
+## Development
 
-```bash
-$ pnpm install
+```sh
+pnpm install --frozen-lockfile
+pnpm run migrate
+pnpm run start:dev
 ```
 
-## Compile and run the project
+In another terminal:
 
-```bash
-# development
-$ pnpm run start
-
-# watch mode
-$ pnpm run start:dev
-
-# production mode
-$ pnpm run start:prod
+```sh
+pnpm run dev:client
 ```
 
-## Run tests
+Open `http://localhost:5173`. Vite proxies `/api`, `/socket.io` and `/avatars` to NestJS on port 3000.
+`APP_PORT` changes the NestJS port; update the Vite proxy targets if using a different port.
 
-```bash
-# unit tests
-$ pnpm run test
+## Build and run
 
-# e2e tests
-$ pnpm run test:e2e
-
-# test coverage
-$ pnpm run test:cov
+```sh
+pnpm run build
+pnpm run start:prod
 ```
 
-## Deployment
+`build:server` compiles NestJS to `dist/`; `build:client` writes the SPA to `client-dist/`.
+NestJS serves the SPA at `/`, `/myboards`, `/board/:id` and `/profile` and serves hashed client assets at `/assets`.
+The same process handles REST, OAuth callbacks, avatars and Socket.IO. No extra web server or frontend container is required.
 
-When you're ready to deploy your NestJS application to production, there are some key steps you can take to ensure it runs as efficiently as possible. Check out the [deployment documentation](https://docs.nestjs.com/deployment) for more information.
+The Dockerfile builds both parts with Node.js 26.13.0. Its default `runtime` target starts the existing migration entrypoint.
+Startup applies every SQL file in `migrations/`, in order, stopping on the first SQL error. Migration `002_board_phase.sql` upgrades existing boards that predate retrospective phases; re-running it preserves existing phases and cards.
 
-If you are looking for a cloud-based platform to deploy your NestJS application, check out [Mau](https://mau.nestjs.com), our official platform for deploying NestJS applications on AWS. Mau makes deployment straightforward and fast, requiring just a few simple steps:
+Uploaded avatars are stored in `/app/static/avatars`; mount that directory for persistence across container recreation.
 
-```bash
-$ pnpm install -g @nestjs/mau
-$ mau deploy
+## Tests
+
+Backend review and prioritized follow-up work: [backend backlog](docs/backend-backlog.md).
+
+```sh
+pnpm test --runInBand
+pnpm run test:client
 ```
 
-With Mau, you can deploy your application in just a few clicks, allowing you to focus on building features rather than managing infrastructure.
+Browser tests use Chromium and a dedicated database. The isolated Docker workflow creates its own network and a temporary PostgreSQL instance, without using `.env` or the production database. It also verifies fresh installation and migration from a legacy schema without `boards.phase`:
 
-## Resources
+```sh
+docker compose -p ohmyretro-check -f docker-compose.test.yml up --build --abort-on-container-exit --exit-code-from tests
+docker compose -p ohmyretro-check -f docker-compose.test.yml down
+```
 
-Check out a few resources that may come in handy when working with NestJS:
+Browser screenshots and failure traces are written to `test-results/`.
+To run browser tests outside Docker, install the Playwright browser, set `DATABASE_URL` to a disposable test database, and set a test `JWT_SECRET`:
 
-- Visit the [NestJS Documentation](https://docs.nestjs.com) to learn more about the framework.
-- For questions and support, please visit our [Discord channel](https://discord.gg/G7Qnnhy).
-- To dive deeper and get more hands-on experience, check out our official video [courses](https://courses.nestjs.com/).
-- Deploy your application to AWS with the help of [NestJS Mau](https://mau.nestjs.com) in just a few clicks.
-- Visualize your application graph and interact with the NestJS application in real-time using [NestJS Devtools](https://devtools.nestjs.com).
-- Need help with your project (part-time to full-time)? Check out our official [enterprise support](https://enterprise.nestjs.com).
-- To stay in the loop and get updates, follow us on [X](https://x.com/nestframework) and [LinkedIn](https://linkedin.com/company/nestjs).
-- Looking for a job, or have a job to offer? Check out our official [Jobs board](https://jobs.nestjs.com).
+```sh
+pnpm exec playwright install chromium
+pnpm run test:browser
+```
 
-## Support
+The browser runner runs migrations and starts its own NestJS process. OAuth and LDAP require real identity providers and are not exercised by the isolated guest-login tests.
 
-Nest is an MIT-licensed open source project. It can grow thanks to the sponsors and support by the amazing backers. If you'd like to join them, please [read more here](https://docs.nestjs.com/support).
+## Client layout
 
-## Stay in touch
+- `frontend/src/pages`: login, board list, board, profile and not-found screens.
+- `frontend/src/components`: reusable UI, board creation, avatars and cards.
+- `frontend/src/lib/useBoard.js`: Socket.IO lifecycle and command acknowledgements.
+- `frontend/src/lib/board-state.js`: event-to-state updates, independent of the DOM.
+- `frontend/src/lib/policy.js`: client permission checks; server authorization remains authoritative.
+- `frontend/src/lib/i18n.js`: Russian and English translations, reusing server language packs.
+- `src/frontend/frontend.controller.ts`: SPA shell, public UI configuration and authenticated board metadata.
 
-- Author - [Kamil Myśliwiec](https://twitter.com/kammysliwiec)
-- Website - [https://nestjs.com](https://nestjs.com/)
-- Twitter - [@nestframework](https://twitter.com/nestframework)
+Card and comment drafts are saved per user in localStorage and cleared only after a successful server acknowledgement. Reconnecting clients rejoin the board and replace local board data with a fresh snapshot. Card movement and grouping work through drag-and-drop and accessible select menus.
 
-## License
+On an open board, the warm-up questions stay above the columns. The participants panel can be collapsed; eligible facilitators assign roles by clicking a participant row. Columns keep their headings and composers visible while their card lists scroll independently.
 
-Nest is [MIT licensed](https://github.com/nestjs/nest/blob/master/LICENSE).
+Columns and both sidebars share a 15px corner radius. Stacks expand and collapse over 280ms, smoothly moving the cards below; the system's reduced-motion preference disables these transitions.
+
+The card menu offers editing during brainstorming and discussion. Participants can edit their own cards; owners and moderators can edit any card. Save (or Ctrl/Cmd+Enter) commits the text; Cancel or Escape discards the draft. Other participants see the editor's name. An edited card and its stack cannot be moved, grouped or deleted until editing ends.
+
+Editing leases belong to a single socket/tab. Disconnect, logout, navigation, phase changes and changes to the editor's role release them. The editor sends a heartbeat every 10 seconds; a lease expires after 35 seconds without renewal. Drafts remain in the browser's memory, so abandoning an editor cannot overwrite the saved text. Leases and mutation queues live in the application process; multiple application replicas would require a shared lock coordinator.
+
+Running timers automatically advance the board through brainstorm → voting → discussion → closed. A single server task checks persisted deadlines every second, including boards with no connected clients and deadlines missed during a server restart. The phase change and timer reset commit together; the duration is preserved and the next timer stays stopped until explicitly started. Stopping or restarting a timer cancels its previous deadline. Concurrent checks cannot advance the same timer twice, and stale manual phase commands cannot undo an automatic transition.
+
+Drag previews distinguish a column move (dashed column outline) from grouping (solid card outline). Collapsed groups display stacked layers. New boards offer seven color presets; presets are saved in `board_columns.style`, and legacy Bootstrap style values are still recognized without a schema migration.
+
+The gap between two displayed cards belongs to the upper card for grouping; trailing empty space, column headings and composers are move targets. Drag hints overlay the board without changing card positions. Column backgrounds retain their preset accent tint while dragging.
+
+Language selection uses a dropdown with outside-click dismissal and keyboard navigation. The board only shows connection status when it needs to connect or recover from a server disconnect.
+
+When a column is the drag target, its cards dim and a centered, pointer-transparent hint appears. Moving over a card immediately restores the cards and previews grouping, even underneath that hint.
+
+The browser runner defaults to Chromium. Set `PLAYWRIGHT_BROWSER=firefox` to use an installed Playwright Firefox, and optionally `PLAYWRIGHT_BASE_URL` to test an already running isolated test server. Participant rendering is checked during card creation, comment submission and movement, including the absence of transient disabled/opacity changes.

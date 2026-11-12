@@ -2,11 +2,14 @@ import { AuthService } from './auth.service';
 import { Controller, Post, Get, Body, Res, Req, UseGuards, Query } from '@nestjs/common';
 import type { Response } from 'express';
 import { AuthGuard } from '@nestjs/passport';
+import { BoardsGateway } from '../boards/boards.gateway';
+import { getAuthToken } from './auth.helper';
 
 @Controller('api/auth')
 export class AuthController {
   constructor(
-    private readonly authService: AuthService
+    private readonly authService: AuthService,
+    private readonly boardsGateway: BoardsGateway,
   ) {}
   @Get('me')
   getMe(@Req() req) {
@@ -85,8 +88,12 @@ export class AuthController {
 
   @Post('logout')
   logout(
+    @Req() req,
     @Res() res: Response
   ) {
+    const token = getAuthToken(req);
+    if (req.auth?.isAuthenticated && token)
+      this.boardsGateway.disconnectSession(req.auth.user.sub, token);
     res.clearCookie('token');
     return res.json({ ok: true });
   }

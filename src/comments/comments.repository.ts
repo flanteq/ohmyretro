@@ -1,6 +1,6 @@
 import { Injectable, Inject } from '@nestjs/common';
 import { Pool } from 'pg';
-import { v4 as uuidv4 } from 'uuid';
+import { randomUUID } from 'node:crypto';
 import { AuthUser } from '../auth/auth.context';
 
 @Injectable()
@@ -12,7 +12,7 @@ export class CommentsRepository {
     cardId: string,
     text: string
   ) {
-    const id = uuidv4();
+    const id = randomUUID();
 
     const { rows } = await this.pool.query(
       `

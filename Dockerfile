@@ -1,22 +1,25 @@
-FROM node:20-alpine
-
-# psql + pnpm
+FROM node:26.13.0-alpine AS base
 RUN apk add --no-cache postgresql-client \
-  && corepack enable \
-  && corepack prepare pnpm@10.28.2 --activate
-
+  && npm install --global pnpm@10.28.2
 WORKDIR /app
 
+FROM base AS dependencies
 COPY pnpm-lock.yaml package.json ./
 RUN pnpm install --frozen-lockfile
 
-COPY . .
+FROM dependencies AS browser-tools
+RUN apk add --no-cache chromium
 
+FROM dependencies AS build
+COPY . .
 RUN pnpm run build
 
-# копируем entrypoint
-COPY entrypoint.sh /entrypoint.sh
+FROM browser-tools AS test
+COPY . .
+RUN pnpm run build
+ENV PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH=/usr/bin/chromium
+CMD ["pnpm", "run", "test:browser"]
 
+FROM build AS runtime
 EXPOSE 3000
-
-ENTRYPOINT ["/entrypoint.sh"]
+ENTRYPOINT ["/app/entrypoint.sh"]

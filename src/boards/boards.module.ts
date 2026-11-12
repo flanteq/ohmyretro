@@ -9,6 +9,7 @@ import { CommentsRepository } from '../comments/comments.repository';
 import { CommentsService } from 'src/comments/comments.service';
 import { Module } from '@nestjs/common';
 import { TimerRepository } from '../timer/timer.repository';
+import { TimerScheduler } from '../timer/timer.scheduler';
 import { UsersRepository } from 'src/users/users.repository';
 import { UsersController } from 'src/users/users.controller';
 import { AuthService } from 'src/auth/auth.service';
@@ -31,6 +32,7 @@ import { I18nService } from 'src/i18n/i18n.service';
     CommentsRepository,
     CommentsService,
     TimerRepository,
+    TimerScheduler,
     UsersRepository,
     AuthService,
     PermissionService,
@@ -38,7 +40,8 @@ import { I18nService } from 'src/i18n/i18n.service';
     I18nService
   ],
   exports: [
-    BoardsService
+    BoardsService,
+    BoardsGateway
   ]
 })
 export class BoardsModule {}

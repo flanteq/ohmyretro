@@ -1,5 +1,5 @@
 import { Inject, Injectable } from '@nestjs/common';
-import { Pool } from 'pg';
+import { Pool, PoolClient } from 'pg';
 import { AuthUser } from '../auth/auth.context';
 import { RetroPhase } from './boards.policy';
 
@@ -8,6 +8,23 @@ export class BoardsRepository {
   constructor(
     @Inject('PG_POOL') private pool: Pool
   ) {}
+
+  private async transaction<T>(
+    operation: (client: PoolClient) => Promise<T>,
+  ): Promise<T> {
+    const client = await this.pool.connect();
+    try {
+      await client.query('BEGIN');
+      const result = await operation(client);
+      await client.query('COMMIT');
+      return result;
+    } catch (error) {
+      await client.query('ROLLBACK');
+      throw error;
+    } finally {
+      client.release();
+    }
+  }
 
   async createBoard(
     name: string,
@@ -108,7 +125,7 @@ export class BoardsRepository {
       )
       SELECT *
       FROM boards_with_role
-      WHERE role = $2
+      WHERE CASE WHEN role = 'owner' THEN 'owner' ELSE 'participant' END = $2
       ORDER BY created_at DESC
       LIMIT $3 OFFSET $4;
       `,
@@ -259,30 +276,33 @@ export class BoardsRepository {
   }
 
   async closeInactiveBoards(): Promise<number>{
-    const { rows } = await this.pool.query(
-      `
-      WITH closed_boards AS (
-        UPDATE boards b
-        SET phase = 'closed'
-        WHERE b.phase <> 'closed'
-          AND (
-            SELECT GREATEST(
-              COALESCE(MAX(cc.created_at), b.created_at),
-              COALESCE(MAX(cl.created_at), b.created_at),
-              COALESCE(MAX(cm.created_at), b.created_at)
-            )
-            FROM board_columns bc
-            LEFT JOIN column_cards cc ON cc.column_id = bc.id
-            LEFT JOIN card_likes cl ON cl.card_id = cc.id
-            LEFT JOIN card_comments cm ON cm.card_id = cc.id
-            WHERE bc.board_id = b.id
-          ) < NOW() - INTERVAL '12 hours'
-        RETURNING b.id
-      )
-      SELECT COUNT(*) AS closed_count FROM closed_boards;
-      `
-    );
-    return rows[0].closed_count;
+    return this.transaction(async (client) => {
+      const { rows } = await client.query(
+        `
+          UPDATE boards b
+          SET phase = 'closed'
+          WHERE b.phase <> 'closed'
+            AND (
+              SELECT GREATEST(
+                COALESCE(MAX(cc.created_at), b.created_at),
+                COALESCE(MAX(cl.created_at), b.created_at),
+                COALESCE(MAX(cm.created_at), b.created_at)
+              )
+              FROM board_columns bc
+              LEFT JOIN column_cards cc ON cc.column_id = bc.id
+              LEFT JOIN card_likes cl ON cl.card_id = cc.id
+              LEFT JOIN card_comments cm ON cm.card_id = cc.id
+              WHERE bc.board_id = b.id
+            ) < NOW() - INTERVAL '12 hours'
+          RETURNING b.id
+        `
+      );
+      await client.query(
+        'UPDATE board_timer SET is_running = false, started_at = NULL WHERE board_id = ANY($1::uuid[])',
+        [rows.map((board) => board.id)],
+      );
+      return rows.length;
+    });
   }
 
   async roleSet(
@@ -393,17 +413,69 @@ export class BoardsRepository {
 
   async changePhase(
     boardId: string,
-    phase: RetroPhase
+    phase: RetroPhase,
+    expectedPhase?: RetroPhase,
   ) {
-    const { rows } = await this.pool.query(
-      `
-      UPDATE boards
-      SET phase = $2
-      WHERE id = $1
-      RETURNING *
-      `,
-      [boardId, phase]
-    );
-    return rows[0]
+    return this.transaction(async (client) => {
+      // Lock the board before resetting its timer, matching timer:start's lock order.
+      // Separate statements also see a first timer inserted while this update waited.
+      const { rows } = await client.query(
+        `
+          UPDATE boards
+          SET phase = $2
+          WHERE id = $1 AND ($3::board_phase IS NULL OR phase = $3)
+          RETURNING id, name, phase, max_likes, created_at, is_guest, expires_at
+        `,
+        [boardId, phase, expectedPhase ?? null]
+      );
+      if (!rows[0]) {
+        if (expectedPhase) throw new Error('PHASE_INVALID_TRANSITION');
+        return undefined;
+      }
+      const { rows: timers } = await client.query(
+        `UPDATE board_timer SET is_running = false, started_at = NULL
+         WHERE board_id = $1 RETURNING duration_minutes, started_at, is_running`,
+        [boardId],
+      );
+      return { ...rows[0], timers: timers[0] ?? null };
+    });
+  }
+
+  async advanceExpiredTimers() {
+    return this.transaction(async (client) => {
+      // All phase changes and timer starts lock boards before timers. Other workers
+      // skip these boards; the next statement rechecks timers after any concurrent stop.
+      const { rows: candidates } = await client.query(
+        `SELECT b.id FROM boards b
+         WHERE b.phase IN ('brainstorm', 'voting', 'discussion')
+           AND EXISTS (
+             SELECT 1 FROM board_timer t WHERE t.board_id = b.id
+               AND t.is_running AND t.started_at IS NOT NULL
+               AND t.started_at + t.duration_minutes * INTERVAL '1 minute' <= clock_timestamp()
+           )
+         ORDER BY b.id LIMIT 100 FOR UPDATE OF b SKIP LOCKED`,
+      );
+      if (!candidates.length) return [];
+      const { rows: timers } = await client.query(
+        `UPDATE board_timer SET is_running = false, started_at = NULL
+         WHERE board_id = ANY($1::uuid[]) AND is_running AND started_at IS NOT NULL
+           AND started_at + duration_minutes * INTERVAL '1 minute' <= clock_timestamp()
+         RETURNING board_id, duration_minutes, started_at, is_running`,
+        [candidates.map((board) => board.id)],
+      );
+      if (!timers.length) return [];
+      const { rows: boards } = await client.query(
+        `UPDATE boards SET phase = CASE phase
+           WHEN 'brainstorm' THEN 'voting'::board_phase
+           WHEN 'voting' THEN 'discussion'::board_phase
+           WHEN 'discussion' THEN 'closed'::board_phase
+         END
+         WHERE id = ANY($1::uuid[])
+         RETURNING id, name, phase, max_likes, created_at, is_guest, expires_at`,
+        [timers.map((timer) => timer.board_id)],
+      );
+      const byBoard = new Map(timers.map(({ board_id, ...timer }) => [board_id, timer]));
+      return boards.map((board) => ({ ...board, timers: byBoard.get(board.id) }));
+    });
   }
 }

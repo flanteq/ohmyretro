@@ -81,7 +81,7 @@ CREATE INDEX IF NOT EXISTS idx_cards_column_id ON column_cards(column_id);
 CREATE INDEX IF NOT EXISTS idx_card_likes_card_id ON card_likes(card_id);
 CREATE INDEX IF NOT EXISTS idx_card_comments_card_id ON card_comments(card_id);
 CREATE INDEX IF NOT EXISTS idx_users_external_id ON users(external_id);
-CREATE INDEX idx_boards_guest_expiry ON boards (expires_at) WHERE is_guest = true;
+CREATE INDEX IF NOT EXISTS idx_boards_guest_expiry ON boards (expires_at) WHERE is_guest = true;
 CREATE INDEX IF NOT EXISTS idx_board_members_user ON board_members(user_id);
 CREATE INDEX IF NOT EXISTS idx_board_members_role ON board_members(role);
 CREATE INDEX IF NOT EXISTS idx_card_likes_author ON card_likes(author_id);

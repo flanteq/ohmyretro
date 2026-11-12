@@ -1,6 +1,6 @@
 import { Injectable, Inject } from '@nestjs/common';
 import { Pool } from 'pg';
-import { v4 as uuidv4 } from 'uuid';
+import { randomUUID } from 'node:crypto';
 
 @Injectable()
 export class UsersRepository {
@@ -11,7 +11,7 @@ export class UsersRepository {
   async createGuest(
     name: string
   ) {
-    const id = uuidv4();
+    const id = randomUUID();
     await this.pool.query(
       `
       INSERT INTO users (id, name, type)
@@ -38,7 +38,7 @@ export class UsersRepository {
       return { sub: rows[0].id, name: rows[0].name, type: 'ldap' };
     }
 
-    const id = uuidv4();
+    const id = randomUUID();
     await this.pool.query(
       `
       INSERT INTO users (id, name, type, external_id)
@@ -101,7 +101,7 @@ export class UsersRepository {
       return { sub: rows[0].id, name: rows[0].name, type: oauthUser.profile.provider };
     }
 
-    const id = uuidv4();
+    const id = randomUUID();
     const name = oauthUser.profile.displayName || oauthUser.profile.username;
     await this.pool.query(
       `

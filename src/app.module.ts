@@ -5,9 +5,7 @@ import { BoardsModule } from './boards/boards.module';
 import { ConfigModule } from '@nestjs/config';
 import { DbModule } from './db/db.module';
 import { FrontendController } from './frontend/frontend.controller';
-import { join } from 'path';
 import { MiddlewareConsumer, Module, NestModule } from '@nestjs/common';
-import { ServeStaticModule } from '@nestjs/serve-static';
 import cookieParser from 'cookie-parser';
 import { ScheduleModule } from '@nestjs/schedule';
 import { I18nService } from './i18n/i18n.service';
@@ -17,11 +15,6 @@ import { I18nService } from './i18n/i18n.service';
     ConfigModule.forRoot({
       isGlobal: true,
       envFilePath: '.env',
-    }),
-    ServeStaticModule.forRoot({
-      rootPath: join(__dirname, '..', 'static'),
-      exclude: ['/api'],
-      serveRoot: '/'
     }),
     DbModule,
     BoardsModule,

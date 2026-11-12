@@ -1,6 +1,7 @@
 import { AuthUser } from './auth.context';
 import { Injectable, UnauthorizedException } from '@nestjs/common';
 import * as jwt from 'jsonwebtoken';
+import { randomUUID } from 'node:crypto';
 import { UsersRepository } from '../users/users.repository';
 
 @Injectable()
@@ -62,6 +63,7 @@ export class AuthService {
   ) {
     const token = jwt.sign(user, this.jwtSecret, {
       expiresIn: '30d',
+      jwtid: randomUUID(),
     });
 
     return { token, user };

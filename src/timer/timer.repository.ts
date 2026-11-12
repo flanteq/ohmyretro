@@ -23,15 +23,21 @@ export class TimerRepository {
     boardId: string,
     minutes: number
   ) {
-    await this.pool.query(
+    const { rowCount } = await this.pool.query(
       `
+      WITH active_board AS (
+        SELECT id FROM boards
+        WHERE id = $1 AND phase IN ('brainstorm', 'voting', 'discussion')
+        FOR UPDATE
+      )
       INSERT INTO board_timer (board_id, duration_minutes, is_running, started_at)
-      VALUES ($1, $2, true, NOW())
+      SELECT id, $2, true, NOW() FROM active_board
       ON CONFLICT (board_id)
-      DO UPDATE SET duration_minutes = $2, started_at = NOW()
+      DO UPDATE SET duration_minutes = $2, is_running = true, started_at = NOW()
       `,
       [boardId, minutes]
     );
+    if (!rowCount) throw new Error('ACTION_NOT_ALLOWED_IN_PHASE');
   }
 
   async stop(
@@ -39,7 +45,7 @@ export class TimerRepository {
   ) {
     await this.pool.query(
       `
-      DELETE FROM board_timer
+      UPDATE board_timer SET is_running = false, started_at = NULL
       WHERE board_id = $1
       `,
       [boardId]

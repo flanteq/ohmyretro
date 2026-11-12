@@ -1,0 +1,109 @@
+<script setup>
+import { ref, watch } from 'vue';
+import { useRoute } from 'vue-router';
+const currentRoute = useRoute();
+import { session, toasts, logout } from './lib/session';
+import { t } from './lib/i18n';
+import LanguageMenu from './components/LanguageMenu.vue';
+import Icon from './components/Icon.vue';
+import Avatar from './components/Avatar.vue';
+import ConfirmationDialog from './components/ConfirmationDialog.vue';
+import { dismissConfirmation } from './lib/confirmation';
+watch(
+  () => currentRoute.path,
+  () => dismissConfirmation(),
+);
+const theme = ref(localStorage.getItem('retro-theme') || 'light');
+watch(
+  theme,
+  (value) => {
+    document.documentElement.dataset.theme = value;
+    document
+      .querySelector('meta[name="theme-color"]')
+      ?.setAttribute(
+        'content',
+        getComputedStyle(document.documentElement)
+          .getPropertyValue('--bg')
+          .trim(),
+      );
+    localStorage.setItem('retro-theme', value);
+  },
+  { immediate: true },
+);
+</script>
+<template>
+  <div
+    class="app-shell"
+    :class="{ 'board-shell': currentRoute.path.startsWith('/board/') }"
+  >
+    <header class="app-header">
+      <RouterLink
+        :to="session.user ? '/myboards' : '/'"
+        class="brand"
+        aria-label="OhMyRetro"
+        ><span class="brand-mark"><Icon name="sparkles" :size="22" /></span
+        ><span
+          >ohmy<span class="brand-light">retro</span
+          ><span class="brand-dot">.</span></span
+        ></RouterLink
+      >
+      <nav v-if="session.user" class="main-nav" :aria-label="t('app.boards')">
+        <RouterLink to="/myboards"
+          ><Icon name="boards" />{{ t('app.boards') }}</RouterLink
+        >
+      </nav>
+      <div class="header-actions">
+        <LanguageMenu />
+        <button
+          class="icon-button"
+          :title="t('app.theme')"
+          :aria-label="t('app.theme')"
+          @click="theme = theme === 'light' ? 'dark' : 'light'"
+        >
+          <Icon :name="theme === 'light' ? 'moon' : 'sun'" />
+        </button>
+        <template v-if="session.user"
+          ><RouterLink
+            to="/profile"
+            class="profile-link"
+            :title="t('app.profile')"
+            ><Avatar :user="session.user" /><span>{{
+              session.user.name
+            }}</span></RouterLink
+          ><button
+            class="icon-button"
+            :title="t('app.logout')"
+            :aria-label="t('app.logout')"
+            @click="logout"
+          >
+            <Icon name="logout" /></button
+        ></template>
+      </div>
+    </header>
+    <main class="app-main">
+      <RouterView v-slot="{ Component, route }"
+        ><component :is="Component" :key="route.path"
+      /></RouterView>
+    </main>
+    <ConfirmationDialog />
+    <div class="toast-region" role="status" aria-live="polite">
+      <div
+        v-for="toast in toasts"
+        :key="toast.id"
+        class="toast"
+        :class="{ 'toast-error': toast.error }"
+      >
+        <Icon :name="toast.error ? 'close' : 'check'" /><span>{{
+          toast.message
+        }}</span
+        ><button
+          class="icon-button"
+          :aria-label="t('app.close')"
+          @click="toasts.splice(toasts.indexOf(toast), 1)"
+        >
+          <Icon name="close" :size="14" />
+        </button>
+      </div>
+    </div>
+  </div>
+</template>

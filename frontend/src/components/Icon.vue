@@ -1,0 +1,86 @@
+<script setup>
+import {
+  ArrowLeft,
+  ArrowRight,
+  Check,
+  ChevronDown,
+  ChevronRight,
+  Clock,
+  Copy,
+  Ellipsis,
+  Eye,
+  LayoutDashboard,
+  LockKeyhole,
+  LogOut,
+  MessageCircle,
+  Moon,
+  MoreHorizontal,
+  Play,
+  Plus,
+  RefreshCw,
+  Settings,
+  Square,
+  Sun,
+  ThumbsUp,
+  Trash2,
+  Users,
+  X,
+  Layers,
+  Sparkles,
+  Crown,
+  Star,
+  User,
+  ImagePlus,
+  Columns3,
+  SlidersHorizontal,
+  Pencil,
+} from '@lucide/vue';
+defineProps({
+  name: { type: String, default: 'plus' },
+  size: { type: Number, default: 18 },
+});
+const icons = {
+  back: ArrowLeft,
+  next: ArrowRight,
+  check: Check,
+  down: ChevronDown,
+  right: ChevronRight,
+  clock: Clock,
+  copy: Copy,
+  more: MoreHorizontal,
+  eye: Eye,
+  boards: LayoutDashboard,
+  lock: LockKeyhole,
+  logout: LogOut,
+  comments: MessageCircle,
+  moon: Moon,
+  play: Play,
+  plus: Plus,
+  refresh: RefreshCw,
+  settings: Settings,
+  stop: Square,
+  sun: Sun,
+  like: ThumbsUp,
+  delete: Trash2,
+  users: Users,
+  close: X,
+  group: Layers,
+  sparkles: Sparkles,
+  owner: Crown,
+  moderator: Star,
+  participant: User,
+  readonly: Eye,
+  image: ImagePlus,
+  columns: Columns3,
+  sort: SlidersHorizontal,
+  edit: Pencil,
+};
+</script>
+<template>
+  <component
+    :is="icons[name] || icons.plus"
+    :size="size"
+    :stroke-width="1.8"
+    aria-hidden="true"
+  />
+</template>
