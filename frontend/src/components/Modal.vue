@@ -8,6 +8,19 @@ const emit = defineEmits(['close']);
 const dialog = ref(null);
 const titleId = useId();
 let previousFocus;
+function backdropClick(event) {
+  const element = event.currentTarget;
+  // An inner control may have unmounted the dialog before its click bubbles.
+  if (!element || event.target !== element) return;
+  const box = element.getBoundingClientRect();
+  if (
+    event.clientX < box.left ||
+    event.clientX > box.right ||
+    event.clientY < box.top ||
+    event.clientY > box.bottom
+  )
+    emit('close');
+}
 onMounted(() => {
   previousFocus = document.activeElement;
   dialog.value.showModal();
@@ -25,19 +38,7 @@ onBeforeUnmount(() => {
       class="modal"
       :aria-labelledby="titleId"
       @cancel.prevent="emit('close')"
-      @click="
-        (event) => {
-          const box = dialog.getBoundingClientRect();
-          if (
-            event.target === dialog &&
-            (event.clientX < box.left ||
-              event.clientX > box.right ||
-              event.clientY < box.top ||
-              event.clientY > box.bottom)
-          )
-            emit('close');
-        }
-      "
+      @click="backdropClick"
     >
       <div class="modal-header">
         <h2 :id="titleId">{{ title }}</h2>

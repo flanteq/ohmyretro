@@ -44,6 +44,81 @@ export function useBoard(boardId) {
       });
   }
   let socket, rejectPending;
+  let requestEpoch = 0,
+    activeRequest = null,
+    disposed = false;
+  const queuedRequests = [];
+  function updateBusy() {
+    busy.value = Boolean(
+      (activeRequest && !activeRequest.background) ||
+      queuedRequests.some((entry) => !entry.background),
+    );
+  }
+  function cancelRequests(error) {
+    requestEpoch++;
+    const pending = activeRequest
+      ? [activeRequest, ...queuedRequests]
+      : [...queuedRequests];
+    activeRequest = null;
+    rejectPending = null;
+    queuedRequests.length = 0;
+    updateBusy();
+    for (const entry of pending) entry.resolve(false);
+    if (error && pending.length) report(error);
+  }
+  function cancelQueuedRequests() {
+    const pending = queuedRequests.splice(0);
+    updateBusy();
+    for (const entry of pending) entry.resolve(false);
+  }
+  function finishRequest(entry, response, error) {
+    if (activeRequest !== entry || entry.epoch !== requestEpoch) return;
+    activeRequest = null;
+    rejectPending = null;
+    if (error) report(error);
+    entry.resolve(error ? false : response);
+    updateBusy();
+    sendNextRequest();
+  }
+  function sendNextRequest() {
+    if (disposed || activeRequest || !ready.value || !socket?.connected) return;
+    const entry = queuedRequests.shift();
+    if (!entry) return;
+    activeRequest = entry;
+    rejectPending = entry.run
+      ? null
+      : (error) => finishRequest(entry, false, error);
+    updateBusy();
+    if (entry.run) {
+      Promise.resolve()
+        .then(() => {
+          if (activeRequest === entry && entry.epoch === requestEpoch)
+            return entry.run();
+        })
+        .then(
+          () => finishRequest(entry, true),
+          (error) => finishRequest(entry, false, error),
+        );
+      return;
+    }
+    try {
+      socket
+        .timeout(10000)
+        .emit(entry.event, { boardId, ...entry.data }, (error, response) => {
+          if (activeRequest !== entry || entry.epoch !== requestEpoch) return;
+          if (error) cancelRequests(new Error('NETWORK_ERROR'));
+          else if (!response?.ok)
+            finishRequest(
+              entry,
+              false,
+              new Error(response?.message || 'ACCESS_DENIED'),
+            );
+          else finishRequest(entry, response);
+        });
+    } catch (error) {
+      cancelRequests(error);
+    }
+  }
   const me = computed(() =>
     state.users.find((user) => user.id === session.user?.id),
   );
@@ -65,11 +140,12 @@ export function useBoard(boardId) {
       subject,
     );
   function connect() {
-    if (socket) return;
+    if (socket || disposed) return;
     socket = io({ autoConnect: false, withCredentials: true });
     socket.on('connect', () => {
       status.value = 'connecting';
       ready.value = false;
+      cancelRequests();
       socket.emit('board:join', boardId);
     });
     socket.on('disconnect', () => {
@@ -77,7 +153,7 @@ export function useBoard(boardId) {
       ready.value = false;
       grabbed.clear();
       state.edits = [];
-      rejectPending?.(new Error('NETWORK_ERROR'));
+      cancelRequests(new Error('NETWORK_ERROR'));
     });
     socket.on('connect_error', () => {
       status.value = 'offline';
@@ -86,10 +162,11 @@ export function useBoard(boardId) {
       ready.value = false;
       grabbed.clear();
       cancelEdit();
-      rejectPending?.(new Error('AUTH_UNAUTHORIZED'));
+      cancelRequests(new Error('AUTH_UNAUTHORIZED'));
       logout();
     });
     socket.on('board:state', (snapshot) => {
+      cancelQueuedRequests();
       cancelEdit();
       for (const key of [
         'board',
@@ -130,28 +207,40 @@ export function useBoard(boardId) {
     });
     socket.connect();
   }
-  async function request(event, data = {}) {
-    if (!ready.value || busy.value) return false;
-    busy.value = true;
-    try {
-      return await new Promise((resolve, reject) => {
-        rejectPending = reject;
-        socket
-          .timeout(10000)
-          .emit(event, { boardId, ...data }, (error, response) => {
-            if (error) reject(new Error('NETWORK_ERROR'));
-            else if (!response?.ok)
-              reject(new Error(response?.message || 'ACCESS_DENIED'));
-            else resolve(response);
-          });
-      });
-    } catch (error) {
-      report(error);
-      return false;
-    } finally {
-      busy.value = false;
-      rejectPending = null;
+  function enqueueRequest(event, data = {}, run) {
+    if (disposed || !ready.value || !socket?.connected)
+      return Promise.resolve(false);
+    // Likes use per-card pending state, but still share the same wire queue.
+    const background = !run && event === 'card:like';
+    if (!background && busy.value) return Promise.resolve(false);
+    if (background) {
+      const pending = [activeRequest, ...queuedRequests].find(
+        (entry) => entry?.event === event && entry.data.cardId === data.cardId,
+      );
+      if (pending) return pending.promise;
     }
+    let resolve;
+    const promise = new Promise((done) => {
+      resolve = done;
+    });
+    queuedRequests.push({
+      event,
+      data: { ...data },
+      run,
+      background,
+      epoch: requestEpoch,
+      promise,
+      resolve,
+    });
+    updateBusy();
+    sendNextRequest();
+    return promise;
+  }
+  function request(event, data = {}) {
+    return enqueueRequest(event, data);
+  }
+  function runExclusive(callback) {
+    return enqueueRequest(null, {}, callback);
   }
   async function command(event, data = {}) {
     return Boolean(await request(event, data));
@@ -241,8 +330,9 @@ export function useBoard(boardId) {
     else socket?.connect();
   }
   onBeforeUnmount(() => {
+    disposed = true;
     cancelEdit();
-    rejectPending?.(new Error('NETWORK_ERROR'));
+    cancelRequests();
     socket?.removeAllListeners();
     socket?.disconnect();
   });
@@ -264,6 +354,7 @@ export function useBoard(boardId) {
     can,
     connect,
     command,
+    runExclusive,
     presence,
     retry,
   };

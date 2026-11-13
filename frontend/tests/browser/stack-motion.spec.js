@@ -57,7 +57,10 @@ test('sidebar radii match columns on desktop and mobile, and stacks open and clo
     'connected',
   );
   const people = page.getByRole('button', { name: /Участники/ });
-  const controls = page.getByRole('button', { name: 'Управление', exact: true });
+  const controls = page.getByRole('button', {
+    name: 'Управление',
+    exact: true,
+  });
   for (const width of [1600, 390]) {
     await page.setViewportSize({ width, height: 950 });
     if ((await people.getAttribute('aria-expanded')) === 'false')
@@ -71,7 +74,7 @@ test('sidebar radii match columns on desktop and mobile, and stacks open and clo
       .evaluateAll((elements) =>
         elements.map((element) => getComputedStyle(element).borderRadius),
       );
-    expect(new Set(radii)).toEqual(new Set(['15px']));
+    expect(new Set(radii)).toEqual(new Set(['6px']));
     const widths = await page
       .locator('.participants-panel, .board-aside')
       .evaluateAll((panels) =>

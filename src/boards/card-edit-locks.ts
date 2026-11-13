@@ -144,6 +144,11 @@ export class CardEditLocks {
       if (lease.boardId === boardId && (!userId || lease.userId === userId))
         this.release(lease);
   }
+  invalidateExcept(boardId: string, userId: string, keep: Set<string>) {
+    for (const lease of this.leases.values())
+      if (lease.boardId === boardId && lease.userId === userId && !keep.has(lease.cardId))
+        this.release(lease);
+  }
   destroy() {
     for (const lease of this.leases.values()) clearTimeout(lease.timer);
     this.leases.clear();

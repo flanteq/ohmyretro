@@ -2,54 +2,41 @@ import { Logger } from '@nestjs/common';
 import { TimerScheduler } from './timer.scheduler';
 
 describe('TimerScheduler', () => {
-  it('broadcasts committed phase changes and never overlaps database checks', async () => {
-    let resolve: (boards: any[]) => void;
-    const boards = {
-      advanceExpiredTimers: jest.fn(
+  it('does not overlap coordinated deadline checks', async () => {
+    let finish!: () => void;
+    const gateway = {
+      advanceTimers: jest.fn(
         () =>
-          new Promise<any[]>((done) => {
-            resolve = done;
+          new Promise<void>((resolve) => {
+            finish = resolve;
           }),
       ),
     };
-    const gateway = { notifyBoardPhase: jest.fn() };
-    const scheduler = new TimerScheduler(boards as any, gateway as any);
-    const first = scheduler.advanceExpiredTimers();
+    const scheduler = new TimerScheduler({} as any, gateway as any);
+    const pending = scheduler.advanceExpiredTimers();
     await scheduler.advanceExpiredTimers();
-    expect(boards.advanceExpiredTimers).toHaveBeenCalledTimes(1);
-    expect(gateway.notifyBoardPhase).not.toHaveBeenCalled();
-    const changed = [
-      { id: 'one', phase: 'voting' },
-      { id: 'two', phase: 'closed' },
-    ];
-    resolve!(changed);
-    await first;
-    expect(gateway.notifyBoardPhase.mock.calls).toEqual(
-      changed.map((board) => [board]),
-    );
-    boards.advanceExpiredTimers.mockResolvedValue([]);
+    expect(gateway.advanceTimers).toHaveBeenCalledTimes(1);
+    finish();
+    await pending;
+    gateway.advanceTimers.mockResolvedValue(undefined);
     await scheduler.advanceExpiredTimers();
-    expect(boards.advanceExpiredTimers).toHaveBeenCalledTimes(2);
-    expect(gateway.notifyBoardPhase).toHaveBeenCalledTimes(2);
+    expect(gateway.advanceTimers).toHaveBeenCalledTimes(2);
   });
-
-  it('retries after a failed database check without emitting a phase change', async () => {
+  it('retries a failed coordinated check', async () => {
     const log = jest
       .spyOn(Logger.prototype, 'error')
       .mockImplementation(() => {});
     try {
-      const boards = {
-        advanceExpiredTimers: jest
+      const gateway = {
+        advanceTimers: jest
           .fn()
-          .mockRejectedValueOnce(new Error('database unavailable'))
-          .mockResolvedValue([]),
+          .mockRejectedValueOnce(new Error('unavailable'))
+          .mockResolvedValue(undefined),
       };
-      const gateway = { notifyBoardPhase: jest.fn() };
-      const scheduler = new TimerScheduler(boards as any, gateway as any);
+      const scheduler = new TimerScheduler({} as any, gateway as any);
       await scheduler.advanceExpiredTimers();
       await scheduler.advanceExpiredTimers();
-      expect(boards.advanceExpiredTimers).toHaveBeenCalledTimes(2);
-      expect(gateway.notifyBoardPhase).not.toHaveBeenCalled();
+      expect(gateway.advanceTimers).toHaveBeenCalledTimes(2);
       expect(log).toHaveBeenCalledTimes(1);
     } finally {
       log.mockRestore();

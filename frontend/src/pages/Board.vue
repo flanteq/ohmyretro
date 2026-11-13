@@ -205,13 +205,11 @@ async function changeClosed() {
     }))
   )
     return;
-  try {
-    await api(`/api/boards/${boardId}/${reopen ? 'reopen' : 'close'}`, {
+  await board.runExclusive(() =>
+    api(`/api/boards/${boardId}/${reopen ? 'reopen' : 'close'}`, {
       method: 'POST',
-    });
-  } catch (error) {
-    report(error);
-  }
+    }),
+  );
 }
 </script>
 <template>
@@ -503,66 +501,85 @@ async function changeClosed() {
           <aside id="board-controls" class="board-aside panel">
             <section v-if="can('board:manage')">
               <h2><Icon name="settings" />{{ t('app.manage') }}</h2>
-              <PhaseControls
-                v-if="state.board.phase !== 'created'"
-                :board="board"
-                @finish="changeClosed"
-              />
-              <template v-if="can('board:manage:timer')"
-                ><label
-                  >{{ t('app.timer') }}
+              <section
+                class="control-section"
+                aria-labelledby="meeting-controls-title"
+              >
+                <h3 id="meeting-controls-title">{{ t('app.meetingFlow') }}</h3>
+                <PhaseControls
+                  v-if="state.board.phase !== 'created'"
+                  :board="board"
+                  @finish="changeClosed"
+                />
+                <template v-if="can('board:manage:timer')">
+                  <label>
+                    {{ t('app.timer') }}
+                    <div class="input-row">
+                      <input
+                        v-model.number="minutes"
+                        type="number"
+                        min="1"
+                        max="240"
+                        :aria-label="t('app.minutes')"
+                      />
+                      <button
+                        class="icon-button"
+                        :disabled="busy || minutes < 1 || minutes > 240"
+                        :aria-label="t('app.start')"
+                        @click="command('timer:start', { minutes })"
+                      >
+                        <Icon name="play" />
+                      </button>
+                      <button
+                        class="icon-button"
+                        :disabled="busy"
+                        :aria-label="t('app.stop')"
+                        @click="command('timer:stop')"
+                      >
+                        <Icon name="stop" />
+                      </button>
+                    </div>
+                  </label>
+                  <small class="timer-flow-hint">{{
+                    t('app.timerAutoAdvance')
+                  }}</small>
+                </template>
+                <button
+                  v-if="myRole === 'owner' && state.board.phase === 'closed'"
+                  class="button secondary full-width"
+                  :disabled="busy"
+                  @click="changeClosed"
+                >
+                  {{ t('app.reopen') }}
+                </button>
+              </section>
+              <section
+                class="control-section"
+                aria-labelledby="voting-controls-title"
+              >
+                <h3 id="voting-controls-title">{{ t('ui.phase.voting') }}</h3>
+                <label>
+                  {{ t('ui.labels.likesLimit') }}
                   <div class="input-row">
                     <input
-                      v-model.number="minutes"
+                      v-model.number="limit"
                       type="number"
-                      min="1"
-                      max="240"
-                      :aria-label="t('app.minutes')"
-                    /><button
+                      min="0"
+                      max="1000"
+                      :aria-label="t('ui.labels.likesLimit')"
+                    />
+                    <button
                       class="icon-button"
-                      :disabled="busy || minutes < 1 || minutes > 240"
-                      :aria-label="t('app.start')"
-                      @click="command('timer:start', { minutes })"
+                      :disabled="busy || limit < 0 || limit > 1000"
+                      :aria-label="t('app.save')"
+                      @click="command('likes:limit', { limit })"
                     >
-                      <Icon name="play" /></button
-                    ><button
-                      class="icon-button"
-                      :disabled="busy"
-                      :aria-label="t('app.stop')"
-                      @click="command('timer:stop')"
-                    >
-                      <Icon name="stop" />
-                    </button></div
-                ></label>
-                <small class="timer-flow-hint">{{
-                  t('app.timerAutoAdvance')
-                }}</small></template
-              ><label
-                >{{ t('ui.labels.likesLimit') }}
-                <div class="input-row">
-                  <input
-                    v-model.number="limit"
-                    type="number"
-                    min="0"
-                    max="1000"
-                    :aria-label="t('ui.labels.likesLimit')"
-                  /><button
-                    class="icon-button"
-                    :disabled="busy || limit < 0 || limit > 1000"
-                    :aria-label="t('app.save')"
-                    @click="command('likes:limit', { limit })"
-                  >
-                    <Icon name="check" />
-                  </button></div
-              ></label>
-              <p class="hint">0 = {{ t('app.unlimited') }}</p>
-              <button
-                v-if="myRole === 'owner' && state.board.phase === 'closed'"
-                class="button secondary full-width"
-                @click="changeClosed"
-              >
-                {{ t('app.reopen') }}
-              </button>
+                      <Icon name="check" />
+                    </button>
+                  </div>
+                </label>
+                <p class="hint">0 = {{ t('app.unlimited') }}</p>
+              </section>
             </section>
           </aside>
         </div>

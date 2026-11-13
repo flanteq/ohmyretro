@@ -1,5 +1,5 @@
 import { Inject, Injectable } from '@nestjs/common';
-import { Pool } from 'pg';
+import { Pool, PoolClient } from 'pg';
 import { AuthUser } from 'src/auth/auth.context';
 
 @Injectable()
@@ -8,9 +8,9 @@ export class CardsRepository {
     @Inject('PG_POOL') private pool: Pool
   ) {}
 
-  async assertColumnsOnBoard(boardId: string, columnIds: string[]) {
+  async assertColumnsOnBoard(boardId: string, columnIds: string[], client?: PoolClient) {
     const ids = [...new Set(columnIds)];
-    const { rows } = await this.pool.query(
+    const { rows } = await (client ?? this.pool).query(
       'SELECT id FROM board_columns WHERE board_id = $1 AND id = ANY($2::uuid[])', [boardId, ids],
     );
     if (rows.length !== ids.length) throw new Error('ACCESS_DENIED');
@@ -19,9 +19,8 @@ export class CardsRepository {
   async createCard(
     user: AuthUser,
     columnId: string,
-    text: string
-  ) {
-    const { rows } = await this.pool.query(
+    text: string, client?: PoolClient) {
+    const { rows } = await (client ?? this.pool).query(
       `
       INSERT INTO column_cards (column_id, text, author_id)
       VALUES ($1, $2, $3)
@@ -32,8 +31,8 @@ export class CardsRepository {
     return rows[0];
   }
 
-  async editCard(boardId: string, cardId: string, text: string) {
-    const { rows } = await this.pool.query(
+  async editCard(boardId: string, cardId: string, text: string, client?: PoolClient) {
+    const { rows } = await (client ?? this.pool).query(
       'UPDATE column_cards SET text = $3 WHERE id = $2 AND column_id IN (SELECT id FROM board_columns WHERE board_id = $1) RETURNING id, text',
       [boardId, cardId, text],
     );
@@ -41,8 +40,8 @@ export class CardsRepository {
     return rows[0];
   }
 
-  async getCardFamilyIds(boardId: string, cardId: string): Promise<string[]> {
-    const { rows } = await this.pool.query(
+  async getCardFamilyIds(boardId: string, cardId: string, client?: PoolClient): Promise<string[]> {
+    const { rows } = await (client ?? this.pool).query(
       `WITH root AS (SELECT COALESCE(parent_id, id) AS id FROM column_cards WHERE id = $2)
        SELECT id FROM column_cards WHERE (id = (SELECT id FROM root) OR parent_id = (SELECT id FROM root))
        AND column_id IN (SELECT id FROM board_columns WHERE board_id = $1)`,
@@ -53,9 +52,8 @@ export class CardsRepository {
 
   async deleteCard(
     boardId: string,
-    cardId: string
-  ) {
-    const { rows } = await this.pool.query(
+    cardId: string, client?: PoolClient) {
+    const { rows } = await (client ?? this.pool).query(
       `
       DELETE FROM column_cards WHERE id = $1 AND column_id IN (SELECT id FROM board_columns WHERE board_id = $2) RETURNING *
       `,
@@ -66,9 +64,8 @@ export class CardsRepository {
 
   async ungroupChildren(
     boardId: string,
-    cardId: string
-  ) {
-    const { rows } = await this.pool.query(
+    cardId: string, client?: PoolClient) {
+    const { rows } = await (client ?? this.pool).query(
       `
       UPDATE column_cards
       SET parent_id = NULL
@@ -87,9 +84,8 @@ export class CardsRepository {
     fromParent: string,
     fromColumn: string,
     toColumn: string,
-    toParent: string
-  ) {
-    const { rows } = await this.pool.query(
+    toParent: string, client?: PoolClient) {
+    const { rows } = await (client ?? this.pool).query(
       `
       WITH old_row AS (
         SELECT id, parent_id
@@ -112,8 +108,8 @@ export class CardsRepository {
     return rows;
   }
 
-  async getCardsByBoard(boardId: string) {
-    const { rows } = await this.pool.query(
+  async getCardsByBoard(boardId: string, client?: PoolClient) {
+    const { rows } = await (client ?? this.pool).query(
       `
       SELECT
         c.*,
@@ -160,9 +156,8 @@ export class CardsRepository {
 
   async getCardById(
     boardId: string,
-    cardId: string
-  ) {
-    const { rows } = await this.pool.query(
+    cardId: string, client?: PoolClient) {
+    const { rows } = await (client ?? this.pool).query(
       `
       SELECT
         c.*,
@@ -198,147 +193,55 @@ export class CardsRepository {
     return rows[0];
   }
 
-/*  async toggleLike(
-    user: AuthUser,
-    cardId: string
-  ) {
-    const exists = await this.pool.query(
-      `
-      SELECT 1 FROM card_likes WHERE card_id = $1 AND author_id = $2
-      `,
-      [cardId, user.sub],
-    );
 
-    if ((exists.rowCount ?? 0) > 0) {
-      await this.pool.query(
-        `
-        DELETE FROM card_likes WHERE card_id = $1 AND author_id = $2
-        `,
-        [cardId, user.sub],
+  async toggleLike(user: AuthUser, cardId: string, client?: PoolClient) {
+    const operation = async (db: PoolClient) => {
+      const located = await db.query(
+        'SELECT col.board_id FROM column_cards c JOIN board_columns col ON col.id = c.column_id WHERE c.id = $1', [cardId],
       );
-    } else {
-      await this.pool.query(
-        `
-        INSERT INTO card_likes (card_id, author_id) VALUES ($1, $2)
-        `,
-        [cardId, user.sub],
+      if (!located.rows[0]) throw new Error('CARD_NOT_FOUND');
+      const boardId = located.rows[0].board_id;
+      // Acquire the lock first. Every following statement sees commits made while waiting.
+      const locked = await db.query('SELECT id, max_likes FROM boards WHERE id = $1 FOR UPDATE', [boardId]);
+      if (!locked.rows[0]) throw new Error('BOARD_NOT_FOUND');
+      const card = await db.query(
+        'SELECT c.id FROM column_cards c JOIN board_columns col ON col.id=c.column_id WHERE c.id=$1 AND col.board_id=$2 FOR UPDATE OF c',
+        [cardId, boardId],
       );
-    }
-
-    const { rows } = await this.pool.query(
-      `
-      SELECT
-        c.*,
-        u.name AS author_name,
-        COALESCE(
-          ARRAY_AGG(l.author_id) FILTER (WHERE l.author_id IS NOT NULL),
-          '{}'
-        ) AS likes
-      FROM column_cards c
-      JOIN users u ON u.id = c.author_id
-      LEFT JOIN card_likes l ON l.card_id = c.id
-      WHERE c.id = $1
-      GROUP BY
-        c.id,
-        u.name;
-      `,
-      [cardId],
-    );
-    return rows[0];
-  }*/
-
-  async toggleLike(user: AuthUser, cardId: string) {
-    const client = await this.pool.connect();
-    try {
-      await client.query('BEGIN');
-      const exists = await client.query(
-        `
-        SELECT 1
-        FROM card_likes
-        WHERE card_id = $1 AND author_id = $2
-        FOR UPDATE
-        `,
-        [cardId, user.sub],
-      );
-      const isUnlike = (exists.rowCount ?? 0) > 0;
-      if (isUnlike) {
-        await client.query(
-          `
-          DELETE FROM card_likes
-          WHERE card_id = $1 AND author_id = $2
-          `,
-          [cardId, user.sub],
-        );
+      if (!card.rows[0]) throw new Error('CARD_NOT_FOUND');
+      const exists = await db.query('SELECT 1 FROM card_likes WHERE card_id=$1 AND author_id=$2', [cardId, user.sub]);
+      if (exists.rowCount) {
+        await db.query('DELETE FROM card_likes WHERE card_id=$1 AND author_id=$2', [cardId, user.sub]);
       } else {
-        const { rows: limitRows } = await client.query(
-          `
-          WITH board_of_card AS (
-            SELECT b.id, b.max_likes
-            FROM column_cards cc
-            JOIN board_columns bc ON bc.id = cc.column_id
-            JOIN boards b ON b.id = bc.board_id
-            WHERE cc.id = $1
-            FOR UPDATE
-          ),
-          user_likes AS (
-            SELECT COUNT(*) as cnt
-            FROM card_likes cl
-            JOIN column_cards cc ON cc.id = cl.card_id
-            JOIN board_columns bc ON bc.id = cc.column_id
-            WHERE bc.board_id = (SELECT id FROM board_of_card)
-              AND cl.author_id = $2
-          )
-          SELECT max_likes, cnt
-          FROM board_of_card, user_likes
-          `,
-          [cardId, user.sub],
+        const counted = await db.query(
+          `SELECT count(*)::int AS count FROM card_likes l
+           JOIN column_cards c ON c.id=l.card_id JOIN board_columns col ON col.id=c.column_id
+           WHERE col.board_id=$1 AND l.author_id=$2`, [boardId, user.sub],
         );
-        const { max_likes, cnt } = limitRows[0];
-        if (max_likes !== null && cnt >= max_likes) {
+        if (locked.rows[0].max_likes !== null && counted.rows[0].count >= locked.rows[0].max_likes)
           throw new Error('LIKE_LIMIT_REACHED');
-        }
-        await client.query(
-          `
-          INSERT INTO card_likes (card_id, author_id)
-          VALUES ($1, $2)
-          `,
-          [cardId, user.sub],
-        );
+        await db.query('INSERT INTO card_likes(card_id,author_id) VALUES($1,$2) ON CONFLICT DO NOTHING', [cardId,user.sub]);
       }
-      const { rows } = await client.query(
-        `
-        SELECT
-          c.*,
-          u.name AS author_name,
-          COALESCE(
-            ARRAY_AGG(l.author_id) FILTER (WHERE l.author_id IS NOT NULL),
-            '{}'
-          ) AS likes
-        FROM column_cards c
-        JOIN users u ON u.id = c.author_id
-        LEFT JOIN card_likes l ON l.card_id = c.id
-        WHERE c.id = $1
-        GROUP BY c.id, u.name
-        `,
-        [cardId],
-      );
-
-      await client.query('COMMIT');
-      return rows[0];
-    } catch (err) {
-      await client.query('ROLLBACK');
-      throw err;
-    } finally {
-      client.release();
-    }
+      return this.getCardById(boardId, cardId, db);
+    };
+    if (client) return operation(client);
+    const db = await this.pool.connect();
+    try {
+      await db.query('BEGIN');
+      const result = await operation(db);
+      await db.query('COMMIT');
+      return result;
+    } catch (error) {
+      await db.query('ROLLBACK');
+      throw error;
+    } finally { db.release(); }
   }
 
   async moveCard(
     fromColumn: string,
     toColumn: string,
-    cardId: string
-  ) {
-    const { rows } = await this.pool.query(
+    cardId: string, client?: PoolClient) {
+    const { rows } = await (client ?? this.pool).query(
       `
       WITH old_row AS (
         SELECT id, parent_id
@@ -363,9 +266,8 @@ export class CardsRepository {
 
   async moveChildren(
     cardId: string,
-    toColumn: string
-  ) {
-    const { rows } = await this.pool.query(
+    toColumn: string, client?: PoolClient) {
+    const { rows } = await (client ?? this.pool).query(
       `
       UPDATE column_cards
       SET column_id = $2
@@ -381,9 +283,8 @@ export class CardsRepository {
     cardId: string,
     fromColumn: string,
     toColumn: string,
-    toCard: string
-  ) {
-    const { rows } = await this.pool.query(
+    toCard: string, client?: PoolClient) {
+    const { rows } = await (client ?? this.pool).query(
       `
       WITH old_row AS (
         SELECT id, parent_id

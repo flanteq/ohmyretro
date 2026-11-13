@@ -1,4 +1,8 @@
 import { BoardsService } from './boards.service';
+import { DEFAULT_COLUMN_COLORS } from '../columns/column-colors';
+import * as bcrypt from 'bcrypt';
+
+jest.mock('bcrypt', () => ({ hash: jest.fn() }));
 
 describe('BoardsService', () => {
   let repo: any;
@@ -56,6 +60,146 @@ describe('BoardsService', () => {
       'board',
       'brainstorm',
       'discussion',
+      undefined,
     );
   });
+});
+
+describe('BoardsService.createBoard', () => {
+  const user = { sub: 'creator', name: 'Creator', type: 'guest' as const };
+  const createdAt = new Date('2026-11-13T10:00:00Z');
+  const input = {
+    name: 'Selected columns',
+    columns: ['2', '0', '3'],
+    column_names: ['First', 'Unused', 'Third', 'Fourth'],
+    column_colors: ['blue', 'amber', 'violet'],
+  };
+  let client: any;
+  let repo: any;
+  let columns: any;
+  let service: BoardsService;
+  let log: jest.SpyInstance;
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    client = { query: jest.fn() };
+    repo = {
+      transaction: jest.fn(async (operation) => operation(client)),
+      createBoard: jest
+        .fn()
+        .mockResolvedValue({ id: 'created', created_at: createdAt }),
+      addOwner: jest.fn().mockResolvedValue({}),
+    };
+    columns = { createColumn: jest.fn().mockResolvedValue({}) };
+    service = new BoardsService(repo, columns, {} as any, {} as any, {} as any);
+    log = jest.spyOn(console, 'log').mockImplementation(() => {});
+    (bcrypt.hash as jest.Mock).mockResolvedValue('hashed-password');
+  });
+
+  afterEach(() => jest.restoreAllMocks());
+
+  it('hashes before the transaction and returns/logs success only after commit', async () => {
+    const now = Date.now();
+    jest.spyOn(Date, 'now').mockReturnValue(now);
+    let reachCommit!: () => void;
+    let finishCommit!: () => void;
+    const atCommit = new Promise<void>((resolve) => {
+      reachCommit = resolve;
+    });
+    const commit = new Promise<void>((resolve) => {
+      finishCommit = resolve;
+    });
+    repo.transaction.mockImplementation(async (operation) => {
+      expect(bcrypt.hash).toHaveBeenCalledWith('password', 10);
+      const result = await operation(client);
+      reachCommit();
+      await commit;
+      return result;
+    });
+    let settled = false;
+    const pending = service.createBoard(user, {
+      ...input,
+      password: ' password ',
+    });
+    void pending.then(() => {
+      settled = true;
+    });
+    await atCommit;
+
+    expect(repo.createBoard).toHaveBeenCalledWith(
+      input.name,
+      true,
+      new Date(now + 7 * 24 * 60 * 60 * 1000),
+      'hashed-password',
+      client,
+    );
+    expect(columns.createColumn.mock.calls).toEqual([
+      ['created', 'Third', 'violet', 0, client],
+      ['created', 'First', 'blue', 1, client],
+      ['created', 'Fourth', DEFAULT_COLUMN_COLORS[3], 2, client],
+    ]);
+    expect(repo.addOwner).toHaveBeenCalledWith('created', user, client);
+    expect(log).not.toHaveBeenCalled();
+    expect(settled).toBe(false);
+
+    finishCommit();
+    await expect(pending).resolves.toEqual({
+      boardId: 'created',
+      url: '/board/created',
+      createdAt,
+    });
+    expect(log).toHaveBeenCalledTimes(1);
+  });
+
+  it('preserves permanent boards, empty passwords and default colors', async () => {
+    const registered = { ...user, type: 'google' as const };
+    await service.createBoard(registered, {
+      name: 'Permanent',
+      columns: ['1', '0'],
+      column_names: ['First', 'Second'],
+      password: '   ',
+    });
+    expect(bcrypt.hash).not.toHaveBeenCalled();
+    expect(repo.createBoard).toHaveBeenCalledWith(
+      'Permanent',
+      false,
+      null,
+      null,
+      client,
+    );
+    expect(columns.createColumn.mock.calls).toEqual([
+      ['created', 'Second', DEFAULT_COLUMN_COLORS[1], 0, client],
+      ['created', 'First', DEFAULT_COLUMN_COLORS[0], 1, client],
+    ]);
+    expect(repo.addOwner).toHaveBeenCalledWith('created', registered, client);
+  });
+
+  it('does not start a transaction when password hashing fails', async () => {
+    (bcrypt.hash as jest.Mock).mockRejectedValueOnce(new Error('hash failed'));
+    await expect(
+      service.createBoard(user, { ...input, password: 'password' }),
+    ).rejects.toThrow('hash failed');
+    expect(repo.transaction).not.toHaveBeenCalled();
+    expect(repo.createBoard).not.toHaveBeenCalled();
+    expect(log).not.toHaveBeenCalled();
+  });
+
+  it.each(['column', 'owner', 'commit'])(
+    'does not log success after a %s failure',
+    async (stage) => {
+      const failure = new Error(`${stage} failed`);
+      if (stage === 'column')
+        columns.createColumn.mockRejectedValueOnce(failure);
+      if (stage === 'owner') repo.addOwner.mockRejectedValueOnce(failure);
+      if (stage === 'commit') {
+        repo.transaction.mockImplementation(async (operation) => {
+          await operation(client);
+          throw failure;
+        });
+      }
+      await expect(service.createBoard(user, input)).rejects.toBe(failure);
+      expect(log).not.toHaveBeenCalled();
+      if (stage === 'column') expect(repo.addOwner).not.toHaveBeenCalled();
+    },
+  );
 });

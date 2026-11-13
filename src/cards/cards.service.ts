@@ -1,3 +1,4 @@
+import { PoolClient } from 'pg';
 
 import { Injectable } from '@nestjs/common';
 import { AuthUser } from 'src/auth/auth.context';
@@ -9,24 +10,23 @@ export class CardsService {
     private cardsRepo: CardsRepository
   ) {}
 
-  async assertColumnsOnBoard(boardId: string, columnIds: string[]) {
-    return this.cardsRepo.assertColumnsOnBoard(boardId, columnIds);
+  async assertColumnsOnBoard(boardId: string, columnIds: string[], client?: PoolClient) {
+    return this.cardsRepo.assertColumnsOnBoard(boardId, columnIds, client);
   }
 
-  async editCard(boardId: string, cardId: string, text: string) {
-    return this.cardsRepo.editCard(boardId, cardId, text);
+  async editCard(boardId: string, cardId: string, text: string, client?: PoolClient) {
+    return this.cardsRepo.editCard(boardId, cardId, text, client);
   }
 
-  async getCardFamilyIds(boardId: string, cardId: string) {
-    return this.cardsRepo.getCardFamilyIds(boardId, cardId);
+  async getCardFamilyIds(boardId: string, cardId: string, client?: PoolClient) {
+    return this.cardsRepo.getCardFamilyIds(boardId, cardId, client);
   }
 
   async createCard(
     user: AuthUser,
     columnId: string,
-    text: string
-  ) {
-    const result = await this.cardsRepo.createCard( user, columnId, text );
+    text: string, client?: PoolClient) {
+    const result = await this.cardsRepo.createCard( user, columnId, text, client);
     return {
       id: result.id,
       text: result.text,
@@ -42,12 +42,11 @@ export class CardsService {
 
   async deleteCard(
     boardId: string,
-    cardId: string
-  ) {
-    const card = await this.cardsRepo.getCardById( boardId, cardId );
+    cardId: string, client?: PoolClient) {
+    const card = await this.cardsRepo.getCardById( boardId, cardId, client);
     if( !card ) throw new Error('CARD_NOT_FOUND');
 
-    const result = await this.cardsRepo.deleteCard( boardId, cardId );
+    const result = await this.cardsRepo.deleteCard( boardId, cardId, client);
     return {
       id: result.id,
       column: result.column_id,
@@ -57,9 +56,8 @@ export class CardsService {
 
   async ungroupChildren(
     boardId: string,
-    cardId: string
-  ) {
-    const result = await this.cardsRepo.ungroupChildren( boardId, cardId );
+    cardId: string, client?: PoolClient) {
+    const result = await this.cardsRepo.ungroupChildren( boardId, cardId, client);
     return result.map(row => ({
       id: row.id,
       column: row.column_id,
@@ -71,9 +69,8 @@ export class CardsService {
     fromParent: string,
     fromColumn: string,
     toColumn: string,
-    toParent: string
-  ) {
-    const result = await this.cardsRepo.regroupChildren( fromParent, fromColumn, toColumn, toParent );
+    toParent: string, client?: PoolClient) {
+    const result = await this.cardsRepo.regroupChildren( fromParent, fromColumn, toColumn, toParent, client);
     return result.map(row => ({
       id: row.id,
       text: row.text,
@@ -90,9 +87,8 @@ export class CardsService {
 
   async getCardById(
     boardId: string,
-    cardId: string
-  ) {
-    const result = await this.cardsRepo.getCardById( boardId, cardId );
+    cardId: string, client?: PoolClient) {
+    const result = await this.cardsRepo.getCardById( boardId, cardId, client);
     if (!result) throw new Error('CARD_NOT_FOUND');
     return {
       id: result.id,
@@ -108,9 +104,8 @@ export class CardsService {
   }
 
   async getCardsByBoard(
-    boardId: string
-  ){
-    const result = await this.cardsRepo.getCardsByBoard( boardId );
+    boardId: string, client?: PoolClient){
+    const result = await this.cardsRepo.getCardsByBoard( boardId, client);
 
     if( !result ) return [];
     return result.map(row => ({
@@ -128,9 +123,8 @@ export class CardsService {
 
   async toggleLike(
     user: AuthUser,
-    cardId: string
-  ) {
-    const result = await this.cardsRepo.toggleLike( user, cardId );
+    cardId: string, client?: PoolClient) {
+    const result = await this.cardsRepo.toggleLike( user, cardId, client);
     return {
       id: result.id,
       column: result.column_id,
@@ -141,9 +135,8 @@ export class CardsService {
   async moveCard(
     fromColumn: string,
     toColumn: string,
-    cardId: string
-  ) {
-    const result = await this.cardsRepo.moveCard( fromColumn, toColumn, cardId );
+    cardId: string, client?: PoolClient) {
+    const result = await this.cardsRepo.moveCard( fromColumn, toColumn, cardId, client);
     return {
       id: result.id,
       column: result.column_id,
@@ -154,9 +147,8 @@ export class CardsService {
 
   async moveChildren(
     cardId: string,
-    toColumn: string
-  ) {
-    const result = await this.cardsRepo.moveChildren( cardId, toColumn );
+    toColumn: string, client?: PoolClient) {
+    const result = await this.cardsRepo.moveChildren( cardId, toColumn, client);
     return result.map(row => ({
       id: row.id,
       column: row.column_id,
@@ -168,9 +160,8 @@ export class CardsService {
     cardId: string,
     fromColumn: string,
     toColumn: string,
-    toCard: string
-  ){
-    const result = await this.cardsRepo.groupCard( cardId, fromColumn, toColumn, toCard );
+    toCard: string, client?: PoolClient){
+    const result = await this.cardsRepo.groupCard( cardId, fromColumn, toColumn, toCard, client);
     return {
       id: result.id,
       text: result.text,

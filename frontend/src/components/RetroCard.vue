@@ -125,7 +125,7 @@ async function addComment() {
     commentText.value = '';
 }
 async function likeCard() {
-  if (busy.value || liking.value) return;
+  if (liking.value) return;
   liking.value = true;
   try {
     await command('card:like', { cardId: props.card.id });

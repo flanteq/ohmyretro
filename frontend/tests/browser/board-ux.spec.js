@@ -870,7 +870,7 @@ test('stack faces have a 3% accent tint without overlaid layers, and sidebars al
         ctx.fillStyle = getComputedStyle(el).getPropertyValue('--bg').trim();
         ctx.fillRect(0, 0, 1, 1);
         ctx.globalAlpha =
-          document.documentElement.dataset.theme === 'dark' ? 0.12 : 0.05;
+          document.documentElement.dataset.theme === 'dark' ? 0.12 : 0.08;
         ctx.fillStyle = getComputedStyle(
           el.querySelector('.column-dot'),
         ).backgroundColor;
@@ -888,25 +888,63 @@ test('stack faces have a 3% accent tint without overlaid layers, and sidebars al
         ).toBeLessThanOrEqual(2),
       );
       const screenshot = await face.screenshot();
-      const pixels = await page.evaluate(async (base64) => {
-        const image = new Image();
-        image.src = `data:image/png;base64,${base64}`;
-        await image.decode();
-        const canvas = document.createElement('canvas');
-        canvas.width = image.width;
-        canvas.height = image.height;
-        const ctx = canvas.getContext('2d');
-        ctx.drawImage(image, 0, 0);
-        // The old stack's upper border crossed this bottom padding of the face.
-        return Array.from({ length: 7 }, (_, i) => [
-          ...ctx.getImageData(
-            Math.floor(image.width / 2),
-            image.height - 10 + i,
-            1,
-            1,
-          ).data,
-        ]);
-      }, screenshot.toString('base64'));
+      const geometry = await face.evaluate((element) => {
+        const box = element.getBoundingClientRect();
+        const style = getComputedStyle(element);
+        return {
+          width: box.width,
+          height: box.height,
+          paddingBottom: parseFloat(style.paddingBottom),
+          borderBottom: parseFloat(style.borderBottomWidth),
+          left:
+            parseFloat(style.borderLeftWidth) + parseFloat(style.paddingLeft),
+          right:
+            box.width -
+            parseFloat(style.borderRightWidth) -
+            parseFloat(style.paddingRight),
+        };
+      });
+      expect(geometry.paddingBottom).toBeGreaterThan(0);
+      expect(geometry.right).toBeGreaterThan(geometry.left);
+      const pixels = await page.evaluate(
+        async ({ base64, geometry }) => {
+          const image = new Image();
+          image.src = `data:image/png;base64,${base64}`;
+          await image.decode();
+          const canvas = document.createElement('canvas');
+          canvas.width = image.width;
+          canvas.height = image.height;
+          const ctx = canvas.getContext('2d');
+          ctx.drawImage(image, 0, 0);
+          const scaleX = image.width / geometry.width;
+          const scaleY = image.height / geometry.height;
+          // Sample only the card's bottom padding, below the footer and above
+          // the border. Keep a pixel inset from fractional layout boundaries.
+          const top =
+            Math.ceil(
+              (geometry.height -
+                geometry.borderBottom -
+                geometry.paddingBottom) *
+                scaleY,
+            ) + 1;
+          const bottom =
+            Math.floor((geometry.height - geometry.borderBottom) * scaleY) - 1;
+          const pixels = [];
+          for (let y = top; y <= bottom; y++) {
+            for (let i = 0; i < 7; i++) {
+              const x = Math.floor(
+                (geometry.left +
+                  ((geometry.right - geometry.left) * (i + 0.5)) / 7) *
+                  scaleX,
+              );
+              pixels.push([...ctx.getImageData(x, y, 1, 1).data]);
+            }
+          }
+          return pixels;
+        },
+        { base64: screenshot.toString('base64'), geometry },
+      );
+      expect(pixels.length).toBeGreaterThan(0);
       // Allow two RGB levels for CSS/Canvas blending and PNG rounding.
       for (const pixel of pixels) {
         pixel.forEach((value, channel) =>

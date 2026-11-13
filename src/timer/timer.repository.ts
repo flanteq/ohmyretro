@@ -1,5 +1,5 @@
 import { Inject, Injectable } from '@nestjs/common';
-import { Pool } from 'pg';
+import { Pool, PoolClient } from 'pg';
 
 @Injectable()
 export class TimerRepository {
@@ -8,9 +8,9 @@ export class TimerRepository {
   ) {}
 
   async get(
-    boardId: string
+    boardId: string, client?: PoolClient
   ) {
-    const { rows } = await this.pool.query(
+    const { rows } = await (client ?? this.pool).query(
       `
       SELECT * FROM board_timer WHERE board_id = $1
       `,
@@ -21,9 +21,11 @@ export class TimerRepository {
 
   async start(
     boardId: string,
-    minutes: number
+    minutes: number, client?: PoolClient
   ) {
-    const { rowCount } = await this.pool.query(
+    if (!Number.isInteger(minutes) || minutes <= 0) throw new Error('TIMER_INVALID_DURATION');
+    if (!client) return this.locked(boardId, db => this.start(boardId, minutes, db));
+    const { rowCount } = await client.query(
       `
       WITH active_board AS (
         SELECT id FROM boards
@@ -41,14 +43,27 @@ export class TimerRepository {
   }
 
   async stop(
-    boardId: string
+    boardId: string, client?: PoolClient
   ) {
-    await this.pool.query(
+    if (!client) return this.locked(boardId, db => this.stop(boardId, db));
+    await client.query(
       `
       UPDATE board_timer SET is_running = false, started_at = NULL
       WHERE board_id = $1
       `,
       [boardId]
     );
+  }
+  private async locked<T>(boardId: string, operation: (client: PoolClient) => Promise<T>) {
+    const client = await this.pool.connect();
+    try {
+      await client.query('BEGIN');
+      const locked = await client.query('SELECT id FROM boards WHERE id=$1 FOR UPDATE', [boardId]);
+      if (!locked.rowCount) throw new Error('BOARD_NOT_FOUND');
+      const result = await operation(client);
+      await client.query('COMMIT');
+      return result;
+    } catch (error) { await client.query('ROLLBACK'); throw error; }
+    finally { client.release(); }
   }
 }

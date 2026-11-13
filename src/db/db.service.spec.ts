@@ -1,0 +1,110 @@
+import { EventEmitter } from 'node:events';
+import { ServiceUnavailableException } from '@nestjs/common';
+import { DbService } from './db.service';
+import { DbHealthController } from './db-health.controller';
+
+jest.mock('./owned-pool', () => ({
+  OwnedPool: class extends require('node:events').EventEmitter {
+    query = jest.fn().mockResolvedValue({ rows: [{ '?column?': 1 }] });
+    drain = jest.fn().mockResolvedValue(undefined);
+  },
+}));
+
+describe('owned database lifecycle', () => {
+  it('coalesces probes and recovers without caching an earlier failure', async () => {
+    const db = new DbService({});
+    let finish!: (value: unknown) => void;
+    const pending = new Promise((resolve) => {
+      finish = resolve;
+    });
+    const query = db.pool.query as jest.Mock;
+    query.mockReturnValueOnce(pending);
+    const first = db.ready(),
+      second = db.ready();
+    expect(query).toHaveBeenCalledTimes(1);
+    finish({ rows: [] });
+    expect(await first).toBe(true);
+    expect(await second).toBe(true);
+    query.mockRejectedValueOnce(new Error('synthetic outage'));
+    expect(await db.ready()).toBe(false);
+    expect(await db.ready()).toBe(true);
+  });
+
+  it('caps the response while retaining the actual pending probe', async () => {
+    jest.useFakeTimers();
+    const db = new DbService({});
+    let finish!: (value: unknown) => void;
+    (db.pool.query as jest.Mock).mockReturnValue(
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
+    );
+    try {
+      const first = db.ready();
+      await jest.advanceTimersByTimeAsync(1500);
+      expect(await first).toBe(false);
+      const second = db.ready();
+      expect(db.pool.query).toHaveBeenCalledTimes(1);
+      finish({ rows: [] });
+      expect(await second).toBe(true);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('starts one drain before HTTP close and awaits that same work afterwards', async () => {
+    const db = new DbService({});
+    let finish!: () => void;
+    const drain = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    (db.pool.drain as jest.Mock).mockReturnValue(drain);
+    expect(db.beforeApplicationShutdown()).toBeUndefined();
+    db.beforeApplicationShutdown();
+    expect(db.pool.drain).toHaveBeenCalledTimes(1);
+    expect(db.pool.drain).toHaveBeenCalledWith(7000);
+    expect(await db.ready()).toBe(false);
+    let closed = false;
+    const close = db.onApplicationShutdown().then(() => {
+      closed = true;
+    });
+    await Promise.resolve();
+    expect(closed).toBe(false);
+    finish();
+    await close;
+    expect(closed).toBe(true);
+    expect(db.pool.drain).toHaveBeenCalledTimes(1);
+  });
+
+  it('handles idle pool errors without exposing the driver message', () => {
+    const db = new DbService({});
+    const error = jest
+      .spyOn((db as any).logger, 'error')
+      .mockImplementation(() => {});
+    (db.pool as EventEmitter).emit(
+      'error',
+      Object.assign(new Error('secret URL'), { code: '57P01' }),
+    );
+    expect(error).toHaveBeenCalledWith('DB_POOL_IDLE_ERROR 57P01');
+    expect(JSON.stringify(error.mock.calls)).not.toContain('secret');
+  });
+
+  it('keeps the public health contract minimal', async () => {
+    const ready = jest
+      .fn()
+      .mockResolvedValueOnce(true)
+      .mockResolvedValue(false);
+    const controller = new DbHealthController({ ready } as any);
+    expect(controller.live()).toEqual({ status: 'ok' });
+    expect(await controller.ready()).toEqual({ status: 'ready' });
+    await expect(controller.ready()).rejects.toBeInstanceOf(
+      ServiceUnavailableException,
+    );
+    try {
+      await controller.ready();
+    } catch (error) {
+      expect(error.getResponse()).toEqual({ status: 'not_ready' });
+      expect(error.getStatus()).toBe(503);
+    }
+  });
+});

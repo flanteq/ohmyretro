@@ -1,7 +1,8 @@
 import { Injectable } from '@nestjs/common';
 import { BoardsService } from '../boards/boards.service';
-import { BoardAction, BOARD_POLICY, ACTION_ERROR_CODES, PHASE_POLICY, GLOBAL_POLICY } from '../boards/boards.policy';
+import { BoardAction, BoardRole, BOARD_POLICY, ACTION_ERROR_CODES, PHASE_POLICY, GLOBAL_POLICY } from '../boards/boards.policy';
 import { AuthUser } from 'src/auth/auth.context';
+import { BoardTransaction } from '../boards/board-transaction';
 
 @Injectable()
 export class PermissionService {
@@ -11,20 +12,27 @@ export class PermissionService {
     user: AuthUser,
     boardId: string,
     action: BoardAction,
-    subject?: any
+    subject?: any,
+    context?: BoardTransaction,
   ) {
-    const board = await this.boardsService.getBoardById( boardId );
-    const role = await this.boardsService.roleGet( boardId, user.sub );
+    const board = context?.board ?? await this.boardsService.getBoardById( boardId );
+    const role = await this.boardsService.roleGet( boardId, user.sub, context?.client );
+    return this.assertContext(user, board, role, action, subject);
+  }
+
+  assertContext(user: AuthUser, board: any, role: BoardRole | null, action: BoardAction, subject?: any) {
+    if (!board) throw new Error('BOARD_NOT_FOUND');
+    if (!role) throw new Error('ACCESS_DENIED');
 
     const globalRoles = GLOBAL_POLICY[action];
     if( globalRoles?.includes(role) ) return;
 
-    if (!role) throw new Error('ACCESS_DENIED');
     const boardPolicy = BOARD_POLICY[role] || [];
+    const ownAction = `${action}:own` as BoardAction;
     let rolePermitted = false;
     if( boardPolicy.includes(action) )
       rolePermitted = true;
-    if( boardPolicy.includes(`${action}:own`) && subject?.author === user.sub )
+    if( boardPolicy.includes(ownAction) && subject?.author === user.sub )
       rolePermitted = true;
     if( !rolePermitted ) throw new Error( ACTION_ERROR_CODES[action] || 'ACCESS_DENIED' );
 

@@ -72,6 +72,7 @@ const extra = {
     move: 'Переместить в…',
     actions: 'Действия',
     manage: 'Управление ретро',
+    meetingFlow: 'Ход встречи',
     timer: 'Таймер',
     timerLastMinute: 'Осталась последняя минута',
     timerAutoAdvance:
@@ -204,6 +205,7 @@ const extra = {
     move: 'Move to…',
     actions: 'Actions',
     manage: 'Facilitation',
+    meetingFlow: 'Meeting flow',
     timer: 'Timer',
     timerLastMinute: 'Less than a minute remaining',
     timerAutoAdvance:

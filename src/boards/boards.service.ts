@@ -1,3 +1,5 @@
+import { PoolClient } from 'pg';
+import { BoardCoordinator } from './board-coordinator';
 import { DEFAULT_COLUMN_COLORS } from '../columns/column-colors';
 import { AuthUser } from '../auth/auth.context';
 import { BoardsRepository } from './boards.repository';
@@ -30,7 +32,8 @@ export class BoardsService {
     private columnsRepo: ColumnsRepository,
     private cardsService: CardsService,
     private commentsService: CommentsService,
-    private usersRepo: UsersRepository
+    private usersRepo: UsersRepository,
+    private coordinator: BoardCoordinator = new BoardCoordinator(),
   ) {}
 
   async createBoard(
@@ -52,23 +55,27 @@ export class BoardsService {
     const expires_at = isGuest
       ? new Date(Date.now() + 7 * 24 * 60 * 60 * 1000)
       : null;
-    const board = await this.boardsRepo.createBoard(
-      board_data.name,
-      isGuest,
-      expires_at,
-      passwordHash,
-    );
-    for (let i = 0; i < board_data.columns.length; i++) {
-      await this.columnsRepo.createColumn(
-        board.id,
-        board_data.column_names[board_data.columns[i]],
-        board_data.column_colors?.[board_data.columns[i]] ??
-          DEFAULT_COLUMN_COLORS[board_data.columns[i]],
-        i,
+    const board = await this.boardsRepo.transaction(async (client) => {
+      const created = await this.boardsRepo.createBoard(
+        board_data.name,
+        isGuest,
+        expires_at,
+        passwordHash,
+        client,
       );
-    }
-
-    await this.boardsRepo.addOwner(board.id, user);
+      for (let i = 0; i < board_data.columns.length; i++) {
+        await this.columnsRepo.createColumn(
+          created.id,
+          board_data.column_names[board_data.columns[i]],
+          board_data.column_colors?.[board_data.columns[i]] ??
+            DEFAULT_COLUMN_COLORS[board_data.columns[i]],
+          i,
+          client,
+        );
+      }
+      await this.boardsRepo.addOwner(created.id, user, client);
+      return created;
+    });
 
     console.log(`[board] Board ${board_data.name} (${board.id}) created`);
 
@@ -101,9 +108,8 @@ export class BoardsService {
   }
 
   async getBoardById(
-    boardId: string
-  ) {
-    const board = await this.boardsRepo.getBoardById( boardId );
+    boardId: string, client?: PoolClient) {
+    const board = await this.boardsRepo.getBoardById( boardId, client);
     return this.mapBoard(board);
   }
 
@@ -188,19 +194,17 @@ export class BoardsService {
 
   async getUserLikesCount(
     boardId: string,
-    user: AuthUser
-  ) {
-    const likes = await this.boardsRepo.getUserLikesCount( boardId, user );
+    user: AuthUser, client?: PoolClient) {
+    const likes = await this.boardsRepo.getUserLikesCount( boardId, user, client);
     return likes.count;
   }
 
   async roleGet(
     boardId: string,
-    userId: string
-  ) {
-    const board = await this.getBoardById( boardId );
+    userId: string, client?: PoolClient) {
+    const board = await this.getBoardById( boardId, client );
     if( !board ) throw new Error('BOARD_NOT_FOUND');
-    const member = await this.boardsRepo.roleGet( boardId, userId );
+    const member = await this.boardsRepo.roleGet( boardId, userId, client);
 
     const isProtected = board.board_type === 'protected';
     if ( isProtected ) return member?.role ?? null;
@@ -212,9 +216,8 @@ export class BoardsService {
     boardId: string,
     userId: string,
     role: string,
-    type: string
-  ) {
-    const result = await this.boardsRepo.roleSet( boardId, userId, role, type );
+    type: string, client?: PoolClient) {
+    const result = await this.boardsRepo.roleSet( boardId, userId, role, type, client);
     return {
       client: result.user_id,
       role: result.role
@@ -224,15 +227,16 @@ export class BoardsService {
   async changePhase(
     boardId: string,
     nextPhase: RetroPhase,
+    client?: PoolClient,
   ) {
-    const board = await this.getBoardById( boardId );
+    const board = await this.getBoardById( boardId, client );
     const current = board.phase;
     if( current == nextPhase ) return null;
     if (nextPhase === 'created') throw new Error('PHASE_INVALID_TARGET');
     if (current === 'closed') throw new Error('PHASE_BOARD_CLOSED');
     const allowed = PHASE_TRANSITIONS[current] || [];
     if (!allowed.includes( nextPhase )) throw new Error('PHASE_INVALID_TRANSITION');
-    const result = await this.boardsRepo.changePhase(boardId, nextPhase, current);
+    const result = await this.boardsRepo.changePhase(boardId, nextPhase, current, client);
     return {
       phase: result.phase,
       timers: result.timers,
@@ -240,14 +244,25 @@ export class BoardsService {
   }
 
   @Cron('0 3 * * *')
-  async cleanupExpiredBoards(){
-    const deleted = await this.boardsRepo.deleteExpiredBoards();
+  async cleanupExpiredBoards() {
+    let deleted=0;
+    for (const id of await this.boardsRepo.getCleanupBoardIds(true)) {
+      await this.coordinator.run(id, async () => {
+        if (await this.boardsRepo.cleanupBoard(id,true)) { this.coordinator.deleted(id); deleted++; }
+      });
+    }
     console.log(`[cleanup] Deleted ${deleted} guest boards`);
   }
 
   @Cron('0 4 * * *')
-  async closeInactiveBoards(){
-    const closed = await this.boardsRepo.closeInactiveBoards();
+  async closeInactiveBoards() {
+    let closed=0;
+    for (const id of await this.boardsRepo.getCleanupBoardIds(false)) {
+      await this.coordinator.run(id, async () => {
+        const board=await this.boardsRepo.cleanupBoard(id,false);
+        if (board) { this.coordinator.phase(board); closed++; }
+      });
+    }
     console.log(`[cleanup] Closed ${closed} boards due to inactivity`);
   }
 }

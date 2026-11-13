@@ -1,5 +1,5 @@
 import { Inject, Injectable } from '@nestjs/common';
-import { Pool } from 'pg';
+import { Pool, PoolClient } from 'pg';
 
 @Injectable()
 export class ColumnsRepository {
@@ -11,9 +11,10 @@ export class ColumnsRepository {
     boardId: string,
     name: string,
     style: string,
-    position: number
+    position: number,
+    client?: PoolClient,
   ) {
-    const { rows } = await this.pool.query(
+    const { rows } = await (client ?? this.pool).query(
       `
       INSERT INTO board_columns (board_id, name, style, position)
       VALUES ($1, $2, $3, $4)

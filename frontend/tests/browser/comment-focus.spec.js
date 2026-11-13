@@ -90,12 +90,19 @@ test('comment input keeps its full focus outline after expanding and reopening a
         )
           clipped.push(node.className || node.tagName);
       }
-      return { extra, clipped };
+      return {
+        extra,
+        width: parseFloat(style.outlineWidth),
+        offset: parseFloat(style.outlineOffset),
+        clipped,
+      };
     });
     await parent.screenshot({
       path: `/app/test-results/comment-focus-${testInfo.project.use.browserName || 'chromium'}-${label}.png`,
     });
-    expect(clipped.extra).toBe(6);
+    expect(clipped.width).toBe(2);
+    expect(clipped.offset).toBe(1);
+    expect(clipped.extra).toBe(3);
     expect(clipped.clipped).toEqual([]);
     await expect(input).toHaveValue('Comment draft');
   }
@@ -110,8 +117,14 @@ test('comment input keeps its full focus outline after expanding and reopening a
     .getByRole('button', { name: 'Показать комментарии', exact: true })
     .click();
   await checkOutline('reopened');
-  await page.setViewportSize({ width: 390, height: 1000 });
-  await checkOutline('mobile');
-  await page.getByRole('button', { name: 'Сменить тему', exact: true }).click();
-  await checkOutline('dark');
+  for (const theme of ['light', 'dark']) {
+    if (theme === 'dark')
+      await page
+        .getByRole('button', { name: 'Сменить тему', exact: true })
+        .click();
+    for (const width of [390, 320]) {
+      await page.setViewportSize({ width, height: 1000 });
+      await checkOutline(`${theme}-${width}`);
+    }
+  }
 });

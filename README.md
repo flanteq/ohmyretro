@@ -7,9 +7,11 @@ The client uses Vite, custom CSS and Lucide SVG icons. No Bootstrap, Font Awesom
 
 - Node.js **26.13.0 LTS** (`.nvmrc` and `package.json`)
 - pnpm **10.28.2** (`npm install --global pnpm@10.28.2`)
-- PostgreSQL 16 and the `psql` client for migrations
+- PostgreSQL 16; migrations use the existing Node.js `pg` dependency
 
 Copy `.env.example` to `.env` and configure `DATABASE_URL`, `JWT_SECRET` and any login providers.
+Migration CLI commands read `DATABASE_URL` from the process environment. Supply it
+in the shell before invoking them; Docker Compose supplies the service `env_file`.
 
 ## Development
 
@@ -40,9 +42,45 @@ NestJS serves the SPA at `/`, `/myboards`, `/board/:id` and `/profile` and serve
 The same process handles REST, OAuth callbacks, avatars and Socket.IO. No extra web server or frontend container is required.
 
 The Dockerfile builds both parts with Node.js 26.13.0. Its default `runtime` target starts the existing migration entrypoint.
-Startup applies every SQL file in `migrations/`, in order, stopping on the first SQL error. Migration `002_board_phase.sql` upgrades existing boards that predate retrospective phases; re-running it preserves existing phases and cards.
+Startup applies only pending SQL files in `migrations/`, in order, under one
+session advisory lock. `public.schema_migrations` records each file's SHA-256
+and version in the same transaction as its SQL. Repeated startup skips applied
+files; missing or changed applied files stop the run before new SQL is executed.
+
+For the existing installation through `004`, perform the explicit one-time
+transition during a controlled deployment, after checking the current schema:
+
+```sh
+pnpm run migrate:preflight
+pnpm run migrate:baseline
+pnpm run migrate
+```
+
+Preflight is read-only. Baseline validates the pinned `001–004` files, the known
+PostgreSQL 16 schema and data invariants, then records those four versions without
+replaying historical SQL. It does not repair a partial or unknown schema. An
+untracked nonempty database fails with `BASELINE_REQUIRED` during normal startup.
+After a successful baseline, subsequent startup uses the normal migration command.
+
+Add new numbered files; keep applied SQL immutable. Migration files must not
+control transactions or session settings with top-level BEGIN/COMMIT/ROLLBACK,
+SET/RESET/DISCARD and related commands. Nontransactional DDL is unsupported.
+If a COMMIT response is lost, the CLI reports an unknown outcome and does not
+blindly retry: inspect the ledger or rerun the normal migration command to resolve
+the recorded state. Do not delete history or manually replay an applied file.
 
 Uploaded avatars are stored in `/app/static/avatars`; mount that directory for persistence across container recreation.
+
+With valid application configuration, `/api/health/live` returns HTTP 200
+`{"status":"ok"}` without querying PostgreSQL. `/api/health/ready` performs a
+bounded database probe and returns 200 `{"status":"ready"}` or 503
+`{"status":"not_ready"}`, without connection details. The owned pool handles
+idle errors, bounded checkout/SQL/network waits and graceful shutdown. A database
+outage can recover in the same running process; the normal entrypoint still
+requires migrations to succeed before it starts NestJS.
+Database shutdown uses one seven-second drain budget; finishing HTTP connections
+can take additional time. The production Compose service grants 20 seconds before
+forced termination, covering the observed HTTP keepalive completion as well.
 
 ## Tests
 
@@ -53,7 +91,11 @@ pnpm test --runInBand
 pnpm run test:client
 ```
 
-Browser tests use Chromium and a dedicated database. The isolated Docker workflow creates its own network and a temporary PostgreSQL instance, without using `.env` or the production database. It also verifies fresh installation and migration from a legacy schema without `boards.phase`:
+Browser tests use Chromium and a dedicated database. The isolated Docker workflow
+creates its own network and temporary PostgreSQL, without using `.env` or the
+production database. Migration checks use a separate guarded test database and
+cover fresh installation, explicit adoption of the current `001–004` schema,
+repeat/concurrent runs, rollback and rejection of partial or incompatible schemas:
 
 ```sh
 docker compose -p ohmyretro-check -f docker-compose.test.yml up --build --abort-on-container-exit --exit-code-from tests
@@ -69,6 +111,12 @@ pnpm run test:browser
 ```
 
 The browser runner runs migrations and starts its own NestJS process. OAuth and LDAP require real identity providers and are not exercised by the isolated guest-login tests.
+
+The server PostgreSQL suites are opt-in and use separate guarded database URLs;
+default skipped cases are not database-test evidence. R2 commands, isolation and
+executed results are recorded in [R2 acceptance](docs/r2-acceptance.md). The local
+test Compose/Playwright/migration helper files remain ignored by Git under the
+project's existing policy; a clean checkout needs those helpers provisioned.
 
 ## Client layout
 

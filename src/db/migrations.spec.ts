@@ -1,0 +1,170 @@
+const { validateSql, verifyLedger } = require('../../scripts/migrate.cjs');
+const {
+  BoundedClient,
+  databaseConfig,
+} = require('../../scripts/pg-client.cjs');
+const { Client } = require('pg');
+
+describe('migration policy and driver timeout safety', () => {
+  it('accepts applied prefixes or the complete four-file baseline followed by applied entries', () => {
+    const files = Array.from({ length: 5 }, (_, i) => ({
+      version: i + 1,
+      name: `00${i + 1}_known.sql`,
+      checksum: `hash${i}`,
+    }));
+    const row = (file, kind = 'applied') => ({
+      ...file,
+      kind,
+      applied_at: new Date(),
+    });
+    expect(() =>
+      verifyLedger(
+        files.slice(0, 2).map((file) => row(file)),
+        files,
+      ),
+    ).not.toThrow();
+    expect(() =>
+      verifyLedger(
+        files.map((file, i) => row(file, i < 4 ? 'baseline' : 'applied')),
+        files,
+      ),
+    ).not.toThrow();
+    expect(() =>
+      verifyLedger(
+        files.slice(0, 2).map((file) => row(file, 'baseline')),
+        files,
+      ),
+    ).toThrow('MIGRATION_LEDGER_INVALID');
+    expect(() =>
+      verifyLedger(
+        files.map((file) => row(file, 'baseline')),
+        files,
+      ),
+    ).toThrow('MIGRATION_LEDGER_INVALID');
+    expect(() =>
+      verifyLedger(
+        files.map((file, i) => row(file, i === 2 ? 'baseline' : 'applied')),
+        files,
+      ),
+    ).toThrow('MIGRATION_LEDGER_INVALID');
+  });
+  it.each(['\r', '\r\n', '\n'])(
+    'ends line comments at the PostgreSQL newline %j',
+    (newline) => {
+      expect(() =>
+        validateSql(
+          `CREATE TABLE scanner_cr(id integer); -- note${newline}COMMIT;${newline}SELECT 1/0;`,
+        ),
+      ).toThrow('MIGRATION_TRANSACTION_CONTROL_UNSUPPORTED');
+    },
+  );
+  it.each([
+    'BEGIN',
+    'START TRANSACTION',
+    'COMMIT',
+    'END',
+    'ROLLBACK',
+    'ABORT',
+    "PREPARE TRANSACTION 'x'",
+    'SAVEPOINT x',
+    'RELEASE x',
+    'SET standard_conforming_strings=off',
+    'RESET ALL',
+  ])('rejects top-level %s', (sql) => {
+    expect(() => validateSql(`SELECT 1; /* comment */ ${sql};`)).toThrow(
+      'MIGRATION_TRANSACTION_CONTROL_UNSUPPORTED',
+    );
+  });
+
+  it('does not confuse DO bodies, identifiers, strings, or nested comments with transaction controls', () => {
+    expect(() =>
+      validateSql(`DO $body$ BEGIN RAISE NOTICE 'COMMIT'; END $body$;
+      SELECT 'COMMIT; ''ROLLBACK''', E'escaped\\\' quote; COMMIT';
+      SELECT "COMMIT", foo$tag$ FROM example;
+      /* outer /* COMMIT; */ END; */ SELECT 1;`),
+    ).not.toThrow();
+  });
+
+  it('does not treat backslash as an escape in an ordinary string', () => {
+    expect(() =>
+      validateSql(
+        "CREATE TABLE scanner_partial(id integer); SELECT '\\'; COMMIT; -- '\nSELECT 1/0;",
+      ),
+    ).toThrow('MIGRATION_TRANSACTION_CONTROL_UNSUPPORTED');
+  });
+
+  it('rejects a drifted or gapped ledger before a pending migration', () => {
+    const files = [
+      { version: 1, name: '001_a.sql', checksum: 'abc' },
+      { version: 2, name: '002_b.sql', checksum: 'def' },
+    ];
+    expect(() =>
+      verifyLedger(
+        [{ ...files[0], kind: 'applied', applied_at: new Date() }],
+        files,
+      ),
+    ).not.toThrow();
+    expect(() =>
+      verifyLedger(
+        [
+          {
+            ...files[0],
+            checksum: 'wrong',
+            kind: 'applied',
+            applied_at: new Date(),
+          },
+        ],
+        files,
+      ),
+    ).toThrow('MIGRATION_CHECKSUM_MISMATCH');
+    expect(() =>
+      verifyLedger(
+        [{ ...files[1], kind: 'applied', applied_at: new Date() }],
+        files,
+      ),
+    ).toThrow('MIGRATION_LEDGER_HISTORY_MISMATCH');
+  });
+
+  it('prevents URL parameters from silently replacing the approved timeout policy', () => {
+    expect(() =>
+      databaseConfig('postgres://example/test?statement_timeout=0', {}),
+    ).toThrow('DATABASE_URL_TIMEOUT_OPTIONS_UNSUPPORTED');
+    expect(
+      databaseConfig('postgres://example/test', { statement_timeout: 5000 })
+        .statement_timeout,
+    ).toBe(5000);
+  });
+
+  it('retires a timed-out promise query before reporting the error', async () => {
+    const client = new BoundedClient({});
+    const end = jest.spyOn(client, 'end').mockResolvedValue(undefined);
+    const query = jest
+      .spyOn(Client.prototype, 'query')
+      .mockRejectedValueOnce(new Error('Query read timeout'));
+    try {
+      await expect(client.query('SELECT 1')).rejects.toThrow(
+        'Query read timeout',
+      );
+      expect(end).toHaveBeenCalledTimes(1);
+    } finally {
+      query.mockRestore();
+    }
+  });
+
+  it('retires a timed-out callback query before invoking its callback', () => {
+    const client = new BoundedClient({});
+    const end = jest.spyOn(client, 'end').mockResolvedValue(undefined);
+    const query = jest
+      .spyOn(Client.prototype, 'query')
+      .mockImplementationOnce((...args: any[]) => {
+        args[args.length - 1](new Error('Query read timeout'));
+      });
+    const callback = jest.fn(() => expect(end).toHaveBeenCalledTimes(1));
+    try {
+      client.query('SELECT 1', callback);
+      expect(callback).toHaveBeenCalledTimes(1);
+    } finally {
+      query.mockRestore();
+    }
+  });
+});

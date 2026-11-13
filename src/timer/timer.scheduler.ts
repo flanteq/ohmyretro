@@ -18,8 +18,7 @@ export class TimerScheduler {
     if (this.checking) return;
     this.checking = true;
     try {
-      const changed = await this.boards.advanceExpiredTimers();
-      for (const board of changed) await this.gateway.notifyBoardPhase(board);
+      await this.gateway.advanceTimers();
     } catch (error) {
       this.logger.error('Could not advance expired timers', error);
     } finally {

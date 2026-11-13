@@ -71,71 +71,96 @@ test('compact card footers keep controls aligned and mobile columns leave a prev
     await people.click();
   await expect(page.locator('.board-sidebar')).toHaveCount(0);
   const parent = page.locator(`[data-card-id="${parentId}"]`);
-  for (const width of [1440, 900, 760, 390, 320]) {
-    await page.setViewportSize({ width, height: 950 });
-    await expect(parent.locator('.card-author')).toHaveAttribute(
-      'title',
-      longName,
-    );
-    const geometry = await parent.locator('.card-footer').evaluate((footer) => {
-      const box = (selector) => {
-        const r = footer.querySelector(selector).getBoundingClientRect();
-        return { x: r.x, right: r.right, center: r.y + r.height / 2 };
-      };
-      return {
-        avatar: box('.card-author'),
-        actions: box('.card-actions'),
-        controls: box('.card-controls'),
-        right: footer.getBoundingClientRect().right,
-        overflow: footer.scrollWidth > footer.clientWidth,
-      };
-    });
-    expect(geometry.overflow, JSON.stringify({ width, geometry })).toBe(false);
-    expect(geometry.actions.x - geometry.avatar.right).toBeCloseTo(
-      width <= 760 ? 3 : 6,
-      0,
-    );
-    expect(geometry.actions.center).toBeCloseTo(geometry.avatar.center, 0);
-    expect(geometry.controls.center).toBeCloseTo(geometry.avatar.center, 0);
-    expect(geometry.controls.right).toBeCloseTo(geometry.right, 0);
-    const second = page
-      .locator('.retro-column')
-      .first()
-      .locator(':scope > .column-cards > .retro-card')
-      .nth(1);
-    expect((await second.locator('.card-actions').boundingBox()).x).toBeCloseTo(
-      geometry.actions.x,
-      0,
-    );
-    if (width <= 760) {
+  for (const theme of ['light', 'dark']) {
+    if (theme === 'dark')
+      await page
+        .getByRole('button', { name: 'Сменить тему', exact: true })
+        .click();
+    for (const width of [1440, 900, 760, 390, 320]) {
+      await page.setViewportSize({ width, height: 950 });
+      await expect(parent.locator('.card-author')).toHaveAttribute(
+        'title',
+        longName,
+      );
+      const geometry = await parent
+        .locator('.card-footer')
+        .evaluate((footer) => {
+          const box = (selector) => {
+            const r = footer.querySelector(selector).getBoundingClientRect();
+            return { x: r.x, right: r.right, center: r.y + r.height / 2 };
+          };
+          const style = getComputedStyle(footer);
+          return {
+            padding: parseFloat(style.paddingRight),
+            border: parseFloat(style.borderTopWidth),
+            radius: parseFloat(style.borderTopLeftRadius),
+            contentRight:
+              footer.getBoundingClientRect().right -
+              parseFloat(style.paddingRight) -
+              parseFloat(style.borderRightWidth),
+            avatar: box('.card-author'),
+            actions: box('.card-actions'),
+            controls: box('.card-controls'),
+            right: footer.getBoundingClientRect().right,
+            overflow: footer.scrollWidth > footer.clientWidth,
+          };
+        });
+      expect(geometry.overflow, JSON.stringify({ width, geometry })).toBe(
+        false,
+      );
+      expect(geometry.actions.x - geometry.avatar.right).toBeCloseTo(
+        width <= 760 ? 3 : 6,
+        0,
+      );
+      expect(geometry.actions.center).toBeCloseTo(geometry.avatar.center, 0);
+      expect(geometry.controls.center).toBeCloseTo(geometry.avatar.center, 0);
+      expect(geometry.padding).toBeGreaterThan(0);
+      expect(geometry.border).toBe(0);
+      expect(geometry.radius).toBe(4);
+      expect(geometry.controls.right).toBeCloseTo(geometry.contentRight, 0);
+      const second = page
+        .locator('.retro-column')
+        .first()
+        .locator(':scope > .column-cards > .retro-card')
+        .nth(1);
       expect(
-        (await page.locator('.retro-column').first().boundingBox()).width,
-      ).toBeCloseTo(width * 0.8, 0);
-      const next = await page.locator('.retro-column').nth(1).boundingBox();
-      expect(next.x).toBeLessThan(width - 12);
+        (await second.locator('.card-actions').boundingBox()).x,
+      ).toBeCloseTo(geometry.actions.x, 0);
+      if (width <= 760) {
+        expect(
+          (await page.locator('.retro-column').first().boundingBox()).width,
+        ).toBeCloseTo(width * 0.8, 0);
+        const next = await page.locator('.retro-column').nth(1).boundingBox();
+        expect(next.x).toBeLessThan(width - 12);
+      }
+      await parent.locator('.card-author').click();
+      await expect(parent.locator('.card-author-info')).toHaveText(longName);
+      await parent.locator('.card-menu > button').click();
+      await expect(parent.locator('.card-author-info')).toHaveCount(0);
+      await page.keyboard.press('Escape');
+      expect(
+        await page.evaluate(
+          () => document.documentElement.scrollWidth <= innerWidth,
+        ),
+      ).toBe(true);
+      if (width === 390)
+        await page.screenshot({
+          path: '/app/test-results/compact-cards-mobile.png',
+        });
+      if (width === 1440)
+        await page.screenshot({
+          path: '/app/test-results/compact-cards-desktop.png',
+        });
     }
-    await parent.locator('.card-author').click();
-    await expect(parent.locator('.card-author-info')).toHaveText(longName);
-    await parent.locator('.card-menu > button').click();
-    await expect(parent.locator('.card-author-info')).toHaveCount(0);
-    await page.keyboard.press('Escape');
-    expect(
-      await page.evaluate(
-        () => document.documentElement.scrollWidth <= innerWidth,
-      ),
-    ).toBe(true);
-    if (width === 390)
-      await page.screenshot({
-        path: '/app/test-results/compact-cards-mobile.png',
-      });
-    if (width === 1440)
-      await page.screenshot({
-        path: '/app/test-results/compact-cards-desktop.png',
-      });
   }
   await parent.locator('.group-count').click();
   await expect(parent.locator('.nested-card')).toBeVisible();
   await expect(parent.locator('.nested-card .card-actions')).toHaveCount(0);
+  expect(
+    await parent
+      .locator('.nested-card .card-footer')
+      .evaluate((footer) => footer.scrollWidth <= footer.clientWidth),
+  ).toBe(true);
   await expect(parent.locator('.nested-card .card-author')).toHaveAttribute(
     'title',
     'Я',

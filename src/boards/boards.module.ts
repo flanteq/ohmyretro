@@ -16,6 +16,7 @@ import { AuthService } from 'src/auth/auth.service';
 import { PermissionService } from '../permissions/permissions.service';
 import { IcebreakerService } from 'src/icebreaker/icebreaker.service';
 import { I18nService } from 'src/i18n/i18n.service';
+import { BoardCoordinator } from './board-coordinator';
 
 @Module({
   controllers: [
@@ -23,6 +24,7 @@ import { I18nService } from 'src/i18n/i18n.service';
     UsersController
   ],
   providers: [
+    BoardCoordinator,
     BoardsGateway,
     BoardsRepository,
     BoardsService,

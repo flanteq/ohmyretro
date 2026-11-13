@@ -1,5 +1,5 @@
 import { Injectable, Inject } from '@nestjs/common';
-import { Pool } from 'pg';
+import { Pool, PoolClient } from 'pg';
 import { randomUUID } from 'node:crypto';
 import { AuthUser } from '../auth/auth.context';
 
@@ -10,11 +10,10 @@ export class CommentsRepository {
   async createComment(
     author: AuthUser,
     cardId: string,
-    text: string
-  ) {
+    text: string, client?: PoolClient) {
     const id = randomUUID();
 
-    const { rows } = await this.pool.query(
+    const { rows } = await (client ?? this.pool).query(
       `
       INSERT INTO card_comments (id, card_id, author_id, text)
       VALUES ($1, $2, $3, $4)
@@ -28,9 +27,8 @@ export class CommentsRepository {
 
   async deleteComment(
     cardId: string,
-    commentId: string
-  ) {
-    const { rows } = await this.pool.query(
+    commentId: string, client?: PoolClient) {
+    const { rows } = await (client ?? this.pool).query(
       `
       DELETE FROM card_comments
       WHERE id = $1
@@ -44,9 +42,8 @@ export class CommentsRepository {
 
   async getCommentById(
     cardId: string,
-    commentId: string
-  ) {
-    const { rows } = await this.pool.query(
+    commentId: string, client?: PoolClient) {
+    const { rows } = await (client ?? this.pool).query(
       `
       SELECT *
       FROM card_comments
@@ -60,9 +57,8 @@ export class CommentsRepository {
   }
 
   async getCommentsByBoard(
-    boardId: string
-  ) {
-    const { rows } = await this.pool.query(
+    boardId: string, client?: PoolClient) {
+    const { rows } = await (client ?? this.pool).query(
       `
       SELECT cc.*
       FROM card_comments cc

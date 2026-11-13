@@ -1,51 +1,55 @@
-@import url('https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@400;500;600;700;800&display=swap');
 :root {
-  font-family:
-    'DM Sans',
-    system-ui,
-    -apple-system,
-    BlinkMacSystemFont,
-    'Segoe UI',
-    sans-serif;
+  --font-ui:
+    system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Arial, sans-serif;
+  --font-numeric: ui-monospace, 'SFMono-Regular', Consolas, monospace;
+  --radius-control: 4px;
+  --radius-panel: 6px;
+  --radius-card: 4px;
+  --header-height: 64px;
+  font-family: var(--font-ui);
   color: var(--text);
   background: var(--bg);
   font-synthesis: none;
   text-rendering: optimizeLegibility;
-  --bg: #f6f7fc;
-  --surface: #fff;
-  --surface-soft: #eef1f9;
-  --text: #28334f;
-  --muted: #66718a;
-  --line: #e0e5f0;
-  --primary: #4d5fd1;
-  --primary-hover: #3c4fb9;
-  --primary-soft: #e9edff;
-  --danger: #b04746;
-  --shadow: 0 8px 28px #1e2b5708;
-  --tone-1: #dce8ff;
-  --tone-2: #f6e3de;
-  --tone-3: #e9e2fa;
-  --tone-4: #dfebf7;
-  --tone-5: #f6eddb;
+  --bg: #f5eee4;
+  --surface: #fffbf5;
+  --surface-soft: #eee0d0;
+  --text: #322a25;
+  --muted: #756255;
+  --line: #d6c5b4;
+  --primary: #98482e;
+  --primary-hover: #7f3b26;
+  --primary-soft: #eee0d0;
+  --focus: #98482e;
+  --danger: #a4353f;
+  --presence-offline: #7d858e;
+  --shadow: 0 2px 8px #322a2508;
+  --tone-1: #e8d5bf;
+  --tone-2: #eed6cb;
+  --tone-3: #e0d5df;
+  --tone-4: #d9e0e6;
+  --tone-5: #e9ddb9;
   color-scheme: light;
 }
 :root[data-theme='dark'] {
-  --bg: #171b2a;
-  --surface: #20263a;
-  --surface-soft: #272f46;
-  --text: #e8ecf8;
-  --muted: #a7b1ca;
-  --line: #39435f;
-  --primary: #aebaff;
-  --primary-hover: #c5ceff;
-  --primary-soft: #343f66;
-  --danger: #f0a09a;
-  --shadow: 0 8px 28px #0001;
-  --tone-1: #303d61;
-  --tone-2: #503943;
-  --tone-3: #3f365c;
-  --tone-4: #2e405c;
-  --tone-5: #4c4332;
+  --bg: #211c19;
+  --surface: #2d2520;
+  --surface-soft: #47342a;
+  --text: #f5eadd;
+  --muted: #c8b5a2;
+  --line: #655143;
+  --primary: #efb092;
+  --primary-hover: #f8c8b0;
+  --primary-soft: #47342a;
+  --focus: #efb092;
+  --danger: #f2a6ad;
+  --presence-offline: #aab2bd;
+  --shadow: 0 2px 8px #0001;
+  --tone-1: #594333;
+  --tone-2: #604239;
+  --tone-3: #4f404b;
+  --tone-4: #3d4853;
+  --tone-5: #574b30;
   color-scheme: dark;
 }
 * {
@@ -88,8 +92,14 @@ input:focus-visible,
 select:focus-visible,
 textarea:focus-visible,
 summary:focus-visible {
-  outline: 3px solid #97a8f0;
+  outline: 3px solid var(--focus);
   outline-offset: 3px;
+}
+input:focus-visible,
+textarea:focus-visible,
+select:focus-visible {
+  outline-width: 2px;
+  outline-offset: 1px;
 }
 input,
 textarea,
@@ -98,7 +108,7 @@ select {
   border: 1px solid var(--line);
   background: var(--surface);
   color: var(--text);
-  border-radius: 9px;
+  border-radius: var(--radius-control);
   padding: 11px 13px;
   min-width: 0;
 }
@@ -150,7 +160,7 @@ h1,
 h2,
 h3,
 .brand {
-  font-family: 'Manrope', system-ui, sans-serif;
+  font-family: var(--font-ui);
 }
 h1 {
   font-size: 32px;
@@ -178,7 +188,7 @@ svg {
   flex-direction: column;
 }
 .app-header {
-  height: 80px;
+  height: var(--header-height);
   border-bottom: 1px solid var(--line);
   padding: 0 40px;
   display: flex;
@@ -207,7 +217,7 @@ svg {
   place-items: center;
   width: 36px;
   height: 36px;
-  border-radius: 11px;
+  border-radius: var(--radius-panel);
   background: var(--primary-soft);
   color: var(--primary);
 }
@@ -223,7 +233,7 @@ svg {
   align-items: center;
   font-size: 13px;
   font-weight: 600;
-  min-height: 78px;
+  min-height: calc(var(--header-height) - 2px);
   border-bottom: 2px solid transparent;
 }
 .main-nav a.router-link-active {
@@ -245,7 +255,7 @@ svg {
   padding: 6px;
   font-size: 11px;
   border: 0;
-  border-radius: 8px;
+  border-radius: var(--radius-control);
   background: transparent;
 }
 .language-trigger:hover,
@@ -260,7 +270,7 @@ svg {
   min-width: 165px;
   padding: 5px;
   border: 1px solid var(--line);
-  border-radius: 10px;
+  border-radius: var(--radius-panel);
   background: var(--surface);
   box-shadow: 0 10px 35px #0002;
 }
@@ -338,7 +348,7 @@ svg {
   background: transparent;
   border: 0;
   padding: 8px;
-  border-radius: 8px;
+  border-radius: var(--radius-control);
   color: var(--muted);
   min-width: 32px;
   min-height: 32px;
@@ -353,7 +363,7 @@ svg {
   align-items: center;
   justify-content: center;
   gap: 9px;
-  border-radius: 10px;
+  border-radius: var(--radius-control);
   border: 1px solid transparent;
   padding: 11px 17px;
   font-size: 13px;
@@ -415,7 +425,7 @@ svg {
 .panel {
   background: var(--surface);
   border: 1px solid var(--line);
-  border-radius: 18px;
+  border-radius: var(--radius-panel);
   box-shadow: var(--shadow);
 }
 .workspace-page {
@@ -457,7 +467,8 @@ svg {
   justify-content: center;
   padding: 3px 8px;
   min-width: 24px;
-  border-radius: 7px;
+  border-radius: var(--radius-control);
+  font-family: var(--font-numeric);
   font-size: 11px;
   color: var(--muted);
   background: var(--surface-soft);
@@ -472,7 +483,7 @@ svg {
   background: var(--surface);
   border: 1px solid var(--line);
   border-top: 4px solid var(--tone-1);
-  border-radius: 14px;
+  border-radius: var(--radius-panel);
   padding: 22px;
   box-shadow: var(--shadow);
   transition: transform 0.15s;
@@ -506,7 +517,7 @@ svg {
   gap: 5px;
   color: var(--primary);
   background: var(--primary-soft);
-  border-radius: 6px;
+  border-radius: var(--radius-control);
   padding: 5px 8px;
 }
 .phase-closed {
@@ -516,7 +527,7 @@ svg {
 .board-tile-title {
   display: block;
   font-size: 20px;
-  font-family: 'Manrope', sans-serif;
+  font-family: var(--font-ui);
   font-weight: 700;
   letter-spacing: -0.5px;
   margin-bottom: 16px;
@@ -554,7 +565,7 @@ svg {
   padding: 10px 12px;
   background: var(--surface);
   border: 1px solid var(--line);
-  border-radius: 10px;
+  border-radius: var(--radius-control);
   text-align: left;
   font-size: 13px;
 }
@@ -572,7 +583,7 @@ svg {
   background: var(--surface);
   border: 1px solid var(--line);
   box-shadow: 0 12px 40px #0002;
-  border-radius: 12px;
+  border-radius: var(--radius-panel);
   padding: 6px;
   z-index: 80;
   overflow-y: auto;
@@ -662,7 +673,7 @@ svg {
 }
 .empty-state.compact {
   border: 1px dashed var(--line);
-  border-radius: 14px;
+  border-radius: var(--radius-panel);
   padding: 36px;
 }
 .empty-state.compact p {
@@ -698,7 +709,7 @@ svg {
   width: min(540px, calc(100vw - 32px));
   max-height: calc(100dvh - 40px);
   border: 1px solid var(--line);
-  border-radius: 18px;
+  border-radius: var(--radius-panel);
   padding: 28px;
   background: var(--surface);
   color: var(--text);
@@ -706,7 +717,7 @@ svg {
   box-shadow: 0 30px 100px #0003;
 }
 .modal::backdrop {
-  background: #111a34b3;
+  background: #211c19b3;
   backdrop-filter: blur(4px);
 }
 .modal-header {
@@ -733,7 +744,7 @@ svg {
   grid-template-columns: 1.25fr 1fr;
   gap: 110px;
   align-items: center;
-  min-height: calc(100dvh - 80px);
+  min-height: calc(100dvh - var(--header-height));
 }
 .login-story h1 {
   font-size: 48px;
@@ -764,7 +775,7 @@ svg {
 .segmented {
   display: flex;
   background: var(--surface-soft);
-  border-radius: 9px;
+  border-radius: var(--radius-control);
   padding: 4px;
   margin-bottom: 20px;
 }
@@ -817,9 +828,9 @@ svg {
   gap: 12px;
   padding: 18px;
   border-radius: 4px;
-  box-shadow: 2px 12px 24px #26365c14;
+  box-shadow: 2px 8px 18px #322a2512;
   transform: rotate(-9deg);
-  color: #4a5f92;
+  color: var(--primary);
 }
 .note > span {
   font-size: 10px;
@@ -839,22 +850,22 @@ svg {
   width: 55%;
 }
 .note-blue {
-  background: #dde7ff;
+  background: var(--tone-1);
   left: 5px;
 }
 .note-peach {
-  background: #f2e1df;
+  background: var(--tone-2);
   left: 132px;
   transform: rotate(5deg);
   top: 45px;
-  color: #94676f;
+  color: var(--muted);
 }
 .note-purple {
-  background: #e6dff7;
+  background: var(--tone-5);
   left: 257px;
   transform: rotate(-3deg);
   top: 19px;
-  color: #78639d;
+  color: var(--primary);
 }
 .story-foot {
   font-size: 9px;
@@ -863,8 +874,8 @@ svg {
   color: var(--muted);
 }
 .board-page {
-  --board-gap: 14px;
-  padding: 20px 24px 16px;
+  --board-gap: 10px;
+  padding: 12px 16px 10px;
   width: 100%;
   max-width: 2200px;
   margin: 0 auto;
@@ -900,7 +911,7 @@ svg {
 /* Opaque card surfaces keep stack layers behind the 3% tint. */
 [data-color] {
   --card-bg: color-mix(in srgb, var(--column-accent) 3%, var(--surface));
-  --column-bg: color-mix(in srgb, var(--column-accent) 5%, var(--bg));
+  --column-bg: color-mix(in srgb, var(--column-accent) 8%, var(--bg));
 }
 [data-theme='dark'] [data-color] {
   --column-bg: color-mix(in srgb, var(--column-accent) 12%, var(--bg));
@@ -1037,7 +1048,7 @@ svg {
   padding: 9px 5px;
   text-align: left;
   border: 0;
-  border-radius: 8px;
+  border-radius: var(--radius-control);
   background: transparent;
   color: var(--text);
 }
@@ -1054,8 +1065,8 @@ svg {
 }
 .participant-info strong {
   display: block;
-  font-size: 12px;
-  font-weight: 500;
+  font-size: 13px;
+  font-weight: 600;
   overflow-wrap: anywhere;
 }
 .participant-meta {
@@ -1064,7 +1075,7 @@ svg {
 }
 .participant-role {
   display: block;
-  font-size: 11px;
+  font-size: 12px;
   line-height: 16px;
   color: var(--muted);
 }
@@ -1087,7 +1098,7 @@ svg {
   height: 12px;
   border: 2px solid var(--surface);
   border-radius: 50%;
-  background: color-mix(in srgb, var(--muted) 75%, var(--surface));
+  background: var(--presence-offline);
 }
 .participant-trigger:hover .participant-presence,
 .participant-trigger[aria-expanded='true'] .participant-presence {
@@ -1095,9 +1106,6 @@ svg {
 }
 .participant-presence.online {
   background: #267047;
-}
-[data-theme='dark'] .participant-presence {
-  background: var(--muted);
 }
 [data-theme='dark'] .participant-presence.online {
   background: #9bd6b6;
@@ -1109,7 +1117,7 @@ svg {
   overscroll-behavior: contain;
   background: var(--surface);
   border: 1px solid var(--line);
-  border-radius: 10px;
+  border-radius: var(--radius-panel);
   padding: 5px;
   box-shadow: 0 10px 35px #0002;
 }
@@ -1145,7 +1153,7 @@ svg {
   pointer-events: none;
   height: 12px;
   border: 1px solid var(--card-border);
-  border-radius: 0 0 9px 9px;
+  border-radius: 0 0 var(--radius-card) var(--radius-card);
   background: var(--card-bg);
   z-index: -1;
 }
@@ -1314,7 +1322,9 @@ svg {
 .board-heading-title h1 {
   min-width: 0;
   max-width: 100%;
-  font-size: 25px;
+  font-size: 20px;
+  font-weight: 700;
+  letter-spacing: -0.4px;
   overflow-wrap: anywhere;
   margin: 0;
 }
@@ -1339,7 +1349,7 @@ svg {
 .board-toolbar {
   display: flex;
   align-items: center;
-  gap: 22px;
+  gap: 12px;
   /* The board body adds 3px above columns for drag-and-drop outlines. */
   padding: var(--board-gap) 0 calc(var(--board-gap) - 3px);
   flex-wrap: wrap;
@@ -1386,7 +1396,8 @@ svg {
 .timer-pill {
   background: var(--surface);
   border: 1px solid var(--line);
-  border-radius: 8px;
+  border-radius: var(--radius-control);
+  font-family: var(--font-numeric);
   font-variant-numeric: tabular-nums;
 }
 .timer-pill.is-warning {
@@ -1415,7 +1426,7 @@ svg {
   min-width: 190px;
 }
 .board-body {
-  --board-radius: 15px;
+  --board-radius: var(--radius-panel);
   --sidebar-width: 260px;
   display: flex;
   gap: 0;
@@ -1435,7 +1446,7 @@ svg {
 .board-sidebar > .participants-panel,
 .board-sidebar > .board-aside,
 .retro-column {
-  border-radius: var(--board-radius, 15px);
+  border-radius: var(--board-radius, var(--radius-panel));
 }
 .people-sidebar {
   padding-right: 16px;
@@ -1465,7 +1476,7 @@ svg {
 .columns {
   display: grid;
   grid-template-columns: repeat(var(--column-count), minmax(260px, 1fr));
-  gap: 18px;
+  gap: 12px;
   flex: 1;
   min-width: 0;
   overflow-x: auto;
@@ -1480,7 +1491,7 @@ svg {
   border: 1px solid var(--line);
   border-radius: var(--board-radius);
   min-width: 260px;
-  padding: 12px;
+  padding: 10px;
   min-height: 0;
   display: flex;
   flex-direction: column;
@@ -1490,7 +1501,7 @@ svg {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 6px 3px 18px;
+  padding: 6px 2px 12px;
 }
 .column-heading h2 {
   font-size: 13px;
@@ -1527,7 +1538,7 @@ svg {
   flex-shrink: 0;
   position: relative;
   isolation: isolate;
-  border-radius: 11px;
+  border-radius: var(--radius-card);
   min-width: 0;
   transition: margin-bottom 280ms cubic-bezier(0.2, 0.75, 0.25, 1);
 }
@@ -1547,9 +1558,9 @@ svg {
   position: relative;
   background: var(--card-bg);
   border: 1px solid var(--card-border);
+  border-left: 2px solid var(--column-accent);
   border-radius: inherit;
-  padding: 15px 14px 10px;
-  box-shadow: 0 2px 5px #00000003;
+  padding: 12px 10px 6px;
 }
 .retro-card[draggable='true'] {
   cursor: grab;
@@ -1558,8 +1569,8 @@ svg {
   cursor: grabbing;
 }
 .card-text {
-  font-size: 13px;
-  line-height: 1.7;
+  font-size: 14px;
+  line-height: 1.5;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   margin-bottom: 0;
@@ -1571,10 +1582,10 @@ svg {
   max-width: 100%;
   padding: 4px 7px;
   margin-bottom: 10px;
-  border-radius: 6px;
+  border-radius: var(--radius-control);
   background: var(--surface-soft);
   color: var(--muted);
-  font-size: 10px;
+  font-size: 11px;
   overflow-wrap: anywhere;
 }
 .card-edit-badge > svg {
@@ -1586,7 +1597,7 @@ svg {
 .card-edit-form textarea {
   display: block;
   min-height: 90px;
-  font-size: 13px;
+  font-size: 14px;
 }
 .card-edit-actions {
   display: flex;
@@ -1604,9 +1615,10 @@ svg {
   display: flex;
   align-items: center;
   gap: 6px;
-  border-top: 1px solid var(--line);
-  padding-top: 9px;
-  margin-top: 10px;
+  background: color-mix(in srgb, var(--line) 24%, var(--surface));
+  padding: 5px 6px;
+  margin: 8px 0 0;
+  border-radius: var(--radius-control);
 }
 .card-author-container {
   position: relative;
@@ -1672,8 +1684,8 @@ svg {
   border: 0;
   background: none;
   color: var(--muted);
-  font-size: 10px;
-  border-radius: 6px;
+  font-size: 11px;
+  border-radius: var(--radius-control);
   padding: 4px 3px;
 }
 .card-action.selected {
@@ -1730,6 +1742,9 @@ svg {
 .comment-row + .comment-row {
   border-top: 1px solid var(--line);
 }
+.comments-content > .comment-row:last-child {
+  padding-bottom: 0;
+}
 .comment-heading {
   display: flex;
   align-items: center;
@@ -1775,7 +1790,7 @@ svg {
   margin-top: 6px;
 }
 .comment-form input {
-  font-size: 11px;
+  font-size: 12px;
   padding: 8px;
 }
 .card-children {
@@ -1822,7 +1837,7 @@ svg {
   flex-shrink: 0;
   margin-top: 10px;
   border: 1px dashed var(--line);
-  border-radius: 10px;
+  border-radius: var(--radius-control);
   background: var(--surface);
   overflow: hidden;
 }
@@ -1843,7 +1858,7 @@ svg {
   padding: 0 8px 8px;
 }
 .card-composer .hint {
-  font-size: 9px;
+  font-size: 10px;
 }
 .composer-submit {
   background: var(--primary-soft);
@@ -1862,7 +1877,7 @@ svg {
 .board-aside {
   width: var(--sidebar-width, 260px);
   flex-shrink: 0;
-  padding: 20px;
+  padding: 16px;
   min-height: 0;
   overflow-y: auto;
   margin-bottom: var(--columns-scrollbar-height, 0px);
@@ -1875,11 +1890,31 @@ svg {
   margin-bottom: 18px;
 }
 .board-aside label {
-  margin-top: 16px;
-  font-size: 11px;
+  font-size: 12px;
 }
 .board-aside .hint {
-  font-size: 10px;
+  font-size: 11px;
+}
+.control-section {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.control-section + .control-section {
+  border-top: 1px solid var(--line);
+  padding-top: 16px;
+  margin-top: 16px;
+}
+.control-section h3 {
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0;
+}
+.control-section .timer-flow-hint {
+  margin: -6px 0 0;
+}
+.control-section > .hint {
+  margin-top: -6px;
 }
 .phase-controls {
   position: relative;
@@ -1897,12 +1932,12 @@ svg {
   flex: 1;
 }
 .phase-next:has(+ .phase-menu-trigger) {
-  border-radius: 9px 0 0 9px;
+  border-radius: var(--radius-control) 0 0 var(--radius-control);
 }
 .phase-split .phase-menu-trigger {
   flex: 0 0 36px;
   border-left: 0;
-  border-radius: 0 9px 9px 0;
+  border-radius: 0 var(--radius-control) var(--radius-control) 0;
 }
 .phase-menu-trigger[aria-expanded='true'] {
   background: var(--primary-soft);
@@ -1916,7 +1951,7 @@ svg {
   z-index: 30;
   padding: 5px;
   border: 1px solid var(--line);
-  border-radius: 10px;
+  border-radius: var(--radius-panel);
   background: var(--surface);
   box-shadow: 0 10px 35px #0002;
 }
@@ -2091,10 +2126,13 @@ svg {
   }
 }
 @media (max-width: 760px) {
+  :root {
+    --header-height: 60px;
+  }
   .app-header {
-    height: 65px;
-    padding: 0 18px;
-    gap: 20px;
+    height: var(--header-height);
+    padding: 0 12px;
+    gap: 12px;
   }
   .brand {
     font-size: 20px;

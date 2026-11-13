@@ -31,7 +31,7 @@ describe('BoardsGateway authorization boundaries', () => {
       cards,
       comments,
       {} as any,
-      {} as any,
+      { withBoardTransaction: async (_id, work) => work({client:undefined,board:undefined}) } as any,
       permission,
       {} as any,
     );
@@ -108,6 +108,6 @@ describe('BoardsGateway authorization boundaries', () => {
         client,
       ),
     ).resolves.toEqual({ ok: true });
-    expect(cards.assertColumnsOnBoard).toHaveBeenCalledWith('own', ['own']);
+    expect(cards.assertColumnsOnBoard).toHaveBeenCalledWith('own', ['own'], undefined);
   });
 });

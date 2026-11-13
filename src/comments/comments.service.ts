@@ -1,3 +1,4 @@
+import { PoolClient } from 'pg';
 import { CommentsRepository } from './comments.repository';
 import { Injectable } from '@nestjs/common';
 import { AuthUser } from '../auth/auth.context';
@@ -11,9 +12,8 @@ export class CommentsService {
   async createComment(
     user: AuthUser,
     cardId: string,
-    text: string
-  ){
-    const result = await this.commentsRepo.createComment(user, cardId, text);
+    text: string, client?: PoolClient){
+    const result = await this.commentsRepo.createComment(user, cardId, text, client);
     return {
       id: result.id,
       text: result.text,
@@ -25,12 +25,11 @@ export class CommentsService {
 
   async deleteComment(
     cardId: string,
-    commentId: string,
-  ) {
-    const comment = await this.commentsRepo.getCommentById( cardId, commentId );
+    commentId: string, client?: PoolClient) {
+    const comment = await this.commentsRepo.getCommentById( cardId, commentId, client);
     if( !comment ) throw new Error('COMMENT_NOT_FOUND');
 
-    const result = await this.commentsRepo.deleteComment( cardId, commentId );
+    const result = await this.commentsRepo.deleteComment( cardId, commentId, client);
     return {
       id: result.id
     }
@@ -38,9 +37,9 @@ export class CommentsService {
 
   async getCommentById(
     cardId: string,
-    commentId: string
-  ) {
-    const result = await this.commentsRepo.getCommentById( cardId, commentId );
+    commentId: string, client?: PoolClient) {
+    const result = await this.commentsRepo.getCommentById( cardId, commentId, client);
+    if (!result) throw new Error('COMMENT_NOT_FOUND');
     return {
       id: result.id,
       text: result.text,
@@ -51,9 +50,8 @@ export class CommentsService {
   }
 
   async getCommentsByBoard(
-    boardId: string
-  ) {
-    const result = await this.commentsRepo.getCommentsByBoard( boardId );
+    boardId: string, client?: PoolClient) {
+    const result = await this.commentsRepo.getCommentsByBoard( boardId, client);
     if( !result ) return[];
     return result.map(row => ({
       id: row.id,

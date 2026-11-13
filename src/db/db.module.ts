@@ -1,18 +1,19 @@
 import { Global, Module } from '@nestjs/common';
-import { Pool } from 'pg';
+import { DB_OPTIONS, DbService, runtimeDatabaseConfig } from './db.service';
+import { DbHealthController } from './db-health.controller';
 
 @Global()
 @Module({
   providers: [
+    { provide: DB_OPTIONS, useFactory: runtimeDatabaseConfig },
+    DbService,
     {
       provide: 'PG_POOL',
-      useFactory: () => {
-        return new Pool({
-          connectionString: process.env.DATABASE_URL,
-        });
-      },
+      useFactory: (database: DbService) => database.pool,
+      inject: [DbService],
     },
   ],
-  exports: ['PG_POOL'],
+  controllers: [DbHealthController],
+  exports: ['PG_POOL', DbService],
 })
 export class DbModule {}

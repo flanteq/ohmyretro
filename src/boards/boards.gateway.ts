@@ -13,9 +13,17 @@ import { AuthUserExtended } from '../auth/auth.context';
 import { getAvatarUrl } from 'src/auth/avatar.util';
 import { PermissionService } from '../permissions/permissions.service';
 import { IcebreakerService } from 'src/icebreaker/icebreaker.service';
-import { RetroPhase } from './boards.policy';
+import { RetroPhase, BoardRole } from './boards.policy';
 import { createHash } from 'node:crypto';
 import { CardEditLocks } from './card-edit-locks';
+import { BoardCoordinator } from './board-coordinator';
+import { BoardTransaction } from './board-transaction';
+
+type MutationContext = BoardTransaction & {
+  emit: (event: string, payload: any) => void;
+  toClient: (event: string, payload: any) => void;
+  afterCommit: (action: () => void | Promise<void>) => void;
+};
 
 @WebSocketGateway({
   cors: {
@@ -28,7 +36,7 @@ export class BoardsGateway {
   server: Server;
   private boardClients = new Map<string, BoardClient>();
   private socketToUser = new Map<string, string>();
-  private cardEdits = new CardEditLocks((boardId, edit) => this.server.to(boardId).emit('event:card:editing', edit));
+  private cardEdits: CardEditLocks;
 
   onModuleDestroy() { this.cardEdits.destroy(); }
 
@@ -37,8 +45,11 @@ export class BoardsGateway {
       throw new Error('AUTH_UNAUTHORIZED');
   }
 
-  private async assertFamilyUnlocked(boardId: string, ids: string[]) {
-    const families = await Promise.all(ids.map(id => this.cardsService.getCardFamilyIds(boardId, id)));
+  private async assertFamilyUnlocked(boardId: string, ids: string[], context?: BoardTransaction) {
+    const families = await Promise.all(ids.map(id => this.cardsService.getCardFamilyIds(boardId, id, context?.client)));
+    if (context?.client) await context.client.query(
+      'SELECT id FROM column_cards WHERE id = ANY($1::uuid[]) ORDER BY id FOR UPDATE', [families.flat()],
+    );
     this.cardEdits.assertUnlocked(boardId, families.flat());
   }
 
@@ -49,11 +60,53 @@ export class BoardsGateway {
     private readonly timerRepo: TimerRepository,
     private readonly boardsRepo: BoardsRepository,
     private readonly permissionService: PermissionService,
-    private readonly icebreakerService: IcebreakerService
-  ) {}
+    private readonly icebreakerService: IcebreakerService,
+    private readonly coordinator: BoardCoordinator = new BoardCoordinator(),
+  ) {
+    this.cardEdits = coordinator.edits;
+    coordinator.setPublisher((boardId, event, payload) => this.server.to(boardId).emit(event, payload));
+  }
+
+  private mutation<T>(boardId: string, client: Socket, operation: (context: MutationContext) => Promise<T>) {
+    return this.coordinator.run(boardId, async () => {
+      const user = client.data.user;
+      const assertClient = () => {
+        if (!user || client.connected === false || !client.data.user || client.data.explicitLogout || client.data.user.sub !== user.sub)
+          throw new Error('AUTH_UNAUTHORIZED');
+      };
+      assertClient();
+      const postCommit: (() => void | Promise<void>)[] = [];
+      const result = await this.boardsRepo.withBoardTransaction(boardId, async (locked) => {
+        assertClient();
+        const context: MutationContext = {
+          ...locked,
+          emit: (event, payload) => postCommit.push(() => { this.coordinator.emit(boardId, event, payload); }),
+          toClient: (event, payload) => postCommit.push(() => { client.emit(event, payload); }),
+          afterCommit: (action) => postCommit.push(action),
+        };
+        const value = await operation(context);
+        assertClient();
+        return value;
+      });
+      for (const action of postCommit) await action();
+      return result;
+    }).catch(error => { throw error instanceof WsException ? error : new WsException(error.message); });
+  }
 
   private clientKey(boardId: string, userId: string) {
     return `${boardId}:${userId}`;
+  }
+
+  private async allowedEdits(boardId: string, userId: string, role: BoardRole, context: BoardTransaction) {
+    const keep = new Set<string>();
+    for (const edit of this.cardEdits.snapshot(boardId).filter(edit => edit.userId === userId)) {
+      const card = await this.cardsService.getCardById(boardId, edit.cardId, context.client);
+      try {
+        this.permissionService.assertContext({ sub: userId } as any, context.board, role, 'card:edit', card);
+        keep.add(edit.cardId);
+      } catch { /* Only leases forbidden by the new role are released. */ }
+    }
+    return keep;
   }
 
   private sessionKey(token: string) {
@@ -253,20 +306,22 @@ export class BoardsGateway {
     @MessageBody() data: { boardId: string; cardId: string },
     @ConnectedSocket() client: Socket,
   ) {
-    return this.cardEdits.run(data.boardId, async () => {
-      try {
+    return this.mutation(data.boardId, client, async (context) => {
         this.assertEditClient(client, data.boardId);
         const epoch = this.cardEdits.epoch(data.boardId);
-        const card = await this.cardsService.getCardById(data.boardId, data.cardId);
-        await this.permissionService.assertCan(client.data.user, data.boardId, 'card:edit', card);
-        await this.assertFamilyUnlocked(data.boardId, [data.cardId]);
+        const card = await this.cardsService.getCardById(data.boardId, data.cardId, context.client);
+        await this.permissionService.assertCan(client.data.user, data.boardId, 'card:edit', card, context);
+        await this.assertFamilyUnlocked(data.boardId, [data.cardId], context);
         this.assertEditClient(client, data.boardId);
         if (epoch !== this.cardEdits.epoch(data.boardId)) throw new Error('CARD_EDIT_EXPIRED');
-        const edit = this.cardEdits.acquire(data.boardId, data.cardId, client.id, client.data.user.sub, client.data.user.name);
-        this.server.to(data.boardId).emit('event:card:release', data.cardId);
-        return { ok: true, edit };
-      } catch (error) { return { ok: false, message: error.message }; }
-    });
+        const result: { ok: boolean; edit?: any } = { ok: true };
+        context.afterCommit(() => {
+          this.assertEditClient(client, data.boardId);
+          result.edit = this.cardEdits.acquire(data.boardId, data.cardId, client.id, client.data.user.sub, client.data.user.name);
+        });
+        context.emit('event:card:release', data.cardId);
+        return result;
+    }).catch(error => ({ ok: false, message: error.message }));
   }
 
   @SubscribeMessage('card:edit:save')
@@ -274,22 +329,25 @@ export class BoardsGateway {
     @MessageBody() data: { boardId: string; cardId: string; editId: string; text: string },
     @ConnectedSocket() client: Socket,
   ) {
-    return this.cardEdits.run(data.boardId, async () => {
-      try {
+    return this.mutation(data.boardId, client, async (context) => {
         this.assertEditClient(client, data.boardId);
         const text = typeof data.text === 'string' ? data.text.trim() : '';
         if (!text) throw new Error('CARD_EMPTY_TEXT');
         if (text.length > 8000) throw new Error('CARD_TEXT_TOO_LONG');
-        const card = await this.cardsService.getCardById(data.boardId, data.cardId);
-        await this.permissionService.assertCan(client.data.user, data.boardId, 'card:edit', card);
+        if (context.client) await context.client.query(
+          'SELECT c.id FROM column_cards c JOIN board_columns col ON col.id=c.column_id WHERE col.board_id=$1 AND c.id=$2 FOR UPDATE OF c',
+          [data.boardId, data.cardId],
+        );
+        const card = await this.cardsService.getCardById(data.boardId, data.cardId, context.client);
+        await this.permissionService.assertCan(client.data.user, data.boardId, 'card:edit', card, context);
         this.assertEditClient(client, data.boardId);
         this.cardEdits.renew(data.boardId, data.cardId, data.editId, client.id);
-        const updated = await this.cardsService.editCard(data.boardId, data.cardId, text);
-        this.server.to(data.boardId).emit('event:card:update', updated);
-        this.cardEdits.cancel(data.boardId, data.cardId, data.editId, client.id);
+        const updated = await this.cardsService.editCard(data.boardId, data.cardId, text, context.client);
+        context.emit('event:card:update', updated);
+        this.cardEdits.assertOwner(data.boardId, data.cardId, data.editId, client.id);
+        context.afterCommit(() => this.cardEdits.cancel(data.boardId, data.cardId, data.editId, client.id));
         return { ok: true };
-      } catch (error) { return { ok: false, message: error.message }; }
-    });
+    }).catch(error => ({ ok: false, message: error.message }));
   }
 
   @SubscribeMessage('card:edit:heartbeat')
@@ -297,11 +355,13 @@ export class BoardsGateway {
     @MessageBody() data: { boardId: string; cardId: string; editId: string },
     @ConnectedSocket() client: Socket,
   ) {
-    try {
+    return this.mutation(data.boardId, client, async (context) => {
       this.assertEditClient(client, data.boardId);
+      const card = await this.cardsService.getCardById(data.boardId, data.cardId, context.client);
+      await this.permissionService.assertCan(client.data.user, data.boardId, 'card:edit', card, context);
       this.cardEdits.renew(data.boardId, data.cardId, data.editId, client.id);
       return { ok: true };
-    } catch (error) { return { ok: false, message: error.message }; }
+    }).catch(error => ({ ok: false, message: error.message }));
   }
 
   @SubscribeMessage('card:edit:cancel')
@@ -318,20 +378,22 @@ export class BoardsGateway {
     @MessageBody() data: { boardId: string, columnId: string, text: string },
     @ConnectedSocket() client: Socket
   ) {
+    return this.mutation(data.boardId, client, async (context) => {
     const user = client.data.user;
     if (!user) throw new WsException('AUTH_UNAUTHORIZED');
     const text = typeof data.text === 'string' ? data.text.trim() : '';
     if (!text) throw new WsException('CARD_EMPTY_TEXT');
 
     try {
-      await this.permissionService.assertCan( user, data.boardId, 'card:create' );
-      await this.cardsService.assertColumnsOnBoard(data.boardId, [data.columnId]);
-      const card = await this.cardsService.createCard(user, data.columnId, text);
-      this.server.to(data.boardId).emit( 'event:card:create', card );
+      await this.permissionService.assertCan( user, data.boardId, 'card:create', undefined, context);
+      await this.cardsService.assertColumnsOnBoard(data.boardId, [data.columnId], context.client);
+      const card = await this.cardsService.createCard(user, data.columnId, text, context.client);
+      context.emit( 'event:card:create', card );
       return { ok: true };
     } catch( error ){
       throw new WsException( error.message );
     }
+    });
   }
 
   @SubscribeMessage('card:delete')
@@ -339,19 +401,21 @@ export class BoardsGateway {
     @MessageBody() data: { boardId: string, cardId: string },
     @ConnectedSocket() client: Socket,
   ) {
-    return this.cardEdits.run(data.boardId, async () => {
+    return this.mutation(data.boardId, client, async (context) => {
       const user = client.data.user;
       if( !user ) throw new WsException('AUTH_UNAUTHORIZED');
 
       try{
-        const cardCheck = await this.cardsService.getCardById( data.boardId, data.cardId );
-        await this.permissionService.assertCan( user, data.boardId, 'card:delete', cardCheck );
-        await this.assertFamilyUnlocked(data.boardId, [data.cardId]);
+        let cardCheck = await this.cardsService.getCardById( data.boardId, data.cardId, context.client);
+        await this.permissionService.assertCan( user, data.boardId, 'card:delete', cardCheck, context);
+        await this.assertFamilyUnlocked(data.boardId, [data.cardId], context);
+        cardCheck = await this.cardsService.getCardById(data.boardId, data.cardId, context.client);
+        await this.permissionService.assertCan(user, data.boardId, 'card:delete', cardCheck, context);
         if (client.connected === false || !client.data.user) throw new Error('AUTH_UNAUTHORIZED');
-        const card = await this.cardsService.deleteCard( data.boardId, data.cardId );
-        const affectedChildren = await this.cardsService.ungroupChildren( data.boardId, data.cardId );
-        const affectedParent = ( card.parent ) ? await this.cardsService.getCardById( data.boardId, cardCheck.parent ) : null;
-        this.server.to(data.boardId).emit( 'event:card:delete', { card, affectedChildren, affectedParent } );
+        const affectedChildren = await this.cardsService.ungroupChildren( data.boardId, data.cardId, context.client);
+        const card = await this.cardsService.deleteCard( data.boardId, data.cardId, context.client);
+        const affectedParent = ( card.parent ) ? await this.cardsService.getCardById( data.boardId, cardCheck.parent, context.client ) : null;
+        context.emit( 'event:card:delete', { card, affectedChildren, affectedParent } );
         return { ok: true };
       } catch( error ){
         throw new WsException( error.message );
@@ -364,21 +428,23 @@ export class BoardsGateway {
     @MessageBody() data: { boardId: string, cardId: string },
     @ConnectedSocket() client: Socket
   ) {
+    return this.mutation(data.boardId, client, async (context) => {
     const user = client.data.user;
     if( !user ) throw new WsException('AUTH_UNAUTHORIZED');
-    const card = await this.cardsService.getCardById( data.boardId, data.cardId );
+    const card = await this.cardsService.getCardById( data.boardId, data.cardId, context.client);
     if( card.parent && !card.likes.includes(user.sub) ) throw new WsException('LIKE_CHILD_CARD');
 
     try {
-      await this.permissionService.assertCan( user, data.boardId, 'card:like' );
-      const card = await this.cardsService.toggleLike( user, data.cardId );
-      const userLikes = await this.boardsService.getUserLikesCount( data.boardId, user );
-      this.server.to( data.boardId ).emit( 'event:card:like', card );
-      client.emit('state:likes:count', userLikes );
+      await this.permissionService.assertCan( user, data.boardId, 'card:like', undefined, context);
+      const card = await this.cardsService.toggleLike( user, data.cardId, context.client);
+      const userLikes = await this.boardsService.getUserLikesCount( data.boardId, user, context.client);
+      context.emit( 'event:card:like', card );
+      context.toClient('state:likes:count', userLikes );
       return { ok: true };
     } catch( error ){
       throw new WsException( error.message );
     }
+    });
   }
 
   @SubscribeMessage('card:move')
@@ -386,24 +452,25 @@ export class BoardsGateway {
     @MessageBody() data: { boardId: string, fromColumn: string, toColumn: string, cardId: string, beforeCard: string },
     @ConnectedSocket() client: Socket
   ) {
-    return this.cardEdits.run(data.boardId, async () => {
+    return this.mutation(data.boardId, client, async (context) => {
       const user = client.data.user;
       if( !user ) throw new WsException('AUTH_UNAUTHORIZED');
 
       try {
-        await this.permissionService.assertCan( user, data.boardId, 'card:move' );
-        await this.cardsService.getCardById(data.boardId, data.cardId);
-        await this.cardsService.assertColumnsOnBoard(data.boardId, [data.fromColumn, data.toColumn]);
-        await this.assertFamilyUnlocked(data.boardId, [data.cardId]);
+        await this.permissionService.assertCan( user, data.boardId, 'card:move', undefined, context);
+        const source = await this.cardsService.getCardById(data.boardId, data.cardId, context.client);
+        if (source.column !== data.fromColumn) throw new Error('ACCESS_DENIED');
+        await this.cardsService.assertColumnsOnBoard(data.boardId, [data.fromColumn, data.toColumn], context.client);
+        await this.assertFamilyUnlocked(data.boardId, [data.cardId], context);
         if (client.connected === false || !client.data.user) throw new Error('AUTH_UNAUTHORIZED');
-        const card = await this.cardsService.moveCard( data.fromColumn, data.toColumn, data.cardId );
-        const affectedChildren = await this.cardsService.moveChildren( data.cardId, data.toColumn );
-        const parent = (card.from_parent) ? await this.cardsService.getCardById( data.boardId, card.from_parent ) : null;
+        const card = await this.cardsService.moveCard( data.fromColumn, data.toColumn, data.cardId, context.client);
+        const affectedChildren = await this.cardsService.moveChildren( data.cardId, data.toColumn, context.client);
+        const parent = (card.from_parent) ? await this.cardsService.getCardById( data.boardId, card.from_parent, context.client ) : null;
         const extraData = {
           fromColumn: data.fromColumn,
           fromParent: parent
         }
-        this.server.to(data.boardId).emit( 'event:card:move', { card, affectedChildren, extraData } );
+        context.emit( 'event:card:move', { card, affectedChildren, extraData } );
         return { ok: true };
       } catch( error ){
         throw new WsException( error.message );
@@ -416,34 +483,35 @@ export class BoardsGateway {
     @MessageBody() data: { boardId: string, fromColumn: string, toColumn: string, cardId: string, toCard: string },
     @ConnectedSocket() client: Socket
   ) {
-    return this.cardEdits.run(data.boardId, async () => {
+    return this.mutation(data.boardId, client, async (context) => {
       const user = client.data.user;
       if( !user ) throw new WsException('AUTH_UNAUTHORIZED');
-      const sourceCard = await this.cardsService.getCardById( data.boardId, data.cardId );
+      const sourceCard = await this.cardsService.getCardById( data.boardId, data.cardId, context.client);
+      await this.permissionService.assertCan(user,data.boardId,'card:move',undefined,context);
       if( sourceCard.parent === data.toCard ) {
-        this.server.to(data.boardId).emit( 'event:card:release', data.cardId );
+        context.emit( 'event:card:release', data.cardId );
         return { ok: true };
       }
 
       try {
-        await this.permissionService.assertCan( user, data.boardId, 'card:move' );
+        await this.permissionService.assertCan( user, data.boardId, 'card:move', undefined, context);
         if (data.cardId === data.toCard) throw new Error('ACCESS_DENIED');
-        const target = await this.cardsService.getCardById(data.boardId, data.toCard);
+        const target = await this.cardsService.getCardById(data.boardId, data.toCard, context.client);
         if (target.parent) throw new Error('ACCESS_DENIED');
-        await this.cardsService.assertColumnsOnBoard(data.boardId, [data.fromColumn, data.toColumn]);
+        await this.cardsService.assertColumnsOnBoard(data.boardId, [data.fromColumn, data.toColumn], context.client);
         if (target.column !== data.toColumn || sourceCard.column !== data.fromColumn) throw new Error('ACCESS_DENIED');
-        await this.assertFamilyUnlocked(data.boardId, [data.cardId, data.toCard]);
+        await this.assertFamilyUnlocked(data.boardId, [data.cardId, data.toCard], context);
         if (client.connected === false || !client.data.user) throw new Error('AUTH_UNAUTHORIZED');
-        const affectedChildren = await this.cardsService.regroupChildren( data.cardId, data.fromColumn, data.toColumn, data.toCard );
-        const cardCheck = await this.cardsService.groupCard( data.cardId, data.fromColumn, data.toColumn, data.toCard );
-        const fromParent = (cardCheck.old_parent) ? await this.cardsService.getCardById( data.boardId, cardCheck.old_parent ) : null;
-        const toParent = (cardCheck.parent) ? await this.cardsService.getCardById( data.boardId, data.toCard ) : null;
-        const card = await this.cardsService.getCardById( data.boardId, data.cardId );
+        const affectedChildren = await this.cardsService.regroupChildren( data.cardId, data.fromColumn, data.toColumn, data.toCard, context.client);
+        const cardCheck = await this.cardsService.groupCard( data.cardId, data.fromColumn, data.toColumn, data.toCard, context.client);
+        const fromParent = (cardCheck.old_parent) ? await this.cardsService.getCardById( data.boardId, cardCheck.old_parent, context.client ) : null;
+        const toParent = (cardCheck.parent) ? await this.cardsService.getCardById( data.boardId, data.toCard, context.client ) : null;
+        const card = await this.cardsService.getCardById( data.boardId, data.cardId, context.client);
         const extraData = {
           fromParent: fromParent,
           toParent: toParent
         }
-        this.server.to(data.boardId).emit( 'event:card:group', { card, affectedChildren, extraData } );
+        context.emit( 'event:card:group', { card, affectedChildren, extraData } );
         return { ok: true };
       } catch( error ){
         throw new WsException( error.message );
@@ -456,15 +524,15 @@ export class BoardsGateway {
     @MessageBody() data: { boardId: string, cardId: string},
     @ConnectedSocket() client: Socket
   ) {
-    return this.cardEdits.run(data.boardId, async () => {
+    return this.mutation(data.boardId, client, async (context) => {
       const user = client.data.user;
       if( !user ) throw new WsException('AUTH_UNAUTHORIZED');
 
       try {
-        await this.permissionService.assertCan( user, data.boardId, 'card:move' );
-        await this.cardsService.getCardById(data.boardId, data.cardId);
-        await this.assertFamilyUnlocked(data.boardId, [data.cardId]);
-        this.server.to(data.boardId).emit( 'event:card:grab', data.cardId );
+        await this.permissionService.assertCan( user, data.boardId, 'card:move', undefined, context);
+        await this.cardsService.getCardById(data.boardId, data.cardId, context.client);
+        await this.assertFamilyUnlocked(data.boardId, [data.cardId], context);
+        context.emit( 'event:card:grab', data.cardId );
         return { ok: true };
       } catch( error ){
         throw new WsException( error.message );
@@ -477,16 +545,18 @@ export class BoardsGateway {
     @MessageBody() data: { boardId: string, cardId: string},
     @ConnectedSocket() client: Socket
   ) {
+    return this.mutation(data.boardId, client, async (context) => {
     const user = client.data.user;
     if( !user ) throw new WsException('AUTH_UNAUTHORIZED');
 
     try{
-      await this.permissionService.assertCan( user, data.boardId, 'card:move' );
-      this.server.to(data.boardId).emit( 'event:card:release', data.cardId );
+      await this.permissionService.assertCan( user, data.boardId, 'card:move', undefined, context);
+      context.emit( 'event:card:release', data.cardId );
       return { ok: true };
     } catch( error ){
       throw new WsException( error.message );
     }
+    });
   }
 
   @SubscribeMessage('comment:create')
@@ -494,22 +564,24 @@ export class BoardsGateway {
     @MessageBody() data: { boardId: string, cardId: string; text: string },
     @ConnectedSocket() client: Socket,
   ) {
+    return this.mutation(data.boardId, client, async (context) => {
     const user = client.data.user;
     if (!user) throw new WsException('AUTH_UNAUTHORIZED');
     const text = typeof data.text === 'string' ? data.text.trim() : '';
     if (!text) throw new WsException('COMMENT_EMPTY_TEXT');
-    const card = await this.cardsService.getCardById( data.boardId, data.cardId );
+    const card = await this.cardsService.getCardById( data.boardId, data.cardId, context.client);
     if( card.parent ) throw new WsException('COMMENT_CHILD_CARD');
 
     try {
-      await this.permissionService.assertCan( user, data.boardId, 'comment:create' );
-      const comment = await this.commentsService.createComment( user, data.cardId, text );
-      const card = await this.cardsService.getCardById( data.boardId, data.cardId );
-      this.server.to(data.boardId).emit('event:comment:create', { card: card, comment: comment });
+      await this.permissionService.assertCan( user, data.boardId, 'comment:create', undefined, context);
+      const comment = await this.commentsService.createComment( user, data.cardId, text, context.client);
+      const card = await this.cardsService.getCardById( data.boardId, data.cardId, context.client);
+      context.emit('event:comment:create', { card: card, comment: comment });
       return { ok: true };
     } catch( error ){
       throw new WsException( error.message );
     }
+    });
   }
 
   @SubscribeMessage('comment:delete')
@@ -517,20 +589,28 @@ export class BoardsGateway {
     @MessageBody() data: { boardId: string, cardId: string, commentId: string },
     @ConnectedSocket() client: Socket,
   ) {
+    return this.mutation(data.boardId, client, async (context) => {
     const user = client.data.user;
     if (!user) throw new WsException('AUTH_UNAUTHORIZED');
 
     try {
-      await this.cardsService.getCardById(data.boardId, data.cardId);
-      const commentCheck = await this.commentsService.getCommentById( data.cardId, data.commentId );
-      await this.permissionService.assertCan( user, data.boardId, 'comment:delete', commentCheck );
-      const comment = await this.commentsService.deleteComment( data.cardId, data.commentId );
-      const card = await this.cardsService.getCardById( data.boardId, data.cardId );
-      this.server.to(data.boardId).emit( 'event:comment:delete', { card: card, comment: comment } );
+      await this.cardsService.getCardById(data.boardId, data.cardId, context.client);
+      if (context.client) await context.client.query(
+        `SELECT com.id FROM card_comments com
+         JOIN column_cards c ON c.id=com.card_id JOIN board_columns col ON col.id=c.column_id
+         WHERE col.board_id=$1 AND c.id=$2 AND com.id=$3 FOR UPDATE OF com`,
+        [data.boardId, data.cardId, data.commentId],
+      );
+      const commentCheck = await this.commentsService.getCommentById( data.cardId, data.commentId, context.client);
+      await this.permissionService.assertCan( user, data.boardId, 'comment:delete', commentCheck, context);
+      const comment = await this.commentsService.deleteComment( data.cardId, data.commentId, context.client);
+      const card = await this.cardsService.getCardById( data.boardId, data.cardId, context.client);
+      context.emit( 'event:comment:delete', { card: card, comment: comment } );
       return { ok: true };
     } catch( error ){
       throw new WsException( error.message );
     }
+    });
   }
 
   @SubscribeMessage('timer:start')
@@ -538,18 +618,20 @@ export class BoardsGateway {
     @MessageBody() { boardId, minutes },
     @ConnectedSocket() client: Socket
   ) {
+    return this.mutation(boardId, client, async (context) => {
     const user = client.data.user;
     if (!user) throw new WsException('AUTH_UNAUTHORIZED');
 
     try {
-      await this.permissionService.assertCan( user, boardId, 'board:manage:timer' );
-      await this.timerRepo.start( boardId, minutes );
-      const timer = await this.timerRepo.get( boardId );
-      this.server.to(boardId).emit( 'state:timer', timer );
+      await this.permissionService.assertCan( user, boardId, 'board:manage:timer', undefined, context);
+      await this.timerRepo.start( boardId, minutes, context.client);
+      const timer = await this.timerRepo.get( boardId, context.client);
+      context.emit( 'state:timer', timer );
       return { ok: true };
     } catch( error ){
       throw new WsException( error.message );
     }
+    });
   }
 
   @SubscribeMessage('timer:stop')
@@ -557,18 +639,20 @@ export class BoardsGateway {
     @MessageBody() { boardId },
     @ConnectedSocket() client: Socket
   ) {
+    return this.mutation(boardId, client, async (context) => {
     const user = client.data.user;
     if (!user) throw new WsException('AUTH_UNAUTHORIZED');
 
     try {
-      await this.permissionService.assertCan( user, boardId, 'board:manage:timer' );
-      await this.timerRepo.stop( boardId );
-      const timer = await this.timerRepo.get( boardId );
-      this.server.to(boardId).emit( 'state:timer', timer );
+      await this.permissionService.assertCan( user, boardId, 'board:manage:timer', undefined, context);
+      await this.timerRepo.stop( boardId, context.client);
+      const timer = await this.timerRepo.get( boardId, context.client);
+      context.emit( 'state:timer', timer );
       return { ok: true };
     } catch( error ){
       throw new WsException( error.message );
     }
+    });
   }
 
   @SubscribeMessage('likes:limit')
@@ -576,17 +660,19 @@ export class BoardsGateway {
     @MessageBody() data: { boardId: string, limit: number },
     @ConnectedSocket() client: Socket
   ) {
+    return this.mutation(data.boardId, client, async (context) => {
     const user = client.data.user;
     if( !user ) throw new WsException('AUTH_UNAUTHORIZED');
 
     try{
-      await this.permissionService.assertCan( user, data.boardId, 'board:manage:likes' );
-      const limit = await this.boardsRepo.setLikesLimit( data.boardId, data.limit );
-      this.server.to(data.boardId).emit( 'state:likes:limit', limit );
+      await this.permissionService.assertCan( user, data.boardId, 'board:manage:likes', undefined, context);
+      const limit = await this.boardsRepo.setLikesLimit( data.boardId, data.limit, context.client);
+      context.emit( 'state:likes:limit', limit );
       return { ok: true };
     } catch( error ){
       throw new WsException( error.message );
     }
+    });
   }
 
   @SubscribeMessage('role:set')
@@ -594,25 +680,28 @@ export class BoardsGateway {
     @MessageBody() data: { boardId: string, userId: string, role: string },
     @ConnectedSocket() client: Socket
   ) {
+    return this.mutation(data.boardId, client, async (context) => {
     const user = client.data.user;
     if( !user ) throw new WsException('AUTH_UNAUTHORIZED');
 
     try {
-      await this.permissionService.assertCan( user, data.boardId, 'board:manage:role' );
-      const actorRole = await this.boardsService.roleGet(data.boardId, user.sub);
-      const userRole = await this.boardsService.roleGet(data.boardId, data.userId);
+      await this.permissionService.assertCan( user, data.boardId, 'board:manage:role', undefined, context);
+      const actorRole = await this.boardsService.roleGet(data.boardId, user.sub, context.client);
+      const userRole = await this.boardsService.roleGet(data.boardId, data.userId, context.client);
       const rank = { owner: 3, moderator: 2, participant: 1, readonly: 0 };
       if (!['moderator', 'participant', 'readonly'].includes(data.role)
         || user.sub === data.userId || !userRole || rank[userRole] >= rank[actorRole]
         || rank[data.role] >= rank[actorRole]) throw new WsException('ROLE_SET_MODERATOR_DENIED');
-      const board = await this.boardsService.getBoardById( data.boardId );
-      const role = await this.boardsService.roleSet( data.boardId, data.userId, data.role, board.board_type );
-      this.cardEdits.invalidate(data.boardId, data.userId);
-      this.server.to(data.boardId).emit( 'event:role:set', role );
+      const board = await this.boardsService.getBoardById( data.boardId, context.client);
+      const role = await this.boardsService.roleSet( data.boardId, data.userId, data.role, board.board_type, context.client);
+      const keep = await this.allowedEdits(data.boardId, data.userId, data.role as BoardRole, context);
+      context.afterCommit(() => this.cardEdits.invalidateExcept(data.boardId, data.userId, keep));
+      context.emit( 'event:role:set', role );
       return { ok: true };
     } catch( error ){
       throw new WsException( error.message );
     }
+    });
   }
 
   @SubscribeMessage('phase:set')
@@ -620,18 +709,20 @@ export class BoardsGateway {
     @MessageBody() data: { boardId: string, targetPhase: RetroPhase },
     @ConnectedSocket() client: Socket
   ) {
+    return this.mutation(data.boardId, client, async (context) => {
     const user = client.data.user;
     if( !user ) throw new WsException('AUTH_UNAUTHORIZED');
 
     try {
-      await this.permissionService.assertCan( user, data.boardId, 'board:manage:phase' );
-      const board = await this.boardsService.changePhase( data.boardId, data.targetPhase );
+      await this.permissionService.assertCan( user, data.boardId, 'board:manage:phase', undefined, context);
+      const board = await this.boardsService.changePhase( data.boardId, data.targetPhase, context.client);
       if( board !== null)
-        await this.notifyBoardPhase({ ...board, id: data.boardId });
+        context.afterCommit(() => this.coordinator.phase({ ...board, id: data.boardId }));
       return { ok: true };
     } catch( error ){
       throw new WsException( error.message );
     }
+    });
   }
 
   @SubscribeMessage('icebreaker:renew')
@@ -639,32 +730,78 @@ export class BoardsGateway {
     @MessageBody() data: { boardId: string },
     @ConnectedSocket() client: Socket
   ) {
+    return this.mutation(data.boardId, client, async (context) => {
     const user = client.data.user;
     if( !user ) throw new WsException('AUTH_UNAUTHORIZED');
 
     try {
-      await this.permissionService.assertCan( user, data.boardId, 'board:manage:icebreaker' );
-      const icebreakers = await this.icebreakerService.regenerate(data.boardId);
-      this.server.to(data.boardId).emit('event:icebreakers:renew', icebreakers);
+      await this.permissionService.assertCan( user, data.boardId, 'board:manage:icebreaker', undefined, context);
+      context.afterCommit(async () => {
+        const icebreakers = await this.icebreakerService.regenerate(data.boardId);
+        context.emit('event:icebreakers:renew', icebreakers);
+      });
       return { ok: true };
     } catch( error ){
       throw new WsException( error.message );
     }
+    });
   }
 
   async notifyBoardDeleted(
     boardId: string
   ) {
-    this.cardEdits.invalidate(boardId);
-    this.server.to(boardId).emit('event:board:delete', { boardId });
+    this.coordinator.deleted(boardId);
+  }
+
+  async httpPhase(boardId: string, user: AuthUserExtended, target: RetroPhase, action: 'board:state:close' | 'board:state:reopen') {
+    return this.coordinator.run(boardId, async () => {
+      const board = await this.boardsRepo.withBoardTransaction(boardId, async context => {
+        await this.permissionService.assertCan(user, boardId, action, undefined, context);
+        return this.boardsRepo.changePhase(boardId, target, undefined, context.client);
+      });
+      this.coordinator.phase(board);
+      return board;
+    });
+  }
+
+  async httpPasswordJoin(boardId: string, user: AuthUserExtended) {
+    return this.coordinator.run(boardId, async () => {
+      let keep = new Set<string>();
+      const role = await this.boardsRepo.withBoardTransaction(boardId, async context => {
+        if (!context.board.password_hash) throw new Error('BOARD_INVALID_PASSWORD');
+        const result = await this.boardsService.roleSet(boardId,user.sub,'participant','protected',context.client);
+        keep = await this.allowedEdits(boardId,user.sub,'participant',context);
+        return result;
+      });
+      this.cardEdits.invalidateExcept(boardId,user.sub,keep);
+      this.coordinator.emit(boardId,'event:role:set',role);
+      return role;
+    });
+  }
+
+  async httpDelete(boardId: string, user: AuthUserExtended) {
+    return this.coordinator.run(boardId, async () => {
+      const board = await this.boardsRepo.withBoardTransaction(boardId, async context => {
+        await this.permissionService.assertCan(user, boardId, 'board:delete', undefined, context);
+        return this.boardsRepo.deleteBoard(boardId, context.client);
+      });
+      this.coordinator.deleted(boardId);
+      return board;
+    });
+  }
+
+  async advanceTimers() {
+    for (const id of await this.boardsRepo.getExpiredTimerIds()) {
+      await this.coordinator.run(id, async () => {
+        for (const board of await this.boardsRepo.advanceExpiredTimers(id)) this.coordinator.phase(board);
+      });
+    }
   }
 
   async notifyBoardPhase(
     board: any
   ) {
-    this.cardEdits.invalidate(board.id);
-    this.server.to(board.id).emit( 'state:board:phase', board );
-    this.server.to(board.id).emit( 'state:timer', board.timers ?? null );
+    this.coordinator.phase(board);
   }
 
   async notifyUserUpdated(

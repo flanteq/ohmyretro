@@ -37,7 +37,7 @@ describe('Card editing authorization and structural locks', () => {
       cards,
       {} as any,
       {} as any,
-      {} as any,
+      { withBoardTransaction: async (_id, work) => work({client:undefined,board:undefined}) } as any,
       permission,
       {} as any,
     );
@@ -68,7 +68,7 @@ describe('Card editing authorization and structural locks', () => {
       await expect(
         gateway.handleEditSave({ ...data, editId, text: '  Saved  ' }, client),
       ).resolves.toEqual({ ok: true });
-      expect(cards.editCard).toHaveBeenCalledWith('board', 'card', 'Saved');
+      expect(cards.editCard).toHaveBeenCalledWith('board', 'card', 'Saved', undefined);
     },
   );
   it.each(['created', 'voting', 'closed'])(
@@ -244,7 +244,7 @@ describe('Card editing authorization and structural locks', () => {
       getUsersByBoard: async () => [],
       getUserLikesCount: async () => 0,
     };
-    (gateway as any).boardsRepo = { getBoardRoles: async () => [] };
+    (gateway as any).boardsRepo = { ...(gateway as any).boardsRepo, getBoardRoles: async () => [] };
     (gateway as any).icebreakerService = { getOrCreate: async () => [] };
     client.join = jest.fn();
     client.to = () => gateway.server.to('board');
