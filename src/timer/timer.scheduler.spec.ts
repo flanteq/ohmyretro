@@ -1,3 +1,4 @@
+import { stub } from '../../test/test-types';
 import { Logger } from '@nestjs/common';
 import { TimerScheduler } from './timer.scheduler';
 
@@ -12,7 +13,7 @@ describe('TimerScheduler', () => {
           }),
       ),
     };
-    const scheduler = new TimerScheduler({} as any, gateway as any);
+    const scheduler = new TimerScheduler(stub({}), stub(gateway));
     const pending = scheduler.advanceExpiredTimers();
     await scheduler.advanceExpiredTimers();
     expect(gateway.advanceTimers).toHaveBeenCalledTimes(1);
@@ -33,7 +34,7 @@ describe('TimerScheduler', () => {
           .mockRejectedValueOnce(new Error('unavailable'))
           .mockResolvedValue(undefined),
       };
-      const scheduler = new TimerScheduler({} as any, gateway as any);
+      const scheduler = new TimerScheduler(stub({}), stub(gateway));
       await scheduler.advanceExpiredTimers();
       await scheduler.advanceExpiredTimers();
       expect(gateway.advanceTimers).toHaveBeenCalledTimes(2);

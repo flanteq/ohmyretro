@@ -1,3 +1,4 @@
+import { stub } from '../../test/test-types';
 import { PermissionService } from './permissions.service';
 
 describe('Comment permissions across retro phases', () => {
@@ -13,10 +14,12 @@ describe('Comment permissions across retro phases', () => {
   beforeEach(() => {
     phase = 'voting';
     role = 'participant';
-    service = new PermissionService({
-      getBoardById: async () => ({ phase }),
-      roleGet: async () => role,
-    } as any);
+    service = new PermissionService(
+      stub({
+        getBoardById: () => Promise.resolve({ phase }),
+        roleGet: () => Promise.resolve(role),
+      }),
+    );
   });
 
   it.each(['brainstorm', 'voting', 'discussion'])(

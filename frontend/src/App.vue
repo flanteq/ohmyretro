@@ -82,7 +82,7 @@ watch(
     </header>
     <main class="app-main">
       <RouterView v-slot="{ Component, route }"
-        ><component :is="Component" :key="route.path"
+        ><component :is="Component" v-if="!session.suspended" :key="route.path"
       /></RouterView>
     </main>
     <ConfirmationDialog />

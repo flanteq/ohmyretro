@@ -1,3 +1,9 @@
+import { SessionService } from '../src/auth/session.service';
+import { registerPrincipal, testSettings, testRates } from './auth-fixture';
+import { stub, gatewayInternals, FixtureSocket } from './test-types';
+import type { AuthUser } from '../src/auth/auth.context';
+import { databaseConfig } from '../scripts/pg-client.cjs';
+import { installFixtureCommands } from './r1-fixture';
 import { Pool } from 'pg';
 import { randomUUID } from 'node:crypto';
 import { DbService } from '../src/db/db.service';
@@ -13,8 +19,6 @@ import { CommentsService } from '../src/comments/comments.service';
 import { UsersRepository } from '../src/users/users.repository';
 import { PermissionService } from '../src/permissions/permissions.service';
 import { TimerRepository } from '../src/timer/timer.repository';
-
-const { databaseConfig } = require('../scripts/pg-client.cjs');
 
 export const r2Describe =
   process.env.RUN_R2_PG_TESTS === '1' ? describe : describe.skip;
@@ -44,7 +48,7 @@ export async function r2Target() {
   });
   const admin = new Pool({ ...config, max: 2 });
   admin.on('error', () => {});
-  const identity = await admin.query(
+  const identity = await admin.query<{ name: string; address: string | null }>(
     'SELECT current_database() AS name,inet_server_addr() AS address',
   );
   if (
@@ -59,16 +63,18 @@ export async function r2Target() {
 
 export async function r2Board(db: DbService) {
   const pool = db.pool;
-  const actor = {
+  const actor: AuthUser = {
     sub: randomUUID(),
     name: 'R2 timeout fixture',
     type: 'guest',
-  } as any;
-  await pool.query('INSERT INTO users(id,name,type) VALUES($1,$2,$3)', [
-    actor.sub,
-    actor.name,
-    actor.type,
-  ]);
+  };
+  await pool.query<Record<string, unknown>>(
+    'INSERT INTO users(id,name,type) VALUES($1,$2,$3)',
+    [actor.sub, actor.name, actor.type],
+  );
+  const settings = testSettings();
+  const sessions = new SessionService(pool, settings);
+  await registerPrincipal(actor, pool, sessions);
   const boards = new BoardsRepository(pool);
   const cards = new CardsService(new CardsRepository(pool));
   const comments = new CommentsService(new CommentsRepository(pool));
@@ -79,6 +85,7 @@ export async function r2Board(db: DbService) {
     cards,
     comments,
     new UsersRepository(pool),
+    sessions,
     coordinator,
   );
   const made = await service.createBoard(actor, {
@@ -86,11 +93,13 @@ export async function r2Board(db: DbService) {
     columns: ['0'],
     column_names: ['R2'],
   });
+  if (!made.boardId) throw new Error('Fixture board was not created');
   await boards.changePhase(made.boardId, 'brainstorm');
   const column = (
-    await pool.query('SELECT id FROM board_columns WHERE board_id=$1', [
-      made.boardId,
-    ])
+    await pool.query<{ id: string }>(
+      'SELECT id FROM board_columns WHERE board_id=$1',
+      [made.boardId],
+    )
   ).rows[0].id;
   const card = await cards.createCard(actor, column, 'R2 existing text');
   const gateway = new BoardsGateway(
@@ -100,24 +109,45 @@ export async function r2Board(db: DbService) {
     new TimerRepository(pool),
     boards,
     new PermissionService(service),
-    {} as any,
+    stub({ clear: () => {} }),
+    sessions,
+    settings,
+    testRates(),
     coordinator,
   );
-  const events: { event: string; payload: any }[] = [];
-  gateway.server = {
-    to: () => ({ emit: (event, payload) => events.push({ event, payload }) }),
-  } as any;
-  const socket: any = {
+  const events: { event: string; payload: unknown }[] = [];
+  gateway.server = stub({
+    to: () => ({
+      emit: (event: string, payload: unknown) =>
+        events.push({ event, payload }),
+    }),
+  });
+  const socket = stub<FixtureSocket>({
     id: randomUUID(),
     connected: true,
     data: { user: actor },
-    emit: (event, payload) => events.push({ event, payload }),
-  };
-  (gateway as any).socketToUser.set(socket.id, `${made.boardId}:${actor.sub}`);
+    emit: (event: string, payload: unknown) => {
+      if (event === 'board:event')
+        for (const change of (
+          payload as { changes: { event: string; payload: unknown }[] }
+        ).changes)
+          events.push(change);
+    },
+  });
+  const joinRequestId = randomUUID();
+  socket.data.boardBinding = { boardId: made.boardId, joinRequestId };
+  gatewayInternals(gateway).socketToUser.set(
+    socket.id,
+    `${made.boardId}:${actor.sub}`,
+  );
+  gatewayInternals(gateway).sockets.set(socket.id, socket);
+  coordinator.subscribe(socket.id, made.boardId, joinRequestId);
+  const fixtureGateway = installFixtureCommands(gateway);
+  if (!process.env.JWT_SECRET) process.env.JWT_SECRET = 'r2-pg-test-only';
   return {
     boards,
     cards,
-    gateway,
+    gateway: fixtureGateway,
     socket,
     events,
     card,
@@ -125,8 +155,22 @@ export async function r2Board(db: DbService) {
     actor,
     async close() {
       gateway.onModuleDestroy();
-      await pool.query('DELETE FROM boards WHERE id=$1', [made.boardId]);
-      await pool.query('DELETE FROM users WHERE id=$1', [actor.sub]);
+      await pool.query<Record<string, unknown>>(
+        'DELETE FROM board_command_receipts WHERE actor_id=$1',
+        [actor.sub],
+      );
+      await pool.query<Record<string, unknown>>(
+        'DELETE FROM boards WHERE id=$1',
+        [made.boardId],
+      );
+      sessions.onModuleDestroy();
+      await pool.query('DELETE FROM auth_sessions WHERE user_id=$1', [
+        actor.sub,
+      ]);
+      await pool.query<Record<string, unknown>>(
+        'DELETE FROM users WHERE id=$1',
+        [actor.sub],
+      );
     },
   };
 }

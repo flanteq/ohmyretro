@@ -1,11 +1,17 @@
 <script setup>
-import { ref, computed } from 'vue';
+import { ref, computed, onBeforeUnmount } from 'vue';
 import { useRouter } from 'vue-router';
 import Modal from './Modal.vue';
 import Icon from './Icon.vue';
 import SelectMenu from './SelectMenu.vue';
-import { api } from '../lib/api';
-import { session, report } from '../lib/session';
+import { createBoardApiScope } from '../lib/api';
+import { boardCommandApplied, boardCommandError } from '../lib/board-command';
+import {
+  session,
+  report,
+  captureSession,
+  isSessionCurrent,
+} from '../lib/session';
 import { t } from '../lib/i18n';
 import {
   COLUMN_COLORS,
@@ -13,6 +19,12 @@ import {
 } from '../../../src/columns/column-colors';
 const emit = defineEmits(['close']);
 const router = useRouter();
+const actorId = session.user.id;
+const actorSession = captureSession();
+const mutate = createBoardApiScope(actorId, () =>
+  isSessionCurrent(actorSession),
+);
+onBeforeUnmount(() => mutate.dispose());
 const template = ref('classic_scrum'),
   name = ref(''),
   password = ref(''),
@@ -28,6 +40,7 @@ function selectTemplate() {
 }
 selectTemplate();
 async function create() {
+  if (busy.value) return;
   const selected = columns.value
     .map((column, i) => (column.enabled ? String(i) : null))
     .filter((i) => i !== null);
@@ -37,7 +50,8 @@ async function create() {
   }
   busy.value = true;
   try {
-    const board = await api('/api/boards', {
+    const board = await mutate('/api/boards', {
+      operation: 'board:create',
       method: 'POST',
       body: {
         board_name: name.value.trim(),
@@ -47,8 +61,16 @@ async function create() {
         password: password.value || null,
       },
     });
+    if (!boardCommandApplied(board)) {
+      if (board.status !== 'cancelled') report(boardCommandError(board));
+      return;
+    }
     emit('close');
-    await router.push(`/board/${board.boardId}`);
+    await router.push(
+      board.result?.resourceGone || board.resourceGone || !board.boardId
+        ? '/myboards'
+        : `/board/${board.boardId}`,
+    );
   } catch (error) {
     report(error);
   } finally {

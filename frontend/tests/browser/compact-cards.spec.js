@@ -1,3 +1,4 @@
+import { boardPost } from './board-api';
 import { test, expect } from '@playwright/test';
 import pg from 'pg';
 
@@ -11,7 +12,7 @@ test('compact card footers keep controls aligned and mobile columns leave a prev
   await page.getByPlaceholder('Ваше имя').fill(longName);
   await page.getByRole('button', { name: 'Продолжить как гость' }).click();
   await expect(page).toHaveURL(/\/myboards$/);
-  const response = await page.request.post('/api/boards', {
+  const response = await boardPost(page, '/api/boards', {
     data: {
       board_name: 'Compact cards',
       columns: ['0', '1', '2'],

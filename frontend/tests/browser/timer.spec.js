@@ -1,3 +1,4 @@
+import { boardPost } from './board-api';
 import 'reflect-metadata';
 import { test, expect } from '@playwright/test';
 import pg from 'pg';
@@ -57,7 +58,7 @@ test('timer storage resets with every phase, preserves duration and restarts saf
       is_running: true,
     });
     await pool.query(
-      "UPDATE boards SET created_at = NOW() - INTERVAL '2 days' WHERE id = $1",
+      "UPDATE boards SET created_at = NOW() - INTERVAL '2 days', last_activity_at = NOW() - INTERVAL '2 days' WHERE id = $1",
       [board.id],
     );
     await boards.closeInactiveBoards();
@@ -105,7 +106,7 @@ test('timer resets for both participants, persists after reload and gently warns
   browser,
 }) => {
   await login(page, 'Timer owner');
-  const response = await page.request.post('/api/boards', {
+  const response = await boardPost(page, '/api/boards', {
     data: {
       board_name: 'Timer flow',
       columns: ['0', '1'],
@@ -170,13 +171,13 @@ test('timer resets for both participants, persists after reload and gently warns
     await expect(pill).toHaveText('1:00');
     await start.click();
     await expect(pill).toHaveClass(/is-warning/);
-    expect((await page.request.post(`/api/boards/${boardId}/close`)).ok()).toBe(
+    expect((await boardPost(page, `/api/boards/${boardId}/close`)).ok()).toBe(
       true,
     );
     await expect(page.locator('.phase-label')).toHaveText('Ретро завершено');
-    expect(
-      (await page.request.post(`/api/boards/${boardId}/reopen`)).ok(),
-    ).toBe(true);
+    expect((await boardPost(page, `/api/boards/${boardId}/reopen`)).ok()).toBe(
+      true,
+    );
     for (const client of [page, visitor]) {
       await expect(client.locator('.phase-label')).toHaveText('Подготовка');
       await expect(client.locator('.timer-pill')).toHaveClass(/is-stopped/);

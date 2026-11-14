@@ -1,25 +1,44 @@
+import { registeredToken } from '../../test/auth-fixture';
+import { AuthContextMiddleware } from '../auth/auth.middleware';
+import { SessionService } from '../auth/session.service';
+import { SecuritySettings } from '../auth/security.settings';
+import { RateLimiter } from '../auth/rate-limiter';
+import cookieParser from 'cookie-parser';
+import type { INestApplication } from '@nestjs/common';
+import type { AuthUser } from '../auth/auth.context';
+import { gatewayInternals, editInternals } from '../../test/test-types';
+import type {
+  TestCommandAck,
+  TestEvents,
+  TestFrame,
+} from '../../test/wire-types';
 import { Global, Module } from '@nestjs/common';
+import { randomUUID } from 'node:crypto';
 import { Test } from '@nestjs/testing';
 import { io, Socket } from 'socket.io-client';
-import * as jwt from 'jsonwebtoken';
 import { BoardsModule } from './boards.module';
 import { BoardsGateway } from './boards.gateway';
 import { BoardsService } from './boards.service';
 import { BoardCoordinator } from './board-coordinator';
 import { TimerScheduler } from '../timer/timer.scheduler';
-import { r1Describe, r1Fixture, gate } from '../../test/r1-fixture';
+import {
+  r1Describe,
+  r1Fixture,
+  gate,
+  commandIntent,
+} from '../../test/r1-fixture';
 
 r1Describe('R1 real Socket.IO and HTTP serialization', () => {
   let f: Awaited<ReturnType<typeof r1Fixture>>;
-  let app: any;
+  let app: INestApplication;
   let gateway: BoardsGateway;
   let base: string;
-  let owner: any;
+  let owner: AuthUser;
   let board: { id: string; columns: string[] };
   let clients: Socket[] = [];
+  const bindings = new Map<Socket, string>();
   const secret = 'r1-network-test-only';
-  let log: jest.SpyInstance;
-  const token = (actor: any) => jwt.sign(actor, secret, { expiresIn: '1h' });
+  const token = registeredToken;
   async function waitFor(check: () => Promise<boolean> | boolean) {
     const deadline = Date.now() + 5000;
     while (!(await check())) {
@@ -28,43 +47,72 @@ r1Describe('R1 real Socket.IO and HTTP serialization', () => {
       await new Promise((resolve) => setTimeout(resolve, 10));
     }
   }
-  function event(socket: Socket, name: string): Promise<any> {
+  function event<K extends keyof TestEvents>(
+    socket: Socket,
+    name: K,
+  ): Promise<TestEvents[K]> {
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
-        socket.off(name, done);
+        socket.off(String(name), done);
         reject(new Error(`Missing ${name}`));
       }, 5000);
-      function done(data: any) {
+      function done(data: unknown) {
         clearTimeout(timer);
-        resolve(data);
+        resolve(data as TestEvents[K]);
       }
-      socket.once(name, done);
+      if (name === 'connect' || name === 'board:state')
+        socket.once(String(name), done);
+      else {
+        const batch = (frame: TestFrame) => {
+          const change = frame.changes.find((change) => change.event === name);
+          if (change) {
+            socket.off('board:event', batch);
+            done(change.payload);
+          }
+        };
+        socket.on('board:event', batch);
+      }
     });
   }
-  async function connect(actor: any, id = board.id) {
+  async function connect(actor: AuthUser, id = board.id) {
     const socket = io(base, {
       autoConnect: false,
       forceNew: true,
       reconnection: false,
       transports: ['websocket'],
-      extraHeaders: { Cookie: `token=${token(actor)}` },
+      auth: { sessionId: actor.session!.id },
+      extraHeaders: {
+        Cookie: `token=${token(actor)}`,
+        'X-Session-Id': actor.session!.id,
+        Origin: 'http://localhost:3000',
+      },
     });
     clients.push(socket);
     const ready = event(socket, 'connect');
     socket.connect();
     await ready;
     const snapshot = event(socket, 'board:state');
-    socket.emit('board:join', id);
+    const joinRequestId = randomUUID();
+    bindings.set(socket, joinRequestId);
+    socket.emit('board:join', {
+      boardId: id,
+      joinRequestId,
+      requestId: randomUUID(),
+    });
     await snapshot;
     return socket;
   }
-  function command(socket: Socket, name: string, data: any): Promise<any> {
+  function command(
+    socket: Socket,
+    name: string,
+    data: Record<string, unknown>,
+  ): Promise<TestCommandAck> {
     return new Promise((resolve, reject) => {
       const cleanup = () => {
         clearTimeout(timer);
         socket.off('exception', failed);
       };
-      const failed = (error: any) => {
+      const failed = (error: { message: string }) => {
         cleanup();
         reject(new Error(error.message));
       };
@@ -73,29 +121,51 @@ r1Describe('R1 real Socket.IO and HTTP serialization', () => {
         reject(new Error('R1 command timed out'));
       }, 6000);
       socket.once('exception', failed);
-      socket.emit(name, { boardId: board.id, ...data }, (result: any) => {
-        cleanup();
-        if (!result?.ok)
-          reject(new Error(result?.message || 'Missing acknowledgement'));
-        else resolve(result);
-      });
+      socket.emit(
+        name,
+        {
+          boardId: board.id,
+          joinRequestId: bindings.get(socket),
+          ...commandIntent(),
+          ...data,
+        },
+        (result: TestCommandAck) => {
+          cleanup();
+          if (!result?.ok)
+            reject(new Error(result?.message || 'Missing acknowledgement'));
+          else resolve(result);
+        },
+      );
     });
   }
-  async function http(actor: any, path: string, body?: any, method = 'POST') {
+  async function http(
+    actor: AuthUser,
+    path: string,
+    body?: Record<string, unknown>,
+    method = 'POST',
+  ) {
     const response = await fetch(`${base}/api/boards/${path}`, {
       method,
       headers: {
         Cookie: `token=${token(actor)}`,
+        'X-Session-Id': actor.session!.id,
+        Origin: 'http://localhost:3000',
         'Content-Type': 'application/json',
       },
-      body: body === undefined ? undefined : JSON.stringify(body),
+      body: JSON.stringify({ ...commandIntent(), ...body }),
     });
-    return { status: response.status, body: await response.json() };
+    return {
+      status: response.status,
+      body: (await response.json()) as unknown,
+    };
   }
   async function hold() {
     const db = await f.pool.connect();
-    await db.query('BEGIN');
-    await db.query('SELECT id FROM boards WHERE id=$1 FOR UPDATE', [board.id]);
+    await db.query<Record<string, unknown>>('BEGIN');
+    await db.query<{ id: string }>(
+      'SELECT id FROM boards WHERE id=$1 FOR UPDATE',
+      [board.id],
+    );
     return db;
   }
   async function waiting() {
@@ -103,7 +173,7 @@ r1Describe('R1 real Socket.IO and HTTP serialization', () => {
       async () =>
         Number(
           (
-            await f.observer.query(
+            await f.observer.query<{ n: string }>(
               "SELECT count(*) AS n FROM pg_stat_activity WHERE datname=current_database() AND wait_event_type='Lock'",
             )
           ).rows[0].n,
@@ -123,29 +193,26 @@ r1Describe('R1 real Socket.IO and HTTP serialization', () => {
       imports: [TestDatabaseModule, BoardsModule],
     }).compile();
     app = module.createNestApplication({ logger: false });
-    app.use((req: any, _res: any, next: any) => {
-      try {
-        const raw = (req.headers.cookie || '')
-          .split(';')
-          .map((value: string) => value.trim())
-          .find((value: string) => value.startsWith('token='));
-        req.auth = {
-          isAuthenticated: true,
-          user: jwt.verify(raw?.slice(6) || '', secret),
-        };
-      } catch {
-        req.auth = { isAuthenticated: false, user: null };
-      }
-      next();
-    });
+    app.use(cookieParser());
+    const middleware = new AuthContextMiddleware(
+      app.get(SessionService),
+      app.get(SecuritySettings),
+      app.get(RateLimiter),
+    );
+    app.use(middleware.use.bind(middleware));
     await app.listen(0, '127.0.0.1');
     base = await app.getUrl();
     gateway = app.get(BoardsGateway);
   }, 30000);
   beforeEach(async () => {
-    log = jest.spyOn(console, 'log').mockImplementation(() => {});
-    await f.pool.query('DELETE FROM boards');
-    await f.pool.query('DELETE FROM users');
+    jest.spyOn(console, 'log').mockImplementation(() => {});
+    await f.pool.query<Record<string, unknown>>(
+      'DELETE FROM board_command_receipts',
+    );
+    await f.pool.query<Record<string, unknown>>('DELETE FROM boards');
+    await f.pool.query<Record<string, unknown>>(
+      'DELETE FROM auth_sessions; DELETE FROM users',
+    );
     owner = await f.user();
     board = await f.board(owner);
   });
@@ -153,11 +220,11 @@ r1Describe('R1 real Socket.IO and HTTP serialization', () => {
     clients.forEach((socket) => socket.disconnect());
     clients = [];
     await waitFor(() => gateway.server.sockets.sockets.size === 0);
-    for (const entry of (gateway as any).boardClients.values())
+    for (const entry of gatewayInternals(gateway).boardClients.values())
       if (entry.disconnectTimer) clearTimeout(entry.disconnectTimer);
-    (gateway as any).boardClients.clear();
-    (gateway as any).socketToUser.clear();
-    app.get(BoardCoordinator).edits.destroy();
+    gatewayInternals(gateway).boardClients.clear();
+    gatewayInternals(gateway).socketToUser.clear();
+    app.get<BoardCoordinator>(BoardCoordinator).edits.destroy();
     jest.restoreAllMocks();
   });
   afterAll(async () => {
@@ -215,11 +282,15 @@ r1Describe('R1 real Socket.IO and HTTP serialization', () => {
       const socket = await connect(actor);
       const ownerSocket = await connect(owner);
       const observed: string[] = [];
-      ownerSocket.on('event:card:create', () => observed.push('create'));
-      ownerSocket.on('state:board:phase', () => observed.push('phase'));
+      ownerSocket.on('board:event', (frame: TestFrame) => {
+        for (const change of frame.changes) {
+          if (change.event === 'event:card:create') observed.push('create');
+          if (change.event === 'state:board:phase') observed.push('phase');
+        }
+      });
       const db = await hold();
-      let creating!: Promise<any>;
-      let closing!: Promise<any>;
+      let creating!: Promise<TestCommandAck>;
+      let closing!: ReturnType<typeof http>;
       try {
         if (order === 'write-first') {
           creating = command(socket, 'card:create', {
@@ -239,12 +310,12 @@ r1Describe('R1 real Socket.IO and HTTP serialization', () => {
           void creating.catch(() => {});
         }
       } finally {
-        await db.query('COMMIT');
+        await db.query<Record<string, unknown>>('COMMIT');
         db.release();
       }
       expect((await closing).status).toBe(201);
       if (order === 'write-first') {
-        await expect(creating).resolves.toEqual({ ok: true });
+        await expect(creating).resolves.toMatchObject({ ok: true });
         await waitFor(() => observed.length === 2);
         expect(observed).toEqual(['create', 'phase']);
       } else {
@@ -258,20 +329,20 @@ r1Describe('R1 real Socket.IO and HTTP serialization', () => {
   it('orders automatic expiry and timer/HTTP commands without restarting the next phase', async () => {
     const socket = await connect(owner);
     await command(socket, 'timer:start', { minutes: 1 });
-    await f.pool.query(
+    await f.pool.query<Record<string, unknown>>(
       "UPDATE board_timer SET started_at=now()-INTERVAL '2 minutes' WHERE board_id=$1",
       [board.id],
     );
-    const coordinator = app.get(BoardCoordinator) as BoardCoordinator;
+    const coordinator = app.get<BoardCoordinator>(BoardCoordinator);
     const barrier = gate();
     const holding = coordinator.run(board.id, () => barrier.wait);
-    const tail = (coordinator.edits as any).queues.get(board.id);
-    let advance!: Promise<any>;
-    let creating!: Promise<any>;
+    const tail = editInternals(coordinator.edits).queues.get(board.id);
+    let advance!: Promise<void>;
+    let creating!: Promise<TestCommandAck>;
     try {
-      advance = app.get(TimerScheduler).advanceExpiredTimers();
+      advance = app.get<TimerScheduler>(TimerScheduler).advanceExpiredTimers();
       await waitFor(
-        () => (coordinator.edits as any).queues.get(board.id) !== tail,
+        () => editInternals(coordinator.edits).queues.get(board.id) !== tail,
       );
       creating = command(socket, 'card:create', {
         columnId: board.columns[0],
@@ -284,13 +355,13 @@ r1Describe('R1 real Socket.IO and HTTP serialization', () => {
     }
     await advance;
     await expect(creating).rejects.toThrow('ACTION_NOT_ALLOWED_IN_PHASE');
-    expect((await f.service.getBoardById(board.id)).phase).toBe('voting');
+    expect((await f.service.getBoardById(board.id))!.phase).toBe('voting');
     expect((await f.timers.get(board.id)).is_running).toBe(false);
     await Promise.all([
       command(socket, 'timer:start', { minutes: 2 }).catch(() => {}),
       http(owner, `${board.id}/close`),
     ]);
-    expect((await f.service.getBoardById(board.id)).phase).toBe('closed');
+    expect((await f.service.getBoardById(board.id))!.phase).toBe('closed');
     expect((await f.timers.get(board.id)).is_running).toBe(false);
   }, 20000);
 
@@ -299,11 +370,17 @@ r1Describe('R1 real Socket.IO and HTTP serialization', () => {
     const socket = await connect(actor);
     const observer = await connect(owner);
     let created = 0;
-    observer.on('event:card:create', () => created++);
+    observer.on('board:event', (frame: TestFrame) => {
+      created += frame.changes.filter(
+        (change) => change.event === 'event:card:create',
+      ).length;
+    });
     const db = await hold();
     try {
       socket.emit('card:create', {
         boardId: board.id,
+        joinRequestId: bindings.get(socket),
+        ...commandIntent(),
         columnId: board.columns[0],
         text: 'late',
       });
@@ -312,10 +389,12 @@ r1Describe('R1 real Socket.IO and HTTP serialization', () => {
       socket.disconnect();
       await waitFor(() => !gateway.server.sockets.sockets.has(id));
     } finally {
-      await db.query('COMMIT');
+      await db.query<Record<string, unknown>>('COMMIT');
       db.release();
     }
-    await app.get(BoardCoordinator).run(board.id, async () => {});
+    await app
+      .get<BoardCoordinator>(BoardCoordinator)
+      .run(board.id, () => Promise.resolve());
     expect(await f.cards.getCardsByBoard(board.id)).toHaveLength(0);
     expect(created).toBe(0);
     await connect(actor);
@@ -332,7 +411,7 @@ r1Describe('R1 real Socket.IO and HTTP serialization', () => {
       'foreign',
     );
     const socket = await connect(mod);
-    const editor: any = await command(socket, 'card:edit:start', {
+    const editor = await command(socket, 'card:edit:start', {
       cardId: own.id,
     });
     const demotion = event(socket, 'event:role:set');
@@ -348,16 +427,16 @@ r1Describe('R1 real Socket.IO and HTTP serialization', () => {
     await expect(
       command(socket, 'card:edit:save', {
         cardId: own.id,
-        editId: editor.edit.editId,
+        editId: editor.edit!.editId,
         text: 'saved own',
       }),
-    ).resolves.toEqual({ ok: true });
+    ).resolves.toMatchObject({ ok: true });
     const ownerSocket = await connect(owner);
     await command(ownerSocket, 'role:set', {
       userId: mod.sub,
       role: 'moderator',
     });
-    const editing: any = await command(socket, 'card:edit:start', {
+    const editing = await command(socket, 'card:edit:start', {
       cardId: foreign.id,
     });
     const release = event(socket, 'event:card:editing');
@@ -371,13 +450,13 @@ r1Describe('R1 real Socket.IO and HTTP serialization', () => {
     ).toBe(201);
     expect(await release).toMatchObject({
       cardId: foreign.id,
-      editId: editing.edit.editId,
+      editId: editing.edit!.editId,
       released: true,
     });
     await expect(
       command(socket, 'card:edit:save', {
         cardId: foreign.id,
-        editId: editing.edit.editId,
+        editId: editing.edit!.editId,
         text: 'forbidden',
       }),
     ).rejects.toThrow();
@@ -390,24 +469,26 @@ r1Describe('R1 real Socket.IO and HTTP serialization', () => {
     const item = await f.cards.createCard(owner, board.columns[0], 'old');
     const socket = await connect(owner);
     await command(socket, 'card:edit:start', { cardId: item.id });
-    await f.pool.query(
-      "UPDATE boards SET created_at=now()-INTERVAL '2 days' WHERE id=$1",
+    await f.pool.query<Record<string, unknown>>(
+      "UPDATE boards SET created_at=now()-INTERVAL '2 days',last_activity_at=now()-INTERVAL '2 days' WHERE id=$1",
       [board.id],
     );
-    await f.pool.query(
+    await f.pool.query<Record<string, unknown>>(
       "UPDATE column_cards SET created_at=now()-INTERVAL '2 days' WHERE id=$1",
       [item.id],
     );
     const phase = event(socket, 'state:board:phase');
-    await app.get(BoardsService).closeInactiveBoards();
+    await app.get<BoardsService>(BoardsService).closeInactiveBoards();
     expect((await phase).phase).toBe('closed');
-    expect(app.get(BoardCoordinator).edits.snapshot(board.id)).toEqual([]);
-    await f.pool.query(
+    expect(
+      app.get<BoardCoordinator>(BoardCoordinator).edits.snapshot(board.id),
+    ).toEqual([]);
+    await f.pool.query<Record<string, unknown>>(
       "UPDATE boards SET expires_at=now()-INTERVAL '1 minute' WHERE id=$1",
       [board.id],
     );
     const deleted = event(socket, 'event:board:delete');
-    await app.get(BoardsService).cleanupExpiredBoards();
+    await app.get<BoardsService>(BoardsService).cleanupExpiredBoards();
     expect(await deleted).toEqual({ boardId: board.id });
     expect(await f.service.getBoardById(board.id)).toBeNull();
   }, 20000);

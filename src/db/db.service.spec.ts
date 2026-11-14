@@ -1,10 +1,14 @@
 import { EventEmitter } from 'node:events';
-import { ServiceUnavailableException } from '@nestjs/common';
+import { Logger, ServiceUnavailableException } from '@nestjs/common';
 import { DbService } from './db.service';
 import { DbHealthController } from './db-health.controller';
+import { stub } from '../../test/test-types';
+
+const poolMock = (db: DbService) =>
+  db.pool as unknown as { query: jest.Mock; drain: jest.Mock };
 
 jest.mock('./owned-pool', () => ({
-  OwnedPool: class extends require('node:events').EventEmitter {
+  OwnedPool: class extends EventEmitter {
     query = jest.fn().mockResolvedValue({ rows: [{ '?column?': 1 }] });
     drain = jest.fn().mockResolvedValue(undefined);
   },
@@ -17,7 +21,7 @@ describe('owned database lifecycle', () => {
     const pending = new Promise((resolve) => {
       finish = resolve;
     });
-    const query = db.pool.query as jest.Mock;
+    const query = poolMock(db).query;
     query.mockReturnValueOnce(pending);
     const first = db.ready(),
       second = db.ready();
@@ -34,7 +38,7 @@ describe('owned database lifecycle', () => {
     jest.useFakeTimers();
     const db = new DbService({});
     let finish!: (value: unknown) => void;
-    (db.pool.query as jest.Mock).mockReturnValue(
+    poolMock(db).query.mockReturnValue(
       new Promise((resolve) => {
         finish = resolve;
       }),
@@ -44,7 +48,7 @@ describe('owned database lifecycle', () => {
       await jest.advanceTimersByTimeAsync(1500);
       expect(await first).toBe(false);
       const second = db.ready();
-      expect(db.pool.query).toHaveBeenCalledTimes(1);
+      expect(poolMock(db).query).toHaveBeenCalledTimes(1);
       finish({ rows: [] });
       expect(await second).toBe(true);
     } finally {
@@ -58,11 +62,11 @@ describe('owned database lifecycle', () => {
     const drain = new Promise<void>((resolve) => {
       finish = resolve;
     });
-    (db.pool.drain as jest.Mock).mockReturnValue(drain);
+    poolMock(db).drain.mockReturnValue(drain);
     expect(db.beforeApplicationShutdown()).toBeUndefined();
     db.beforeApplicationShutdown();
-    expect(db.pool.drain).toHaveBeenCalledTimes(1);
-    expect(db.pool.drain).toHaveBeenCalledWith(7000);
+    expect(poolMock(db).drain).toHaveBeenCalledTimes(1);
+    expect(poolMock(db).drain).toHaveBeenCalledWith(7000);
     expect(await db.ready()).toBe(false);
     let closed = false;
     const close = db.onApplicationShutdown().then(() => {
@@ -73,13 +77,13 @@ describe('owned database lifecycle', () => {
     finish();
     await close;
     expect(closed).toBe(true);
-    expect(db.pool.drain).toHaveBeenCalledTimes(1);
+    expect(poolMock(db).drain).toHaveBeenCalledTimes(1);
   });
 
   it('handles idle pool errors without exposing the driver message', () => {
     const db = new DbService({});
     const error = jest
-      .spyOn((db as any).logger, 'error')
+      .spyOn(stub<{ logger: Logger }>(db).logger, 'error')
       .mockImplementation(() => {});
     (db.pool as EventEmitter).emit(
       'error',
@@ -94,7 +98,7 @@ describe('owned database lifecycle', () => {
       .fn()
       .mockResolvedValueOnce(true)
       .mockResolvedValue(false);
-    const controller = new DbHealthController({ ready } as any);
+    const controller = new DbHealthController(stub({ ready }));
     expect(controller.live()).toEqual({ status: 'ok' });
     expect(await controller.ready()).toEqual({ status: 'ready' });
     await expect(controller.ready()).rejects.toBeInstanceOf(
@@ -103,6 +107,7 @@ describe('owned database lifecycle', () => {
     try {
       await controller.ready();
     } catch (error) {
+      if (!(error instanceof ServiceUnavailableException)) throw error;
       expect(error.getResponse()).toEqual({ status: 'not_ready' });
       expect(error.getStatus()).toBe(503);
     }

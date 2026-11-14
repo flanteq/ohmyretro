@@ -1,5 +1,12 @@
+import {
+  boardPost,
+  commandMeta,
+  protocolUuid,
+  sessionHeaders,
+} from './board-api';
 import { test, expect } from '@playwright/test';
 import { io } from 'socket.io-client';
+import { interceptBoard } from './r3-helpers';
 
 async function login(page, name) {
   await page.goto('/');
@@ -16,7 +23,7 @@ async function join(page, url) {
 }
 async function create(page) {
   await login(page, 'Edit owner');
-  const response = await page.request.post('/api/boards', {
+  const response = await boardPost(page, '/api/boards', {
     data: {
       board_name: 'Card editing',
       columns: ['0', '1'],
@@ -61,11 +68,14 @@ async function edit(page, id) {
 }
 async function rawSocket(page, boardId) {
   const cookies = await page.context().cookies();
+  const headers = await sessionHeaders(page);
   const socket = io(new URL(page.url()).origin, {
     autoConnect: false,
     forceNew: true,
     transports: ['websocket'],
+    auth: { sessionId: headers['X-Session-Id'] },
     extraHeaders: {
+      Origin: headers.Origin,
       Cookie: cookies
         .map((cookie) => `${cookie.name}=${cookie.value}`)
         .join('; '),
@@ -76,9 +86,14 @@ async function rawSocket(page, boardId) {
     socket.once('connect_error', reject);
     socket.connect();
   });
+  const joinRequestId = protocolUuid();
   const snapshot = await new Promise((resolve) => {
     socket.once('board:state', resolve);
-    socket.emit('board:join', boardId);
+    socket.emit('board:join', {
+      boardId,
+      joinRequestId,
+      requestId: protocolUuid(),
+    });
   });
   const send = (event, payload) =>
     new Promise((resolve) => {
@@ -89,10 +104,14 @@ async function rawSocket(page, boardId) {
       socket.once('exception', onError);
       socket
         .timeout(3000)
-        .emit(event, { boardId, ...payload }, (error, reply) => {
-          socket.off('exception', onError);
-          resolve(error ? { ok: false, message: 'TIMEOUT' } : reply);
-        });
+        .emit(
+          event,
+          { boardId, joinRequestId, ...commandMeta(), ...payload },
+          (error, reply) => {
+            socket.off('exception', onError);
+            resolve(error ? { ok: false, message: 'TIMEOUT' } : reply);
+          },
+        );
     });
   return { socket, snapshot, send };
 }
@@ -219,8 +238,10 @@ test('disconnect and explicit logout discard unsaved edits and free the card for
   const editorContext = await browser.newContext();
   try {
     const editor = await editorContext.newPage();
+    const transport = await interceptBoard(editor);
     await login(editor, 'Edit participant');
     await join(editor, page.url());
+    await transport.wait();
     const id = await add(editor, 'Participant original');
     await edit(editor, id);
     await byId(editor, id)
@@ -228,6 +249,8 @@ test('disconnect and explicit logout discard unsaved edits and free the card for
       .fill('Lost connection draft');
     await expect(byId(page, id).locator('.card-edit-badge')).toBeVisible();
     await editorContext.setOffline(true);
+    // Current Chromium keeps an established WS alive under setOffline alone.
+    transport.disconnect();
     await expect(editor.locator('.board-page')).toHaveAttribute(
       'data-connection',
       'offline',
@@ -351,9 +374,9 @@ test('editing a nested card locks its stack, and role/phase changes revoke edito
       await byId(participant, childId)
         .getByRole('textbox', { name: 'Редактировать карточку', exact: true })
         .fill('Phase draft');
-      expect(
-        (await page.request.post(`/api/boards/${boardId}/close`)).ok(),
-      ).toBe(true);
+      expect((await boardPost(page, `/api/boards/${boardId}/close`)).ok()).toBe(
+        true,
+      );
       await expect(
         byId(participant, childId).locator('.card-edit-form'),
       ).toHaveCount(0);

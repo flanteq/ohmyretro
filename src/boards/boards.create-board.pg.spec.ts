@@ -1,3 +1,6 @@
+import { SessionService } from '../auth/session.service';
+import { registerPrincipal, testSettings } from '../../test/auth-fixture';
+import { stub } from '../../test/test-types';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -28,6 +31,7 @@ postgresDescribe('CreateBoard with isolated PostgreSQL', () => {
   let connectionString: string;
   let service: BoardsService;
   let owner: AuthUser;
+  let sessions: SessionService;
   let log: jest.SpyInstance;
 
   function createPool(max = 1) {
@@ -45,14 +49,15 @@ postgresDescribe('CreateBoard with isolated PostgreSQL', () => {
     return new BoardsService(
       repository,
       new ColumnsRepository(sourcePool),
-      {} as any,
-      {} as any,
-      {} as any,
+      stub({}),
+      stub({}),
+      stub({}),
+      sessions,
     );
   }
 
   async function counts() {
-    const { rows } = await observer.query(`
+    const { rows } = await observer.query<Record<string, unknown>>(`
       SELECT (SELECT count(*)::int FROM boards) AS boards,
              (SELECT count(*)::int FROM board_columns) AS columns,
              (SELECT count(*)::int FROM board_members) AS members
@@ -61,18 +66,24 @@ postgresDescribe('CreateBoard with isolated PostgreSQL', () => {
   }
 
   async function setFailure(stage: string | null) {
-    await observer.query('UPDATE be01a_failure SET stage = $1', [stage]);
+    await observer.query<Record<string, unknown>>(
+      'UPDATE be01a_failure SET stage = $1',
+      [stage],
+    );
   }
 
-  async function snapshotBoard(boardId: string) {
-    const board = await observer.query('SELECT * FROM boards WHERE id = $1', [
-      boardId,
-    ]);
-    const columns = await observer.query(
+  async function snapshotBoard(boardId: string | undefined) {
+    if (!boardId) throw new Error('Board creation failed');
+    const board = await observer.query<{
+      created_at: Date;
+      expires_at: Date;
+      password_hash: string;
+    }>('SELECT * FROM boards WHERE id = $1', [boardId]);
+    const columns = await observer.query<Record<string, unknown>>(
       'SELECT * FROM board_columns WHERE board_id = $1 ORDER BY position, id',
       [boardId],
     );
-    const members = await observer.query(
+    const members = await observer.query<Record<string, unknown>>(
       'SELECT * FROM board_members WHERE board_id = $1 ORDER BY user_id',
       [boardId],
     );
@@ -104,15 +115,16 @@ postgresDescribe('CreateBoard with isolated PostgreSQL', () => {
       max: 1,
       connectionTimeoutMillis: 5000,
     });
-    const { rows } = await admin.query(
-      'SELECT current_database() AS name, inet_server_addr() AS address',
-    );
+    const { rows } = await admin.query<{
+      name: string;
+      address: string | null;
+    }>('SELECT current_database() AS name, inet_server_addr() AS address');
     expect(rows[0].name).toBe(databaseName);
     expect(rows[0].address).not.toBeNull();
-    await admin.query(
+    await admin.query<Record<string, unknown>>(
       'CREATE EXTENSION IF NOT EXISTS "uuid-ossp" WITH SCHEMA public',
     );
-    await admin.query(`CREATE SCHEMA "${schema}"`);
+    await admin.query<Record<string, unknown>>(`CREATE SCHEMA "${schema}"`);
     schemaCreated = true;
     pool = createPool();
     observer = createPool();
@@ -120,12 +132,14 @@ postgresDescribe('CreateBoard with isolated PostgreSQL', () => {
       '001_init.sql',
       '002_board_phase.sql',
       '003_reset_inactive_timers.sql',
+      '006_auth_identity.sql',
+      '007_auth_sessions.sql',
     ]) {
       await pool.query(
         readFileSync(join(__dirname, '../../migrations', migration), 'utf8'),
       );
     }
-    await pool.query(`
+    await pool.query<{ text: string }>(`
       CREATE TABLE be01a_failure (stage text);
       INSERT INTO be01a_failure VALUES (NULL);
       CREATE FUNCTION be01a_fail_insert() RETURNS trigger LANGUAGE plpgsql AS $$
@@ -160,19 +174,23 @@ postgresDescribe('CreateBoard with isolated PostgreSQL', () => {
         DEFERRABLE INITIALLY DEFERRED
         FOR EACH ROW EXECUTE FUNCTION be01a_fail_commit();
     `);
+    sessions = new SessionService(pool, testSettings());
     service = createService(new BoardsRepository(pool), pool);
   }, 30000);
 
   beforeEach(async () => {
     log = jest.spyOn(console, 'log').mockImplementation(() => {});
     await setFailure(null);
-    await observer.query('DELETE FROM boards');
-    await observer.query('DELETE FROM users');
+    await observer.query<Record<string, unknown>>('DELETE FROM boards');
+    await observer.query<Record<string, unknown>>(
+      'DELETE FROM auth_sessions; DELETE FROM users',
+    );
     owner = { sub: randomUUID(), name: 'Fixture owner', type: 'guest' };
-    await observer.query(
+    await observer.query<Record<string, unknown>>(
       'INSERT INTO users (id, name, type) VALUES ($1, $2, $3)',
       [owner.sub, owner.name, owner.type],
     );
+    await registerPrincipal(owner, pool, sessions);
   });
 
   afterEach(() => jest.restoreAllMocks());
@@ -181,7 +199,10 @@ postgresDescribe('CreateBoard with isolated PostgreSQL', () => {
     await pool?.end();
     await observer?.end();
     try {
-      if (schemaCreated) await admin!.query(`DROP SCHEMA "${schema}" CASCADE`);
+      if (schemaCreated)
+        await admin!.query<Record<string, unknown>>(
+          `DROP SCHEMA "${schema}" CASCADE`,
+        );
     } finally {
       await admin?.end();
     }
@@ -204,7 +225,9 @@ postgresDescribe('CreateBoard with isolated PostgreSQL', () => {
       });
       const savedSentinel = await snapshotBoard(sentinel.boardId);
       log.mockClear();
-      const before = await pool.query('SELECT pg_backend_pid() AS pid');
+      const before = await pool.query<{ pid: number }>(
+        'SELECT pg_backend_pid() AS pid',
+      );
       await setFailure(stage);
       await expect(service.createBoard(owner, input)).rejects.toMatchObject({
         code: 'P0001',
@@ -212,7 +235,7 @@ postgresDescribe('CreateBoard with isolated PostgreSQL', () => {
       expect(log).not.toHaveBeenCalled();
       expect(await counts()).toEqual({ boards: 1, columns: 4, members: 1 });
       expect(await snapshotBoard(sentinel.boardId)).toEqual(savedSentinel);
-      const after = await pool.query(
+      const after = await pool.query<{ pid: number; reusable: number }>(
         'SELECT pg_backend_pid() AS pid, 1 AS reusable',
       );
       expect(after.rows[0]).toEqual({ pid: before.rows[0].pid, reusable: 1 });
@@ -226,7 +249,7 @@ postgresDescribe('CreateBoard with isolated PostgreSQL', () => {
     },
   );
 
-  it('rolls back board and columns when the real owner foreign key rejects the membership', async () => {
+  it('rejects a substituted actor before writing board or columns and preserves its real session', async () => {
     const sentinel = await service.createBoard(owner, {
       ...input,
       name: 'Existing sentinel',
@@ -235,7 +258,7 @@ postgresDescribe('CreateBoard with isolated PostgreSQL', () => {
     log.mockClear();
     await expect(
       service.createBoard({ ...owner, sub: randomUUID() }, input),
-    ).rejects.toMatchObject({ code: '23503' });
+    ).rejects.toThrow('AUTH_UNAUTHORIZED');
     expect(await counts()).toEqual({ boards: 1, columns: 4, members: 1 });
     expect(await snapshotBoard(sentinel.boardId)).toEqual(savedSentinel);
     expect(log).not.toHaveBeenCalled();
@@ -250,10 +273,11 @@ postgresDescribe('CreateBoard with isolated PostgreSQL', () => {
     const before = Date.now();
     const result = await service.createBoard(owner, input);
     const after = Date.now();
-    const { rows: boards } = await observer.query(
-      'SELECT * FROM boards WHERE id = $1',
-      [result.boardId],
-    );
+    const { rows: boards } = await observer.query<{
+      created_at: Date;
+      expires_at: Date;
+      password_hash: string;
+    }>('SELECT * FROM boards WHERE id = $1', [result.boardId]);
     expect(Object.keys(result).sort()).toEqual(['boardId', 'createdAt', 'url']);
     expect(result.createdAt).toEqual(boards[0].created_at);
     expect(boards[0]).toMatchObject({
@@ -268,49 +292,56 @@ postgresDescribe('CreateBoard with isolated PostgreSQL', () => {
     expect(boards[0].expires_at.getTime()).toBeLessThanOrEqual(
       after + 7 * 86400000,
     );
-    const { rows: columns } = await observer.query(
+    const { rows: columns } = await observer.query<{
+      name: string;
+      position: number;
+    }>(
       'SELECT name, style, position FROM board_columns WHERE board_id = $1 ORDER BY position',
       [result.boardId],
     );
     expect(columns).toEqual(
       input.columns.map((slot, position) => ({
-        name: input.column_names[slot],
-        style: DEFAULT_COLUMN_COLORS[slot],
+        name: input.column_names[Number(slot)],
+        style: DEFAULT_COLUMN_COLORS[Number(slot)],
         position,
       })),
     );
-    const { rows: members } = await observer.query(
-      'SELECT user_id, role FROM board_members WHERE board_id = $1',
-      [result.boardId],
-    );
+    const { rows: members } = await observer.query<{
+      user_id: string;
+      role: string;
+    }>('SELECT user_id, role FROM board_members WHERE board_id = $1', [
+      result.boardId,
+    ]);
     expect(members).toEqual([{ user_id: owner.sub, role: 'owner' }]);
   });
 
   it('preserves permanent boards, a trimmed bcrypt password and explicit colors', async () => {
     const permanent = { ...owner, type: 'google' as const };
-    await observer.query("UPDATE users SET type = 'google' WHERE id = $1", [
-      owner.sub,
-    ]);
+    await observer.query<Record<string, unknown>>(
+      "UPDATE users SET type = 'google',external_id=id::text WHERE id = $1",
+      [owner.sub],
+    );
     const colors = ['blue', 'coral', 'violet', 'amber', 'cyan'];
     const result = await service.createBoard(permanent, {
       ...input,
       password: ' test-only-password ',
       column_colors: colors,
     });
-    const { rows: boards } = await observer.query(
-      'SELECT * FROM boards WHERE id = $1',
-      [result.boardId],
-    );
+    const { rows: boards } = await observer.query<{
+      created_at: Date;
+      expires_at: Date;
+      password_hash: string;
+    }>('SELECT * FROM boards WHERE id = $1', [result.boardId]);
     expect(boards[0]).toMatchObject({ is_guest: false, expires_at: null });
     expect(
       await bcrypt.compare('test-only-password', boards[0].password_hash),
     ).toBe(true);
-    const { rows: columns } = await observer.query(
+    const { rows: columns } = await observer.query<Record<string, unknown>>(
       'SELECT style FROM board_columns WHERE board_id = $1 ORDER BY position',
       [result.boardId],
     );
     expect(columns.map((column) => column.style)).toEqual(
-      input.columns.map((slot) => colors[slot]),
+      input.columns.map((slot) => colors[Number(slot)]),
     );
     expect(await counts()).toEqual({ boards: 1, columns: 4, members: 1 });
   });
@@ -318,7 +349,9 @@ postgresDescribe('CreateBoard with isolated PostgreSQL', () => {
   it('keeps concurrent independent creations invisible until each complete transaction commits', async () => {
     const concurrentPool = createPool(2);
     const repository = new BoardsRepository(concurrentPool);
-    const writeOwner = repository.addOwner.bind(repository);
+    const writeOwner = repository.addOwner.bind(
+      repository,
+    ) as typeof repository.addOwner;
     let arrivals = 0;
     let reachBarrier!: () => void;
     let releaseBarrier!: () => void;
@@ -377,7 +410,12 @@ postgresDescribe('CreateBoard with isolated PostgreSQL', () => {
     expect(settled).toBe(2);
     expect(log).toHaveBeenCalledTimes(2);
     expect(await counts()).toEqual({ boards: 2, columns: 8, members: 2 });
-    const { rows } = await observer.query(`
+    const { rows } = await observer.query<{
+      id: string;
+      name: string;
+      columns: number;
+      user_id: string;
+    }>(`
       SELECT b.name, count(DISTINCT c.id)::int AS columns,
              count(DISTINCT m.user_id)::int AS owners
       FROM boards b

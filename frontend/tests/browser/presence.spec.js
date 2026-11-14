@@ -1,6 +1,6 @@
+import { boardPost } from './board-api';
 import { test, expect } from '@playwright/test';
-import jwt from 'jsonwebtoken';
-import { randomUUID } from 'node:crypto';
+import { issueExistingUserBrowserSession } from './r4-session-fixture';
 
 async function login(page, name) {
   await page.goto('/');
@@ -30,7 +30,7 @@ test('explicit logout immediately ends all tabs of that session while another de
   await login(page, 'Presence owner');
   const urls = [];
   for (const name of ['Presence one', 'Presence two']) {
-    const result = await page.request.post('/api/boards', {
+    const result = await boardPost(page, '/api/boards', {
       data: {
         board_name: name,
         columns: ['0', '1'],
@@ -48,26 +48,21 @@ test('explicit logout immediately ends all tabs of that session while another de
   try {
     const firstTab = await sharedSession.newPage();
     await login(firstTab, 'Logout participant');
-    const { user } = await (await firstTab.request.get('/api/auth/me')).json();
+    const { user, sessionId } = await (
+      await firstTab.request.get('/api/auth/me')
+    ).json();
     await join(firstTab, urls[0]);
     const secondTab = await sharedSession.newPage();
     await join(secondTab, urls[0]);
     const thirdTab = await sharedSession.newPage();
     await join(thirdTab, urls[1]);
-    const anotherToken = jwt.sign(
-      { sub: user.sub, name: user.name, type: user.type },
-      process.env.JWT_SECRET,
-      { expiresIn: '1h', jwtid: randomUUID() },
+    const anotherSession = await issueExistingUserBrowserSession(
+      otherDevice,
+      user.sub,
+      new URL(page.url()).origin,
     );
-    await otherDevice.addCookies([
-      {
-        name: 'token',
-        value: anotherToken,
-        url: new URL(page.url()).origin,
-        httpOnly: true,
-        sameSite: 'Lax',
-      },
-    ]);
+    expect(anotherSession.user.sub).toBe(user.sub);
+    expect(anotherSession.sessionId).not.toBe(sessionId);
     const devicePage = await otherDevice.newPage();
     await join(devicePage, urls[0]);
     await expect(presence(page)).toHaveAttribute('aria-label', 'В сети');

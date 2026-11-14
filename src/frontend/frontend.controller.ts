@@ -1,3 +1,4 @@
+import { SessionService } from '../auth/session.service';
 import {
   Controller,
   Get,
@@ -20,7 +21,10 @@ import {
 
 @Controller()
 export class FrontendController {
-  constructor(private readonly boardsService: BoardsService) {}
+  constructor(
+    private readonly boardsService: BoardsService,
+    private readonly sessions: SessionService,
+  ) {}
 
   @Get('api/ui')
   config() {
@@ -60,11 +64,13 @@ export class FrontendController {
   ) {
     const auth = req.auth;
     if (!auth?.isAuthenticated || !auth.user) throw new UnauthorizedException();
-    const board = await this.boardsService.getBoardById(id);
-    if (!board) throw new NotFoundException('BOARD_NOT_FOUND');
-    const role = await this.boardsService.roleGet(id, auth.user.sub);
-    if (!role) return { board: { id, name: board.name }, needsAccess: true };
-    return { board, role, needsAccess: false };
+    return this.sessions.read(auth.user, async (client) => {
+      const board = await this.boardsService.getBoardById(id, client);
+      if (!board) throw new NotFoundException('BOARD_NOT_FOUND');
+      const role = await this.boardsService.roleGet(id, auth.user!.sub, client);
+      if (!role) return { board: { id, name: board.name }, needsAccess: true };
+      return { board, role, needsAccess: false };
+    });
   }
 
   @Get('icon.png')

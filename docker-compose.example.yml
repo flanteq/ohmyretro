@@ -3,6 +3,10 @@ services:
     build: .
     container_name: ohmyretro
     ports:
-      - "3000:3000"
+      - "127.0.0.1:3000:3000"
     env_file:
       - .env
+    volumes:
+      - type: bind
+        source: /data/ohmyretro/avatars
+        target: /app/static/avatars

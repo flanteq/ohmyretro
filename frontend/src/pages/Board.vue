@@ -7,8 +7,9 @@ import {
   onBeforeUnmount,
   watch,
 } from 'vue';
-import { useRoute } from 'vue-router';
-import { api } from '../lib/api';
+import { useRoute, useRouter } from 'vue-router';
+import { api, createBoardApiScope } from '../lib/api';
+import { boardCommandApplied, boardCommandError } from '../lib/board-command';
 import { confirmAction } from '../lib/confirmation';
 import { useBoard } from '../lib/useBoard';
 import { session, notify, report } from '../lib/session';
@@ -22,9 +23,13 @@ import SortMenu from '../components/SortMenu.vue';
 import { sortCards } from '../lib/board-state';
 import Icon from '../components/Icon.vue';
 import RetroCard from '../components/RetroCard.vue';
+const router = useRouter();
 const route = useRoute(),
   boardId = route.params.id;
 const board = useBoard(boardId);
+const draftActorId = session.user.id;
+const mutate = createBoardApiScope(session.user.id, board.isCurrent);
+onBeforeUnmount(() => mutate.dispose());
 board.drag = useCardDrag(board);
 const drag = board.drag;
 const peopleOpen = ref(window.matchMedia('(min-width: 1101px)').matches);
@@ -85,7 +90,7 @@ watch(
   { immediate: true },
 );
 const drafts = reactive({});
-const draftKey = (id) => `retro-card:${session.user.id}:${boardId}:${id}`;
+const draftKey = (id) => `retro-card:${draftActorId}:${boardId}:${id}`;
 watch(
   () => state.columns,
   (columns) => {
@@ -148,6 +153,7 @@ const timer = computed(() => {
 let clock;
 onMounted(async () => {
   await load();
+  if (!board.isCurrent()) return;
   clock = setInterval(() => {
     now.value = Date.now();
   }, 1000);
@@ -158,13 +164,16 @@ async function load() {
   loadFailed.value = false;
   try {
     const result = await api(`/api/boards/${boardId}/view`);
+    if (!board.isCurrent()) return;
     boardName.value = result.board.name;
     needsAccess.value = result.needsAccess;
     document.title = `${boardName.value} · OhMyRetro`;
     if (!result.needsAccess) board.connect();
   } catch (error) {
+    if (!board.isCurrent()) return;
     loadFailed.value = true;
     report(error);
+    if ([403, 404].includes(error.status)) router.replace('/myboards');
   } finally {
     loading.value = false;
   }
@@ -172,11 +181,21 @@ async function load() {
 async function join() {
   joining.value = true;
   try {
-    await api('/api/boards/auth', {
+    const outcome = await mutate('/api/boards/auth', {
+      boardId,
+      operation: 'board:auth',
       method: 'POST',
       body: { boardId, password: password.value },
     });
+    if (!boardCommandApplied(outcome)) {
+      if (outcome.status !== 'cancelled') report(boardCommandError(outcome));
+      return;
+    }
     password.value = '';
+    if (outcome.result?.resourceGone || outcome.resourceGone) {
+      router.replace('/myboards');
+      return;
+    }
     await load();
   } catch (error) {
     report(error);
@@ -186,7 +205,12 @@ async function join() {
 }
 async function addCard(columnId) {
   const text = drafts[columnId]?.trim();
-  if (text && (await command('card:create', { columnId, text })))
+  const submitted = drafts[columnId];
+  if (
+    text &&
+    boardCommandApplied(await command('card:create', { columnId, text })) &&
+    drafts[columnId] === submitted
+  )
     drafts[columnId] = '';
 }
 async function copy() {
@@ -206,7 +230,9 @@ async function changeClosed() {
   )
     return;
   await board.runExclusive(() =>
-    api(`/api/boards/${boardId}/${reopen ? 'reopen' : 'close'}`, {
+    mutate(`/api/boards/${boardId}/${reopen ? 'reopen' : 'close'}`, {
+      boardId,
+      operation: reopen ? 'board:reopen' : 'board:close',
       method: 'POST',
     }),
   );

@@ -1,3 +1,4 @@
+import { boardPost } from './board-api';
 import { test, expect } from '@playwright/test';
 import pg from 'pg';
 
@@ -11,7 +12,7 @@ test('expanded stacks precede parent comments and keep each discussion attached 
   await page.getByPlaceholder('Ваше имя').fill('Максим Лаптев');
   await page.getByRole('button', { name: 'Продолжить как гость' }).click();
   await expect(page).toHaveURL(/\/myboards$/);
-  const response = await page.request.post('/api/boards', {
+  const response = await boardPost(page, '/api/boards', {
     data: {
       board_name: 'Ретро команды',
       columns: ['0', '1', '2'],

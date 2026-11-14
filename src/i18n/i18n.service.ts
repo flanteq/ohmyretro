@@ -1,46 +1,3 @@
-/*import * as fs from 'fs';
-import * as path from 'path';
-import { Injectable } from '@nestjs/common';
-
-export type LanguageMeta = {
-  code: string;
-  name: string;
-  flag: string; // emoji или код
-};
-
-@Injectable()
-export class I18nService {
-  private translations = new Map<string, Record<string, string>>();
-
-  private languages: LanguageMeta[] = [
-    { code: 'en', name: 'English', flag: '🇬🇧' },
-    { code: 'ru', name: 'Русский', flag: '🇷🇺' }
-  ];
-
-  constructor() {
-    const dir = path.join(process.cwd(), 'src/i18n/lang');
-
-    for (const file of fs.readdirSync(dir)) {
-      if (!file.endsWith('.json')) continue;
-
-      const lang = path.basename(file, '.json');
-      const content = JSON.parse(
-        fs.readFileSync(path.join(dir, file), 'utf8')
-      );
-
-      this.translations.set(lang, content);
-    }
-  }
-
-  getLanguages(): LanguageMeta[] {
-    return this.languages;
-  }
-
-  getTranslations(lang: string) {
-    return this.translations.get(lang) || this.translations.get('en')!;
-  }
-}*/
-
 import * as fs from 'fs';
 import * as path from 'path';
 import { Injectable } from '@nestjs/common';
@@ -51,7 +8,9 @@ export type LanguageMeta = {
   flag: string;
 };
 
-type TranslationTree = Record<string, any>;
+export interface TranslationTree {
+  [key: string]: string | TranslationTree;
+}
 
 @Injectable()
 export class I18nService {
@@ -60,7 +19,7 @@ export class I18nService {
 
   private languages: LanguageMeta[] = [
     { code: 'en', name: 'English', flag: '🇬🇧' },
-    { code: 'ru', name: 'Русский', flag: '🇷🇺' }
+    { code: 'ru', name: 'Русский', flag: '🇷🇺' },
   ];
 
   constructor() {
@@ -69,7 +28,7 @@ export class I18nService {
 
     // Loading base lang pack
     const baseFile = files.find(
-      (f) => path.basename(f, '.json') === this.baseLanguage
+      (f) => path.basename(f, '.json') === this.baseLanguage,
     );
 
     if (!baseFile) {
@@ -77,8 +36,8 @@ export class I18nService {
     }
 
     const baseTranslations = JSON.parse(
-      fs.readFileSync(path.join(dir, baseFile), 'utf8')
-    );
+      fs.readFileSync(path.join(dir, baseFile), 'utf8'),
+    ) as TranslationTree;
 
     this.translations.set(this.baseLanguage, baseTranslations);
 
@@ -87,12 +46,9 @@ export class I18nService {
       const lang = path.basename(file, '.json');
       if (lang === this.baseLanguage) continue;
       const content = JSON.parse(
-        fs.readFileSync(path.join(dir, file), 'utf8')
-      );
-      const merged = this.deepMerge(
-        structuredClone(baseTranslations),
-        content
-      );
+        fs.readFileSync(path.join(dir, file), 'utf8'),
+      ) as TranslationTree;
+      const merged = this.deepMerge(structuredClone(baseTranslations), content);
       this.translations.set(lang, merged);
     }
   }
@@ -103,22 +59,25 @@ export class I18nService {
 
   getTranslations(lang: string): TranslationTree {
     return (
-      this.translations.get(lang) ||
-      this.translations.get(this.baseLanguage)!
+      this.translations.get(lang) || this.translations.get(this.baseLanguage)!
     );
   }
 
   // For future improvements
-  translate(lang: string, key: string): string {
+  translate(lang: string, key: string): string | TranslationTree {
     const dict = this.getTranslations(lang);
-    const result = key.split('.').reduce((obj, part) => obj?.[part], dict);
+    const result = key
+      .split('.')
+      .reduce<
+        string | TranslationTree | undefined
+      >((obj, part) => (typeof obj === 'object' ? obj?.[part] : undefined), dict);
     return result ?? key;
   }
 
   // Deep merge withfallback to base
   private deepMerge(
     base: TranslationTree,
-    override: TranslationTree
+    override: TranslationTree,
   ): TranslationTree {
     for (const key in override) {
       if (
@@ -129,7 +88,7 @@ export class I18nService {
         if (!base[key]) {
           base[key] = {};
         }
-        base[key] = this.deepMerge(base[key], override[key]);
+        base[key] = this.deepMerge(base[key] as TranslationTree, override[key]);
       } else {
         base[key] = override[key];
       }

@@ -1,7 +1,13 @@
 <script setup>
-import { ref, onMounted } from 'vue';
-import { api } from '../lib/api';
-import { session, report } from '../lib/session';
+import { ref, onMounted, onBeforeUnmount } from 'vue';
+import { api, createBoardApiScope } from '../lib/api';
+import { boardCommandApplied, boardCommandError } from '../lib/board-command';
+import {
+  session,
+  report,
+  captureSession,
+  isSessionCurrent,
+} from '../lib/session';
 import { t, formatDate } from '../lib/i18n';
 import Icon from '../components/Icon.vue';
 import CreateBoard from '../components/CreateBoard.vue';
@@ -13,6 +19,15 @@ const groups = ref([]),
   creating = ref(false),
   actionId = ref(null);
 const pages = { owner: 1, participant: 1 };
+const actorId = session.user.id;
+const actorSession = captureSession();
+let disposed = false;
+const isCurrent = () => !disposed && isSessionCurrent(actorSession);
+const mutate = createBoardApiScope(actorId, isCurrent);
+onBeforeUnmount(() => mutate.dispose());
+onBeforeUnmount(() => {
+  disposed = true;
+});
 async function load(group, page) {
   if (group) pages[group] = page;
   loading.value = true;
@@ -21,8 +36,9 @@ async function load(group, page) {
     const result = await api(
       `/api/boards/my?ownerPage=${pages.owner}&participantPage=${pages.participant}`,
     );
-    groups.value = result.columns;
+    if (isCurrent()) groups.value = result.columns;
   } catch (error) {
+    if (!isCurrent()) return;
     failed.value = true;
     report(error);
   } finally {
@@ -54,9 +70,18 @@ async function action(board, kind) {
     return;
   actionId.value = board.id;
   try {
-    await api(`/api/boards/${board.id}${kind === 'delete' ? '' : `/${kind}`}`, {
-      method: kind === 'delete' ? 'DELETE' : 'POST',
-    });
+    const outcome = await mutate(
+      `/api/boards/${board.id}${kind === 'delete' ? '' : `/${kind}`}`,
+      {
+        boardId: board.id,
+        operation: `board:${kind}`,
+        method: kind === 'delete' ? 'DELETE' : 'POST',
+      },
+    );
+    if (!boardCommandApplied(outcome)) {
+      if (outcome.status !== 'cancelled') report(boardCommandError(outcome));
+      return;
+    }
     await load();
   } catch (error) {
     report(error);

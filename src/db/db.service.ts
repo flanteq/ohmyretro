@@ -5,10 +5,10 @@ import {
   Logger,
   OnApplicationShutdown,
 } from '@nestjs/common';
-import type { PoolConfig } from 'pg';
+import type { PoolConfig, QueryConfig } from 'pg';
 import { OwnedPool } from './owned-pool';
 
-const { databaseConfig } = require('../../scripts/pg-client.cjs');
+import { databaseConfig } from '../../scripts/pg-client.cjs';
 
 export const DB_OPTIONS = Symbol('DB_OPTIONS');
 
@@ -36,7 +36,7 @@ export class DbService
 
   constructor(@Inject(DB_OPTIONS) options: PoolConfig) {
     this.pool = new OwnedPool(options);
-    this.pool.on('error', (error: any) => {
+    this.pool.on('error', (error: Error & { code?: string }) => {
       const code = /^[A-Z0-9_]{1,32}$/.test(error?.code ?? '')
         ? error.code
         : 'CONNECTION_ERROR';
@@ -48,7 +48,9 @@ export class DbService
     if (this.stopping) return false;
     if (!this.probe) {
       this.probe = this.pool
-        .query({ text: 'SELECT 1', query_timeout: 1000 } as any)
+        .query({ text: 'SELECT 1', query_timeout: 1000 } as QueryConfig & {
+          query_timeout: number;
+        })
         .then(
           () => true,
           () => false,

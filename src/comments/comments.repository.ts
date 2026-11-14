@@ -1,3 +1,4 @@
+import type { CommentRow } from './comments.types';
 import { Injectable, Inject } from '@nestjs/common';
 import { Pool, PoolClient } from 'pg';
 import { randomUUID } from 'node:crypto';
@@ -10,10 +11,12 @@ export class CommentsRepository {
   async createComment(
     author: AuthUser,
     cardId: string,
-    text: string, client?: PoolClient) {
+    text: string,
+    client?: PoolClient,
+  ) {
     const id = randomUUID();
 
-    const { rows } = await (client ?? this.pool).query(
+    const { rows } = await (client ?? this.pool).query<CommentRow>(
       `
       INSERT INTO card_comments (id, card_id, author_id, text)
       VALUES ($1, $2, $3, $4)
@@ -25,10 +28,8 @@ export class CommentsRepository {
     return rows[0];
   }
 
-  async deleteComment(
-    cardId: string,
-    commentId: string, client?: PoolClient) {
-    const { rows } = await (client ?? this.pool).query(
+  async deleteComment(cardId: string, commentId: string, client?: PoolClient) {
+    const { rows } = await (client ?? this.pool).query<CommentRow>(
       `
       DELETE FROM card_comments
       WHERE id = $1
@@ -40,10 +41,8 @@ export class CommentsRepository {
     return rows[0];
   }
 
-  async getCommentById(
-    cardId: string,
-    commentId: string, client?: PoolClient) {
-    const { rows } = await (client ?? this.pool).query(
+  async getCommentById(cardId: string, commentId: string, client?: PoolClient) {
+    const { rows } = await (client ?? this.pool).query<CommentRow>(
       `
       SELECT *
       FROM card_comments
@@ -56,9 +55,8 @@ export class CommentsRepository {
     return rows[0];
   }
 
-  async getCommentsByBoard(
-    boardId: string, client?: PoolClient) {
-    const { rows } = await (client ?? this.pool).query(
+  async getCommentsByBoard(boardId: string, client?: PoolClient) {
+    const { rows } = await (client ?? this.pool).query<CommentRow>(
       `
       SELECT cc.*
       FROM card_comments cc
@@ -67,7 +65,7 @@ export class CommentsRepository {
       WHERE col.board_id = $1
       ORDER BY cc.created_at;
       `,
-      [boardId]
+      [boardId],
     );
     return rows;
   }

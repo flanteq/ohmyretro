@@ -1,5 +1,6 @@
 import { AppService } from './app.service';
-import { AuthContextMiddleware, AuthRedirectMiddleware } from './auth/auth.middleware';
+import { AuthContextMiddleware } from './auth/auth.middleware';
+import { SecurityModule } from './auth/security.module';
 import { AuthModule } from './auth/auth.module';
 import { BoardsModule } from './boards/boards.module';
 import { ConfigModule } from '@nestjs/config';
@@ -17,26 +18,18 @@ import { I18nService } from './i18n/i18n.service';
       envFilePath: '.env',
     }),
     DbModule,
+    SecurityModule,
     BoardsModule,
     AuthModule,
     ScheduleModule.forRoot(),
   ],
-  controllers: [
-    FrontendController
-  ],
-  providers: [
-    AppService,
-    I18nService
-  ],
+  controllers: [FrontendController],
+  providers: [AppService, I18nService],
 })
-
 export class AppModule implements NestModule {
-  constructor(
-    private readonly i18n: I18nService
-  ) {};
+  constructor(private readonly i18n: I18nService) {}
 
   configure(consumer: MiddlewareConsumer) {
     consumer.apply(cookieParser(), AuthContextMiddleware).forRoutes('*');
-    consumer.apply(AuthRedirectMiddleware).forRoutes('api/auth');
   }
 }

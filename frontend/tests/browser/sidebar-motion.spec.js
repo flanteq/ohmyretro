@@ -1,3 +1,4 @@
+import { boardPost } from './board-api';
 import { test, expect } from '@playwright/test';
 
 async function openBoard(page) {
@@ -5,7 +6,7 @@ async function openBoard(page) {
   await page.getByPlaceholder('Ваше имя').fill('Sidebar owner');
   await page.getByRole('button', { name: 'Продолжить как гость' }).click();
   await expect(page).toHaveURL(/\/myboards$/);
-  const response = await page.request.post('/api/boards', {
+  const response = await boardPost(page, '/api/boards', {
     data: {
       board_name: 'Sidebar transitions',
       columns: ['0', '1', '2'],

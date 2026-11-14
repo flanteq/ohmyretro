@@ -1,3 +1,4 @@
+import { boardPost, guestLoginRequest } from './board-api';
 import { test, expect } from '@playwright/test';
 
 const rgb = (hex) =>
@@ -20,13 +21,11 @@ function contrast(a, b) {
   return (values[0] + 0.05) / (values[1] + 0.05);
 }
 async function login(page) {
-  const response = await page.request.post('/api/auth/guest', {
-    data: { username: 'Column discussion owner' },
-  });
+  const response = await guestLoginRequest(page, 'Column discussion owner');
   expect(response.ok()).toBe(true);
 }
 async function openBoard(page, presets) {
-  const response = await page.request.post('/api/boards', {
+  const response = await boardPost(page, '/api/boards', {
     data: {
       board_name: 'Column footer and nested discussion',
       columns: presets.map((_, index) => String(index)),
@@ -362,7 +361,7 @@ test('grouped child comments omit form spacing while keeping independent folds, 
     '0s',
   );
   // The same spacing rule follows actual form availability for a root in a non-commenting phase.
-  const close = await page.request.post(`/api/boards/${boardId}/close`);
+  const close = await boardPost(page, `/api/boards/${boardId}/close`);
   expect(close.ok()).toBe(true);
   await expect(page.locator('.phase-label')).toHaveText('Ретро завершено');
   await expect(rootInput).toHaveCount(0);

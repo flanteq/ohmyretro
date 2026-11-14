@@ -1,3 +1,4 @@
+import { boardPost, guestLoginRequest } from './board-api';
 import { test, expect } from '@playwright/test';
 
 const editorName = 'R1 moderator editor';
@@ -37,15 +38,16 @@ function observeWire(page) {
       const packet = value.match(/^42(\d*)(\[.*)$/s);
       if (!packet) return;
       const [event, payload] = JSON.parse(packet[2]);
-      wire.events.push({ connection, event, payload });
+      if (event === 'board:event') {
+        for (const change of payload.changes)
+          wire.events.push({ connection, ...change });
+      } else wire.events.push({ connection, event, payload });
     });
   });
   return wire;
 }
 async function login(page, name) {
-  const response = await page.request.post('/api/auth/guest', {
-    data: { username: name },
-  });
+  const response = await guestLoginRequest(page, name);
   expect(response.ok()).toBe(true);
 }
 async function join(page, url) {
@@ -99,7 +101,7 @@ async function expectRole(wire, userId, role) {
 async function fixture(owner, browser) {
   await owner.setViewportSize({ width: 1440, height: 1000 });
   await login(owner, 'R1 lease owner');
-  const response = await owner.request.post('/api/boards', {
+  const response = await boardPost(owner, '/api/boards', {
     data: {
       board_name: 'R1 demotion leases',
       columns: ['0', '1'],

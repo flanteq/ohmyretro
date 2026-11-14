@@ -59,6 +59,20 @@ export class CardEditLocks {
       .filter((lease) => lease.boardId === boardId)
       .map((lease) => this.public(lease));
   }
+  own(boardId: string, socketId: string) {
+    const lease = [...this.leases.values()].find(
+      (lease) =>
+        lease.boardId === boardId &&
+        lease.socketId === socketId &&
+        lease.expiresAt > Date.now(),
+    );
+    return lease ? { cardId: lease.cardId, editId: lease.editId } : null;
+  }
+  refs(boardId: string) {
+    return [...this.leases.values()]
+      .filter((lease) => lease.boardId === boardId)
+      .map(({ cardId, editId, socketId }) => ({ cardId, editId, socketId }));
+  }
   private schedule(lease: Lease) {
     clearTimeout(lease.timer);
     lease.expiresAt = Date.now() + CARD_EDIT_TTL;
@@ -127,11 +141,15 @@ export class CardEditLocks {
       return;
     clearTimeout(lease.timer);
     this.leases.delete(this.key(lease.boardId, lease.cardId));
-    this.emit(lease.boardId, {
-      cardId: lease.cardId,
-      editId: lease.editId,
-      released: true,
-    });
+    try {
+      this.emit(lease.boardId, {
+        cardId: lease.cardId,
+        editId: lease.editId,
+        released: true,
+      });
+    } catch {
+      /* Publication cannot interrupt lease cleanup. */
+    }
   }
   releaseSocket(socketId: string) {
     for (const lease of this.leases.values())
@@ -146,7 +164,11 @@ export class CardEditLocks {
   }
   invalidateExcept(boardId: string, userId: string, keep: Set<string>) {
     for (const lease of this.leases.values())
-      if (lease.boardId === boardId && lease.userId === userId && !keep.has(lease.cardId))
+      if (
+        lease.boardId === boardId &&
+        lease.userId === userId &&
+        !keep.has(lease.cardId)
+      )
         this.release(lease);
   }
   destroy() {

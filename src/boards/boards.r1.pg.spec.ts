@@ -1,3 +1,5 @@
+import type { AuthUserExtended } from '../auth/auth.context';
+import { editInternals, FixtureSocket } from '../../test/test-types';
 import { randomUUID } from 'node:crypto';
 import { CardsRepository } from '../cards/cards.repository';
 import {
@@ -9,14 +11,19 @@ import {
 
 r1Describe('R1 PostgreSQL operations and constraints', () => {
   let f: Awaited<ReturnType<typeof r1Fixture>>;
-  let owner: any;
+  let owner: AuthUserExtended;
   let board: { id: string; columns: string[] };
-  let client: any;
-  let log: jest.SpyInstance;
+  let client: FixtureSocket;
 
   const rows = async () =>
     (
-      await f.observer.query(
+      await f.observer.query<{
+        id: string;
+        column_id: string;
+        parent_id: string | null;
+        author_id: string;
+        text: string;
+      }>(
         'SELECT id,column_id,parent_id,text,author_id FROM column_cards ORDER BY id',
       )
     ).rows;
@@ -52,9 +59,14 @@ r1Describe('R1 PostgreSQL operations and constraints', () => {
     f = await r1Fixture();
   }, 30000);
   beforeEach(async () => {
-    log = jest.spyOn(console, 'log').mockImplementation(() => {});
-    await f.pool.query('DELETE FROM boards');
-    await f.pool.query('DELETE FROM users');
+    jest.spyOn(console, 'log').mockImplementation(() => {});
+    await f.pool.query<Record<string, unknown>>(
+      'DELETE FROM board_command_receipts',
+    );
+    await f.pool.query<Record<string, unknown>>('DELETE FROM boards');
+    await f.pool.query<Record<string, unknown>>(
+      'DELETE FROM auth_sessions; DELETE FROM users',
+    );
     owner = await f.user();
     board = await f.board(owner);
     client = f.socket(owner, board.id);
@@ -70,7 +82,7 @@ r1Describe('R1 PostgreSQL operations and constraints', () => {
 
   it('atomically detaches children without deleting their votes or comments', async () => {
     const { parent, child } = await tree();
-    await f.pool.query(
+    await f.pool.query<Record<string, unknown>>(
       'INSERT INTO card_likes(card_id,author_id) VALUES($1,$2)',
       [child.id, owner.sub],
     );
@@ -80,7 +92,7 @@ r1Describe('R1 PostgreSQL operations and constraints', () => {
         { boardId: board.id, cardId: parent.id },
         client,
       ),
-    ).resolves.toEqual({ ok: true });
+    ).resolves.toMatchObject({ ok: true });
     expect(await rows()).toEqual([
       expect.objectContaining({ id: child.id, parent_id: null }),
     ]);
@@ -115,7 +127,7 @@ r1Describe('R1 PostgreSQL operations and constraints', () => {
     );
     const published = f.events
       .filter((e) => e.event === 'event:card:group')
-      .at(-1)!.payload;
+      .at(-1)!.payload as { extraData: { toParent: { children: string } } };
     expect(Number(published.extraData.toParent.children)).toBe(2);
     f.events.length = 0;
     await group(child.id, target.id, board.columns[1], board.columns[1]);
@@ -130,20 +142,43 @@ r1Describe('R1 PostgreSQL operations and constraints', () => {
       const before = await rows();
       const db = await f.pool.connect();
       try {
-        await db.query(
+        await db.query<Record<string, unknown>>(
           `CREATE FUNCTION r1_test_fail() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'R1 injected fault'; END $$`,
         );
         const operation = stage === 'delete' ? 'DELETE' : 'UPDATE';
         const targetId = stage === 'move' ? child.id : parent.id;
         if (stage === 'commit')
-          await db.query(
+          await db.query<Record<string, unknown>>(
             `CREATE CONSTRAINT TRIGGER r1_test_failure AFTER UPDATE ON column_cards DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION r1_test_fail()`,
           );
         else
-          await db.query(
+          await db.query<Record<string, unknown>>(
             `CREATE TRIGGER r1_test_failure AFTER ${operation} ON column_cards FOR EACH ROW WHEN (${operation === 'DELETE' ? 'OLD' : 'NEW'}.id='${targetId}'::uuid) EXECUTE FUNCTION r1_test_fail()`,
           );
         f.events.length = 0;
+        let native: unknown;
+        const transaction = f.boards.transaction.bind(
+          f.boards,
+        ) as typeof f.boards.transaction;
+        jest.spyOn(f.boards, 'transaction').mockImplementation(async (work) => {
+          try {
+            return await transaction(work);
+          } catch (error) {
+            native = error;
+            throw error;
+          }
+        });
+        const beforeMarker = (
+          await f.pool.query<{ commit_revision: string }>(
+            'SELECT commit_revision FROM boards WHERE id=$1',
+            [board.id],
+          )
+        ).rows[0].commit_revision;
+        const beforeReceipts = (
+          await f.pool.query<{ n: number }>(
+            'SELECT count(*)::int AS n FROM board_command_receipts',
+          )
+        ).rows[0].n;
         const pending =
           stage === 'delete'
             ? f.gateway.handleDeleteCard(
@@ -162,14 +197,35 @@ r1Describe('R1 PostgreSQL operations and constraints', () => {
                   client,
                 )
               : group(parent.id, target.id, board.columns[0], board.columns[1]);
-        await expect(pending).rejects.toThrow('R1 injected fault');
+        await expect(pending).rejects.toThrow('SERVER_ERROR');
+        expect(native).toMatchObject({
+          code: 'P0001',
+          message: 'R1 injected fault',
+        });
+        expect(
+          (
+            await f.pool.query<{ commit_revision: string }>(
+              'SELECT commit_revision FROM boards WHERE id=$1',
+              [board.id],
+            )
+          ).rows[0].commit_revision,
+        ).toBe(beforeMarker);
+        expect(
+          (
+            await f.pool.query<{ n: number }>(
+              'SELECT count(*)::int AS n FROM board_command_receipts',
+            )
+          ).rows[0].n,
+        ).toBe(beforeReceipts);
         expect(await rows()).toEqual(before);
         expect(f.events).toEqual([]);
       } finally {
-        await db.query(
+        await db.query<Record<string, unknown>>(
           'DROP TRIGGER IF EXISTS r1_test_failure ON column_cards',
         );
-        await db.query('DROP FUNCTION IF EXISTS r1_test_fail()');
+        await db.query<Record<string, unknown>>(
+          'DROP FUNCTION IF EXISTS r1_test_fail()',
+        );
         db.release();
       }
       await expect(
@@ -177,14 +233,16 @@ r1Describe('R1 PostgreSQL operations and constraints', () => {
           { boardId: board.id, cardId: parent.id },
           client,
         ),
-      ).resolves.toEqual({ ok: true });
+      ).resolves.toMatchObject({ ok: true });
     },
   );
 
   it('rolls back a failure while hydrating the surviving parent on the same client', async () => {
     const { parent, child } = await tree();
     const before = await rows();
-    const original = f.cards.getCardById.bind(f.cards);
+    const original = f.cards.getCardById.bind(
+      f.cards,
+    ) as typeof f.cards.getCardById;
     jest
       .spyOn(f.cards, 'getCardById')
       .mockImplementation(async (id, cardId, db) => {
@@ -192,7 +250,7 @@ r1Describe('R1 PostgreSQL operations and constraints', () => {
         if (cardId === parent.id) {
           expect(db).toBeDefined();
           expect(Number(result.children)).toBe(0);
-          await db!.query('SELECT 1/0');
+          await db!.query<Record<string, unknown>>('SELECT 1/0');
         }
         return result;
       });
@@ -210,23 +268,29 @@ r1Describe('R1 PostgreSQL operations and constraints', () => {
     'does not commit saved text when %s happens after the SQL update',
     async (reason) => {
       const item = await card('original');
-      const started: any = await f.gateway.handleEditStart(
+      const started = await f.gateway.handleEditStart(
         { boardId: board.id, cardId: item.id },
         client,
       );
+      if (!started.ok || !started.edit)
+        throw new Error('START did not grant an edit');
       expect(started.ok).toBe(true);
-      const write = f.cards.editCard.bind(f.cards);
-      jest.spyOn(f.cards, 'editCard').mockImplementation(async (...args) => {
-        const result = await write(...args);
-        if (reason === 'disconnect') {
-          client.connected = false;
-          f.gateway.handleDisconnect(client);
-        } else
-          (f.coordinator.edits as any).leases.get(
-            `${board.id}:${item.id}`,
-          ).expiresAt = Date.now() - 1;
-        return result;
-      });
+      const write = f.cards.editCard.bind(f.cards) as typeof f.cards.editCard;
+      let wrote = false;
+      const editSpy = jest
+        .spyOn(f.cards, 'editCard')
+        .mockImplementation(async (...args) => {
+          const result = await write(...args);
+          wrote = true;
+          if (reason === 'disconnect') {
+            client.connected = false;
+            f.gateway.handleDisconnect(client);
+          } else
+            editInternals(f.coordinator.edits).leases.get(
+              `${board.id}:${item.id}`,
+            )!.expiresAt = Date.now() - 1;
+          return result;
+        });
       f.events.length = 0;
       const result = await f.gateway.handleEditSave(
         {
@@ -242,6 +306,8 @@ r1Describe('R1 PostgreSQL operations and constraints', () => {
         'original',
       );
       expect(f.events.some((e) => e.event === 'event:card:update')).toBe(false);
+      expect(editSpy).toHaveBeenCalledTimes(1);
+      expect(wrote).toBe(true);
     },
   );
 
@@ -251,10 +317,11 @@ r1Describe('R1 PostgreSQL operations and constraints', () => {
     await f.boards.changePhase(board.id, 'voting');
     await f.boards.setLikesLimit(board.id, 1);
     const blocker = await f.pool.connect();
-    await blocker.query('BEGIN');
-    await blocker.query('SELECT id FROM boards WHERE id=$1 FOR UPDATE', [
-      board.id,
-    ]);
+    await blocker.query<Record<string, unknown>>('BEGIN');
+    await blocker.query<{ id: string }>(
+      'SELECT id FROM boards WHERE id=$1 FOR UPDATE',
+      [board.id],
+    );
     const other = new CardsRepository(f.pool);
     const pending = Promise.allSettled([
       f.cardsRepo.toggleLike(owner, one.id),
@@ -263,16 +330,17 @@ r1Describe('R1 PostgreSQL operations and constraints', () => {
     try {
       const end = Date.now() + 5000;
       while (true) {
-        const locked = await f.observer
-          .query(`SELECT count(*)::int AS n FROM pg_stat_activity WHERE datname=current_database()
-          AND wait_event_type='Lock' AND query LIKE 'SELECT id, max_likes FROM boards%'`);
+        const locked = await f.observer.query<{
+          n: number;
+        }>(`SELECT count(*)::int AS n FROM pg_stat_activity WHERE datname=current_database()
+          AND wait_event_type='Lock' AND query LIKE 'SELECT id%FROM boards%FOR UPDATE%'`);
         if (locked.rows[0].n >= 2) break;
         if (Date.now() > end)
           throw new Error('Both vote writers did not reach the board lock');
         await new Promise((resolve) => setTimeout(resolve, 10));
       }
     } finally {
-      await blocker.query('COMMIT');
+      await blocker.query<Record<string, unknown>>('COMMIT');
       blocker.release();
     }
     const outcomes = await pending;
@@ -281,14 +349,16 @@ r1Describe('R1 PostgreSQL operations and constraints', () => {
     );
     expect(outcomes.filter((row) => row.status === 'rejected')).toEqual([
       expect.objectContaining({
-        reason: expect.objectContaining({ message: 'LIKE_LIMIT_REACHED' }),
+        reason: expect.objectContaining({
+          message: 'LIKE_LIMIT_REACHED',
+        }) as unknown,
       }),
     ]);
     expect(
       Number((await f.boards.getUserLikesCount(board.id, owner)).count),
     ).toBe(1);
     await f.boards.setLikesLimit(board.id, 0);
-    const liked = await f.pool.query(
+    const liked = await f.pool.query<{ card_id: string }>(
       'SELECT card_id FROM card_likes WHERE author_id=$1',
       [owner.sub],
     );
@@ -301,30 +371,30 @@ r1Describe('R1 PostgreSQL operations and constraints', () => {
     const third = await card('third');
     await expect(
       f.gateway.handleToggleLike(
-        { boardId: board.id, cardId: third.id },
+        { boardId: board.id, cardId: third.id, liked: true },
         client,
       ),
     ).rejects.toThrow('LIKE_LIMIT_REACHED');
     await f.gateway.handleToggleLike(
-      { boardId: board.id, cardId: one.id },
+      { boardId: board.id, cardId: one.id, liked: false },
       client,
     );
     await expect(
       f.gateway.handleToggleLike(
-        { boardId: board.id, cardId: third.id },
+        { boardId: board.id, cardId: third.id, liked: true },
         client,
       ),
     ).rejects.toThrow('LIKE_LIMIT_REACHED');
     await f.gateway.handleToggleLike(
-      { boardId: board.id, cardId: two.id },
+      { boardId: board.id, cardId: two.id, liked: false },
       client,
     );
     await expect(
       f.gateway.handleToggleLike(
-        { boardId: board.id, cardId: third.id },
+        { boardId: board.id, cardId: third.id, liked: true },
         client,
       ),
-    ).resolves.toEqual({ ok: true });
+    ).resolves.toMatchObject({ ok: true });
   }, 20000);
 
   it.each(['phase', 'role', 'author'])(
@@ -334,31 +404,33 @@ r1Describe('R1 PostgreSQL operations and constraints', () => {
       const item = await card('mine', board.columns[0], participant);
       const actor = f.socket(participant, board.id);
       const db = await f.pool.connect();
-      await db.query('BEGIN');
-      await db.query('SELECT id FROM boards WHERE id=$1 FOR UPDATE', [
-        board.id,
-      ]);
+      await db.query<Record<string, unknown>>('BEGIN');
+      await db.query<{ id: string }>(
+        'SELECT id FROM boards WHERE id=$1 FOR UPDATE',
+        [board.id],
+      );
       const pending = f.gateway.handleDeleteCard(
         { boardId: board.id, cardId: item.id },
         actor,
       );
       try {
         if (change === 'phase')
-          await db.query("UPDATE boards SET phase='closed' WHERE id=$1", [
-            board.id,
-          ]);
+          await db.query<Record<string, unknown>>(
+            "UPDATE boards SET phase='closed' WHERE id=$1",
+            [board.id],
+          );
         if (change === 'role')
-          await db.query(
+          await db.query<Record<string, unknown>>(
             "INSERT INTO board_members(board_id,user_id,role) VALUES($1,$2,'readonly')",
             [board.id, participant.sub],
           );
         if (change === 'author')
-          await db.query('UPDATE column_cards SET author_id=$2 WHERE id=$1', [
-            item.id,
-            owner.sub,
-          ]);
+          await db.query<Record<string, unknown>>(
+            'UPDATE column_cards SET author_id=$2 WHERE id=$1',
+            [item.id, owner.sub],
+          );
       } finally {
-        await db.query('COMMIT');
+        await db.query<Record<string, unknown>>('COMMIT');
         db.release();
       }
       await expect(pending).rejects.toThrow();
@@ -373,13 +445,16 @@ r1Describe('R1 PostgreSQL operations and constraints', () => {
     const own = await card('own', board.columns[0], moderator);
     const foreign = await card('foreign');
     const mod = f.socket(moderator, board.id);
-    const started: any = await f.gateway.handleEditStart(
+    const started = await f.gateway.handleEditStart(
       { boardId: board.id, cardId: own.id },
       mod,
     );
-    const before = (f.coordinator.edits as any).leases.get(
+    if (!started.ok || !started.edit)
+      throw new Error('START did not grant an edit');
+    const before = editInternals(f.coordinator.edits).leases.get(
       `${board.id}:${own.id}`,
     );
+    if (!before) throw new Error('Expected a live lease before demotion');
     const expiry = before.expiresAt;
     const editId = before.editId;
     const socketId = before.socketId;
@@ -387,9 +462,10 @@ r1Describe('R1 PostgreSQL operations and constraints', () => {
       { boardId: board.id, userId: moderator.sub, role: 'participant' },
       client,
     );
-    const preserved = (f.coordinator.edits as any).leases.get(
+    const preserved = editInternals(f.coordinator.edits).leases.get(
       `${board.id}:${own.id}`,
     );
+    if (!preserved) throw new Error('Own lease was removed by demotion');
     expect({
       id: preserved.editId,
       socket: preserved.socketId,
@@ -406,11 +482,15 @@ r1Describe('R1 PostgreSQL operations and constraints', () => {
         },
         mod,
       ),
-    ).resolves.toEqual({ ok: true });
-    expect(f.events.map((event) => event.event)).toEqual([
-      'event:card:update',
-      'event:card:editing',
-    ]);
+    ).resolves.toMatchObject({ ok: true });
+    const recipients = new Set(f.events.map((event) => event.socketId));
+    expect(recipients.size).toBe(2);
+    for (const recipient of recipients)
+      expect(
+        f.events
+          .filter((event) => event.socketId === recipient)
+          .map((event) => event.event),
+      ).toEqual(['event:card:update', 'event:card:editing']);
     expect(f.events[1].payload).toMatchObject({
       editId: started.edit.editId,
       released: true,
@@ -419,10 +499,12 @@ r1Describe('R1 PostgreSQL operations and constraints', () => {
       { boardId: board.id, userId: moderator.sub, role: 'moderator' },
       client,
     );
-    const editing: any = await f.gateway.handleEditStart(
+    const editing = await f.gateway.handleEditStart(
       { boardId: board.id, cardId: foreign.id },
       mod,
     );
+    if (!editing.ok || !editing.edit)
+      throw new Error('START did not grant an edit');
     expect(editing.ok).toBe(true);
     await f.gateway.handleUserToggleModerator(
       { boardId: board.id, userId: moderator.sub, role: 'participant' },
@@ -452,23 +534,28 @@ r1Describe('R1 PostgreSQL operations and constraints', () => {
     await f.boards.roleSet(board.id, moderator.sub, 'moderator', 'public');
     const own = await card('own', board.columns[0], moderator);
     const mod = f.socket(moderator, board.id);
-    const started: any = await f.gateway.handleEditStart(
+    const started = await f.gateway.handleEditStart(
       { boardId: board.id, cardId: own.id },
       mod,
     );
+    if (!started.ok || !started.edit)
+      throw new Error('START did not grant an edit');
     expect(started.ok).toBe(true);
     expect(
       Number(
         (
-          await f.observer.query(
+          await f.observer.query<{ n: string }>(
             "SELECT count(*) AS n FROM pg_stat_activity WHERE datname=current_database() AND state='idle in transaction'",
           )
         ).rows[0].n,
       ),
     ).toBe(0);
     const db = await f.pool.connect();
-    await db.query('BEGIN');
-    await db.query('SELECT id FROM boards WHERE id=$1 FOR UPDATE', [board.id]);
+    await db.query<Record<string, unknown>>('BEGIN');
+    await db.query<{ id: string }>(
+      'SELECT id FROM boards WHERE id=$1 FOR UPDATE',
+      [board.id],
+    );
     const demoting = f.gateway.handleUserToggleModerator(
       { boardId: board.id, userId: moderator.sub, role: 'participant' },
       client,
@@ -482,10 +569,10 @@ r1Describe('R1 PostgreSQL operations and constraints', () => {
       },
       mod,
     );
-    await db.query('COMMIT');
+    await db.query<Record<string, unknown>>('COMMIT');
     db.release();
     await demoting;
-    await expect(saving).resolves.toEqual({ ok: true });
+    await expect(saving).resolves.toMatchObject({ ok: true });
     expect((await f.cards.getCardById(board.id, own.id)).text).toBe(
       'queued own',
     );
@@ -504,14 +591,18 @@ r1Describe('R1 PostgreSQL operations and constraints', () => {
     const participant = await f.user();
     const item = await card('original own', board.columns[0], participant);
     const actor = f.socket(participant, board.id);
-    const editing: any = await f.gateway.handleEditStart(
+    const editing = await f.gateway.handleEditStart(
       { boardId: board.id, cardId: item.id },
       actor,
     );
+    if (!editing.ok || !editing.edit)
+      throw new Error('START did not grant an edit');
     expect(editing.ok).toBe(true);
     const checked = gate();
     const proceed = gate();
-    const validate = f.permission.assertCan.bind(f.permission);
+    const validate = f.permission.assertCan.bind(
+      f.permission,
+    ) as typeof f.permission.assertCan;
     jest
       .spyOn(f.permission, 'assertCan')
       .mockImplementation(async (...args) => {
@@ -533,10 +624,9 @@ r1Describe('R1 PostgreSQL operations and constraints', () => {
     await checked.wait;
     let changed = false;
     const transfer = f.observer
-      .query('UPDATE column_cards SET author_id=$2 WHERE id=$1', [
-        item.id,
-        owner.sub,
-      ])
+      .query<
+        Record<string, unknown>
+      >('UPDATE column_cards SET author_id=$2 WHERE id=$1', [item.id, owner.sub])
       .then(() => {
         changed = true;
       });
@@ -544,7 +634,7 @@ r1Describe('R1 PostgreSQL operations and constraints', () => {
     try {
       const deadline = Date.now() + 5000;
       while (true) {
-        const blocked = await f.pool.query(
+        const blocked = await f.pool.query<{ n: string }>(
           "SELECT count(*) AS n FROM pg_stat_activity WHERE datname=current_database() AND wait_event_type='Lock' AND query LIKE 'UPDATE column_cards SET author_id=%'",
         );
         if (Number(blocked.rows[0].n) > 0) break;
@@ -558,7 +648,7 @@ r1Describe('R1 PostgreSQL operations and constraints', () => {
       await saving;
       await transfer;
     }
-    expect(await saving).toEqual({ ok: true });
+    expect(await saving).toMatchObject({ ok: true });
     const final = await f.cards.getCardById(board.id, item.id);
     expect(final).toMatchObject({
       author: owner.sub,
@@ -585,65 +675,75 @@ r1Describe('R1 PostgreSQL operations and constraints', () => {
         old.columns[0],
         'child',
       );
-      await legacy.pool.query(
+      await legacy.pool.query<Record<string, unknown>>(
         'UPDATE column_cards SET parent_id=$2 WHERE id=$1',
         [child.id, root.id],
       );
-      const snapshot = await legacy.pool.query(
+      const snapshot = await legacy.pool.query<Record<string, unknown>>(
         'SELECT * FROM column_cards ORDER BY id',
       );
       for (let i = 0; i < 2; i++) {
         const db = await legacy.pool.connect();
         try {
-          await db.query('BEGIN');
+          await db.query<Record<string, unknown>>('BEGIN');
           await db.query(migration004());
-          await db.query('COMMIT');
+          await db.query<Record<string, unknown>>('COMMIT');
         } catch (error) {
-          await db.query('ROLLBACK');
+          await db.query<Record<string, unknown>>('ROLLBACK');
           throw error;
         } finally {
           db.release();
         }
       }
       expect(
-        (await legacy.pool.query('SELECT * FROM column_cards ORDER BY id'))
-          .rows,
+        (
+          await legacy.pool.query<Record<string, unknown>>(
+            'SELECT * FROM column_cards ORDER BY id',
+          )
+        ).rows,
       ).toEqual(snapshot.rows);
       await expect(
-        legacy.pool.query('DELETE FROM column_cards WHERE id=$1', [root.id]),
+        legacy.pool.query<Record<string, unknown>>(
+          'DELETE FROM column_cards WHERE id=$1',
+          [root.id],
+        ),
       ).rejects.toMatchObject({ code: '23503' });
       await expect(
-        legacy.pool.query('UPDATE column_cards SET parent_id=id WHERE id=$1', [
-          root.id,
-        ]),
+        legacy.pool.query<Record<string, unknown>>(
+          'UPDATE column_cards SET parent_id=id WHERE id=$1',
+          [root.id],
+        ),
       ).rejects.toMatchObject({ code: '23514' });
       await expect(
-        legacy.pool.query('UPDATE column_cards SET column_id=$2 WHERE id=$1', [
-          child.id,
-          old.columns[1],
-        ]),
+        legacy.pool.query<Record<string, unknown>>(
+          'UPDATE column_cards SET column_id=$2 WHERE id=$1',
+          [child.id, old.columns[1]],
+        ),
       ).rejects.toThrow('CARD_FAMILY_INVALID');
       await expect(
-        legacy.pool.query('UPDATE column_cards SET parent_id=$2 WHERE id=$1', [
-          root.id,
-          child.id,
-        ]),
+        legacy.pool.query<Record<string, unknown>>(
+          'UPDATE column_cards SET parent_id=$2 WHERE id=$1',
+          [root.id, child.id],
+        ),
       ).rejects.toThrow();
       await expect(
-        legacy.pool.query(
+        legacy.pool.query<Record<string, unknown>>(
           'INSERT INTO board_timer(board_id,duration_minutes) VALUES($1,0)',
           [old.id],
         ),
       ).rejects.toMatchObject({ code: '23514' });
       await expect(
-        legacy.pool.query('UPDATE column_cards SET author_id=$2 WHERE id=$1', [
-          root.id,
-          randomUUID(),
-        ]),
+        legacy.pool.query<Record<string, unknown>>(
+          'UPDATE column_cards SET author_id=$2 WHERE id=$1',
+          [root.id, randomUUID()],
+        ),
       ).rejects.toMatchObject({ code: '23503' });
       expect(
-        (await legacy.pool.query('SELECT * FROM column_cards ORDER BY id'))
-          .rows,
+        (
+          await legacy.pool.query<Record<string, unknown>>(
+            'SELECT * FROM column_cards ORDER BY id',
+          )
+        ).rows,
       ).toEqual(snapshot.rows);
     } finally {
       await legacy.close();
@@ -669,66 +769,71 @@ r1Describe('R1 PostgreSQL operations and constraints', () => {
         const one = await legacy.cards.createCard(actor, old.columns[0], 'one');
         const two = await legacy.cards.createCard(actor, old.columns[1], 'two');
         if (kind === 'card_authors')
-          await legacy.pool.query(
+          await legacy.pool.query<Record<string, unknown>>(
             'UPDATE column_cards SET author_id=$2 WHERE id=$1',
             [one.id, randomUUID()],
           );
         if (kind === 'like_authors')
-          await legacy.pool.query(
+          await legacy.pool.query<Record<string, unknown>>(
             'INSERT INTO card_likes VALUES($1,$2,now())',
             [one.id, randomUUID()],
           );
         if (kind === 'comment_authors')
-          await legacy.pool.query(
+          await legacy.pool.query<Record<string, unknown>>(
             "INSERT INTO card_comments(card_id,author_id,text) VALUES($1,$2,'dirty')",
             [one.id, randomUUID()],
           );
         if (kind === 'missing_parents')
-          await legacy.pool.query(
+          await legacy.pool.query<Record<string, unknown>>(
             'UPDATE column_cards SET parent_id=$2 WHERE id=$1',
             [one.id, randomUUID()],
           );
         if (kind === 'self_parents')
-          await legacy.pool.query(
+          await legacy.pool.query<Record<string, unknown>>(
             'UPDATE column_cards SET parent_id=id WHERE id=$1',
             [one.id],
           );
         if (kind === 'cross_column_parents')
-          await legacy.pool.query(
+          await legacy.pool.query<Record<string, unknown>>(
             'UPDATE column_cards SET parent_id=$2 WHERE id=$1',
             [one.id, two.id],
           );
         if (kind === 'nested_parents')
-          await legacy.pool.query(
+          await legacy.pool.query<Record<string, unknown>>(
             'UPDATE column_cards SET parent_id=$2 WHERE id=$1 OR id=$2',
             [one.id, two.id],
           );
         if (kind === 'nonpositive_timers')
-          await legacy.pool.query(
+          await legacy.pool.query<Record<string, unknown>>(
             'INSERT INTO board_timer(board_id,duration_minutes) VALUES($1,-1)',
             [old.id],
           );
         const snapshot = (
-          await legacy.pool.query('SELECT * FROM column_cards ORDER BY id')
+          await legacy.pool.query<Record<string, unknown>>(
+            'SELECT * FROM column_cards ORDER BY id',
+          )
         ).rows;
         const db = await legacy.pool.connect();
         try {
-          await db.query('BEGIN');
+          await db.query<Record<string, unknown>>('BEGIN');
           await expect(db.query(migration004())).rejects.toThrow(
             'R1 integrity preflight failed',
           );
-          await db.query('ROLLBACK');
+          await db.query<Record<string, unknown>>('ROLLBACK');
         } finally {
           db.release();
         }
         expect(
-          (await legacy.pool.query('SELECT * FROM column_cards ORDER BY id'))
-            .rows,
+          (
+            await legacy.pool.query<Record<string, unknown>>(
+              'SELECT * FROM column_cards ORDER BY id',
+            )
+          ).rows,
         ).toEqual(snapshot);
         expect(
           Number(
             (
-              await legacy.pool.query(
+              await legacy.pool.query<{ n: string }>(
                 "SELECT count(*) AS n FROM pg_constraint WHERE conrelid='column_cards'::regclass AND conname LIKE 'r1_%'",
               )
             ).rows[0].n,

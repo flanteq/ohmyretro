@@ -1,3 +1,7 @@
+import { AvatarUploadInterceptor } from '../users/avatar-upload.interceptor';
+import { SecurityModule } from '../auth/security.module';
+import { WsRateInterceptor } from '../auth/ws-rate.interceptor';
+import { AvatarGuard } from '../users/users.controller';
 import { BoardsController } from './boards.controller';
 import { BoardsGateway } from './boards.gateway';
 import { BoardsRepository } from './boards.repository';
@@ -17,14 +21,17 @@ import { PermissionService } from '../permissions/permissions.service';
 import { IcebreakerService } from 'src/icebreaker/icebreaker.service';
 import { I18nService } from 'src/i18n/i18n.service';
 import { BoardCoordinator } from './board-coordinator';
+import { CommandReceiptsRepository } from './command-receipts.repository';
 
 @Module({
-  controllers: [
-    BoardsController,
-    UsersController
-  ],
+  imports: [SecurityModule],
+  controllers: [BoardsController, UsersController],
   providers: [
+    WsRateInterceptor,
+    AvatarGuard,
+    AvatarUploadInterceptor,
     BoardCoordinator,
+    CommandReceiptsRepository,
     BoardsGateway,
     BoardsRepository,
     BoardsService,
@@ -39,11 +46,8 @@ import { BoardCoordinator } from './board-coordinator';
     AuthService,
     PermissionService,
     IcebreakerService,
-    I18nService
+    I18nService,
   ],
-  exports: [
-    BoardsService,
-    BoardsGateway
-  ]
+  exports: [BoardsService, BoardsGateway],
 })
 export class BoardsModule {}

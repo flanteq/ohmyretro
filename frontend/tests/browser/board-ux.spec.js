@@ -1,3 +1,4 @@
+import { boardPost } from './board-api';
 import { test, expect } from '@playwright/test';
 import pg from 'pg';
 
@@ -9,7 +10,7 @@ async function login(page, name) {
 }
 async function openBoard(page) {
   await login(page, 'UX owner');
-  const response = await page.request.post('/api/boards', {
+  const response = await boardPost(page, '/api/boards', {
     data: {
       board_name: 'UX regression',
       columns: ['0', '1', '2'],
@@ -353,7 +354,7 @@ test('voting keeps other like buttons stable and comments work through active ph
   await card.getByRole('button', { name: 'Отправить', exact: true }).click();
   await expect(card.getByText('Follow-up during discussion')).toBeVisible();
   const boardId = page.url().split('/').pop();
-  expect((await page.request.post(`/api/boards/${boardId}/close`)).ok()).toBe(
+  expect((await boardPost(page, `/api/boards/${boardId}/close`)).ok()).toBe(
     true,
   );
   await expect(page.locator('.phase-label')).toHaveText('Ретро завершено');
@@ -447,7 +448,7 @@ test('drop preview follows the mouse, distinguishes grouping, and clears on canc
   });
   await expect(second).toHaveClass(/is-drop-column/);
   const id = page.url().split('/').pop();
-  expect((await page.request.post(`/api/boards/${id}/close`)).ok()).toBe(true);
+  expect((await boardPost(page, `/api/boards/${id}/close`)).ok()).toBe(true);
   await expect(
     page.locator('.is-drop-card, .is-drop-column, .card-grabbed'),
   ).toHaveCount(0);

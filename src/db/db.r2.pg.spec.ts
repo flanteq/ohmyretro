@@ -7,7 +7,8 @@ import {
   eventually,
 } from '../../test/r2-fixture';
 
-const { runMigrations } = require('../../scripts/migrate.cjs');
+import { runMigrations } from '../../scripts/migrate.cjs';
+import type { PoolClient } from 'pg';
 
 r2Describe('R2 owned PostgreSQL pool', () => {
   beforeAll(async () => {
@@ -24,7 +25,9 @@ r2Describe('R2 owned PostgreSQL pool', () => {
     const db = new DbService(f.config);
     try {
       expect(await db.ready()).toBe(true);
-      expect((await db.pool.query('SELECT 42 AS n')).rows[0].n).toBe(42);
+      expect(
+        (await db.pool.query<{ n: number }>('SELECT 42 AS n')).rows[0].n,
+      ).toBe(42);
       const held = await db.pool.connect();
       db.beforeApplicationShutdown();
       expect(await db.ready()).toBe(false);
@@ -41,16 +44,21 @@ r2Describe('R2 owned PostgreSQL pool', () => {
     const f = await r2Target();
     const db = new DbService(f.config);
     try {
-      const pid = (await db.pool.query('SELECT pg_backend_pid() AS pid'))
-        .rows[0].pid;
+      const pid = (
+        await db.pool.query<{ pid: number }>('SELECT pg_backend_pid() AS pid')
+      ).rows[0].pid;
       const error = new Promise<void>((resolve) =>
         db.pool.once('error', () => resolve()),
       );
-      await f.admin.query('SELECT pg_terminate_backend($1)', [pid]);
+      await f.admin.query<Record<string, unknown>>(
+        'SELECT pg_terminate_backend($1)',
+        [pid],
+      );
       await error;
       expect(await db.ready()).toBe(true);
       expect(
-        (await db.pool.query('SELECT pg_backend_pid() AS pid')).rows[0].pid,
+        (await db.pool.query<{ pid: number }>('SELECT pg_backend_pid() AS pid'))
+          .rows[0].pid,
       ).not.toBe(pid);
     } finally {
       await db.pool.drain();
@@ -73,7 +81,9 @@ r2Describe('R2 owned PostgreSQL pool', () => {
       expect(db.pool.waitingCount).toBe(0);
       held.release();
       expect(() => held.release()).toThrow(/already been released/);
-      expect((await db.pool.query('SELECT 1 AS n')).rows[0].n).toBe(1);
+      expect(
+        (await db.pool.query<{ n: number }>('SELECT 1 AS n')).rows[0].n,
+      ).toBe(1);
     } finally {
       await db.pool.drain(50);
       await f.admin.end();
@@ -84,17 +94,19 @@ r2Describe('R2 owned PostgreSQL pool', () => {
     const f = await r2Target();
     const db = new DbService(f.config);
     let release!: () => void;
-    let held: any;
+    let held: PoolClient;
     try {
-      held = await new Promise((resolve, reject) =>
+      held = await new Promise<PoolClient>((resolve, reject) =>
         db.pool.connect((error, client, done) => {
           if (error) return reject(error);
           release = done;
+          if (!client) return reject(new Error('Missing checkout'));
           resolve(client);
         }),
       );
-      const pid = (await held.query('SELECT pg_backend_pid() AS pid')).rows[0]
-        .pid;
+      const pid = (
+        await held.query<{ pid: number }>('SELECT pg_backend_pid() AS pid')
+      ).rows[0].pid;
       const end = db.pool.drain(40);
       expect(db.pool.drain(1)).toBe(end);
       await end;
@@ -103,9 +115,10 @@ r2Describe('R2 owned PostgreSQL pool', () => {
       await eventually(
         async () =>
           !(
-            await f.admin.query('SELECT 1 FROM pg_stat_activity WHERE pid=$1', [
-              pid,
-            ])
+            await f.admin.query<Record<string, unknown>>(
+              'SELECT 1 FROM pg_stat_activity WHERE pid=$1',
+              [pid],
+            )
           ).rowCount,
       );
       expect(db.pool.ended).toBe(true);
@@ -121,25 +134,32 @@ r2Describe('R2 owned PostgreSQL pool', () => {
     const id = randomUUID();
     const held = await db.pool.connect();
     try {
-      await held.query('BEGIN');
-      await held.query(
+      await held.query<Record<string, unknown>>('BEGIN');
+      await held.query<Record<string, unknown>>(
         "INSERT INTO users(id,name,type) VALUES($1,'R2 shutdown rollback','guest')",
         [id],
       );
-      const pid = (await held.query('SELECT pg_backend_pid() AS pid')).rows[0]
-        .pid;
+      const pid = (
+        await held.query<{ pid: number }>('SELECT pg_backend_pid() AS pid')
+      ).rows[0].pid;
       await db.pool.drain(40);
       held.release();
       await eventually(
         async () =>
           !(
-            await f.admin.query('SELECT 1 FROM pg_stat_activity WHERE pid=$1', [
-              pid,
-            ])
+            await f.admin.query<Record<string, unknown>>(
+              'SELECT 1 FROM pg_stat_activity WHERE pid=$1',
+              [pid],
+            )
           ).rowCount,
       );
       expect(
-        (await f.admin.query('SELECT 1 FROM users WHERE id=$1', [id])).rowCount,
+        (
+          await f.admin.query<Record<string, unknown>>(
+            'SELECT 1 FROM users WHERE id=$1',
+            [id],
+          )
+        ).rowCount,
       ).toBe(0);
     } finally {
       await db.pool.drain();
@@ -151,7 +171,9 @@ r2Describe('R2 owned PostgreSQL pool', () => {
     const f = await r2Target();
     const db = new DbService(f.config);
     const held = await db.pool.connect();
-    const sleeping = held.query('SELECT pg_sleep(0.3)');
+    const sleeping = held.query<Record<string, unknown>>(
+      'SELECT pg_sleep(0.3)',
+    );
     void sleeping.catch(() => {});
     try {
       await db.pool.drain(40);
@@ -173,20 +195,29 @@ r2Describe('R2 owned PostgreSQL pool', () => {
     const id = randomUUID();
     const held = await db.pool.connect();
     try {
-      await held.query('BEGIN');
-      await held.query(
+      await held.query<Record<string, unknown>>('BEGIN');
+      await held.query<Record<string, unknown>>(
         "INSERT INTO users(id,name,type) VALUES($1,'R2 SQL rollback','guest')",
         [id],
       );
-      await expect(held.query('SELECT pg_sleep(0.4)')).rejects.toMatchObject({
+      await expect(
+        held.query<Record<string, unknown>>('SELECT pg_sleep(0.4)'),
+      ).rejects.toMatchObject({
         code: '57014',
       });
-      await held.query('ROLLBACK');
+      await held.query<Record<string, unknown>>('ROLLBACK');
       held.release();
       expect(
-        (await f.admin.query('SELECT 1 FROM users WHERE id=$1', [id])).rowCount,
+        (
+          await f.admin.query<Record<string, unknown>>(
+            'SELECT 1 FROM users WHERE id=$1',
+            [id],
+          )
+        ).rowCount,
       ).toBe(0);
-      expect((await db.pool.query('SELECT 42 AS n')).rows[0].n).toBe(42);
+      expect(
+        (await db.pool.query<{ n: number }>('SELECT 42 AS n')).rows[0].n,
+      ).toBe(42);
     } finally {
       await db.pool.drain(50);
       await f.admin.end();
@@ -203,30 +234,38 @@ r2Describe('R2 owned PostgreSQL pool', () => {
     const id = randomUUID();
     const held = await db.pool.connect();
     try {
-      const pid = (await held.query('SELECT pg_backend_pid() AS pid')).rows[0]
-        .pid;
-      await held.query('BEGIN');
-      await held.query(
+      const pid = (
+        await held.query<{ pid: number }>('SELECT pg_backend_pid() AS pid')
+      ).rows[0].pid;
+      await held.query<Record<string, unknown>>('BEGIN');
+      await held.query<Record<string, unknown>>(
         "INSERT INTO users(id,name,type) VALUES($1,'R2 read rollback','guest')",
         [id],
       );
-      await expect(held.query('SELECT pg_sleep(0.4)')).rejects.toThrow(
-        'Query read timeout',
-      );
+      await expect(
+        held.query<Record<string, unknown>>('SELECT pg_sleep(0.4)'),
+      ).rejects.toThrow('Query read timeout');
       held.release();
-      const next = (await db.pool.query('SELECT pg_backend_pid() AS pid'))
-        .rows[0].pid;
+      const next = (
+        await db.pool.query<{ pid: number }>('SELECT pg_backend_pid() AS pid')
+      ).rows[0].pid;
       expect(next).not.toBe(pid);
       await eventually(
         async () =>
           !(
-            await f.admin.query('SELECT 1 FROM pg_stat_activity WHERE pid=$1', [
-              pid,
-            ])
+            await f.admin.query<Record<string, unknown>>(
+              'SELECT 1 FROM pg_stat_activity WHERE pid=$1',
+              [pid],
+            )
           ).rowCount,
       );
       expect(
-        (await f.admin.query('SELECT 1 FROM users WHERE id=$1', [id])).rowCount,
+        (
+          await f.admin.query<Record<string, unknown>>(
+            'SELECT 1 FROM users WHERE id=$1',
+            [id],
+          )
+        ).rowCount,
       ).toBe(0);
       expect(await db.ready()).toBe(true);
     } finally {
@@ -244,16 +283,21 @@ r2Describe('R2 owned PostgreSQL pool', () => {
     });
     let callbacks = 0;
     try {
-      const error: any = await new Promise((resolve) =>
-        db.pool.query('SELECT pg_sleep(0.3)', (error) => {
-          callbacks++;
-          resolve(error);
-        }),
+      const error = await new Promise<Error>((resolve) =>
+        db.pool.query<Record<string, unknown>>(
+          'SELECT pg_sleep(0.3)',
+          (error) => {
+            callbacks++;
+            resolve(error);
+          },
+        ),
       );
       expect(error.message).toBe('Query read timeout');
       await new Promise((resolve) => setTimeout(resolve, 400));
       expect(callbacks).toBe(1);
-      expect((await db.pool.query('SELECT 42 AS n')).rows[0].n).toBe(42);
+      expect(
+        (await db.pool.query<{ n: number }>('SELECT 42 AS n')).rows[0].n,
+      ).toBe(42);
     } finally {
       await db.pool.drain();
       await f.admin.end();
@@ -266,24 +310,35 @@ r2Describe('R2 owned PostgreSQL pool', () => {
     const id = randomUUID();
     const locker = await f.admin.connect();
     try {
-      await f.admin.query(
+      await f.admin.query<Record<string, unknown>>(
         "INSERT INTO users(id,name,type) VALUES($1,'R2 lock sentinel','guest')",
         [id],
       );
-      await locker.query('BEGIN');
-      await locker.query('SELECT id FROM users WHERE id=$1 FOR UPDATE', [id]);
+      await locker.query<Record<string, unknown>>('BEGIN');
+      await locker.query<{ id: string }>(
+        'SELECT id FROM users WHERE id=$1 FOR UPDATE',
+        [id],
+      );
       await expect(
-        db.pool.query("UPDATE users SET name='must not commit' WHERE id=$1", [
-          id,
-        ]),
+        db.pool.query<Record<string, unknown>>(
+          "UPDATE users SET name='must not commit' WHERE id=$1",
+          [id],
+        ),
       ).rejects.toMatchObject({ code: '55P03' });
-      await locker.query('ROLLBACK');
+      await locker.query<Record<string, unknown>>('ROLLBACK');
       locker.release();
       expect(
-        (await f.admin.query('SELECT name FROM users WHERE id=$1', [id]))
-          .rows[0].name,
+        (
+          await f.admin.query<{ name: string }>(
+            'SELECT name FROM users WHERE id=$1',
+            [id],
+          )
+        ).rows[0].name,
       ).toBe('R2 lock sentinel');
-      await f.admin.query('DELETE FROM users WHERE id=$1', [id]);
+      await f.admin.query<Record<string, unknown>>(
+        'DELETE FROM users WHERE id=$1',
+        [id],
+      );
     } finally {
       await db.pool.drain(50);
       await f.admin.end();
@@ -299,18 +354,23 @@ r2Describe('R2 owned PostgreSQL pool', () => {
     });
     const board = await r2Board(db);
     try {
-      const edit: any = await board.gateway.handleEditStart(
+      const edit = await board.gateway.handleEditStart(
         { boardId: board.boardId, cardId: board.card.id },
         board.socket,
       );
       expect(edit.ok).toBe(true);
+      if (!edit.ok || !edit.edit) throw new Error('Fixture edit did not start');
       board.events.length = 0;
-      const original = board.cards.editCard.bind(board.cards);
+      const original = board.cards.editCard.bind(
+        board.cards,
+      ) as typeof board.cards.editCard;
+      let wrote = false;
       const fail = jest
         .spyOn(board.cards, 'editCard')
         .mockImplementationOnce(async (...args) => {
           const card = await original(...args);
-          await args[3]!.query('SELECT pg_sleep(0.4)');
+          wrote = true;
+          await args[3]!.query<Record<string, unknown>>('SELECT pg_sleep(0.4)');
           return card;
         });
       const data = {
@@ -328,13 +388,15 @@ r2Describe('R2 owned PostgreSQL pool', () => {
       expect(
         (await board.cards.getCardById(board.boardId, board.card.id)).text,
       ).toBe('R2 existing text');
+      expect(fail).toHaveBeenCalledTimes(1);
+      expect(wrote).toBe(true);
       fail.mockRestore();
       expect(
         await board.gateway.handleEditSave(
           { ...data, text: 'R2 healthy saved' },
           board.socket,
         ),
-      ).toEqual({ ok: true });
+      ).toMatchObject({ ok: true, status: 'applied' });
       expect(board.events.map((e) => e.event)).toEqual([
         'event:card:update',
         'event:card:editing',

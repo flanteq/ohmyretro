@@ -39,7 +39,67 @@ pnpm run start:prod
 
 `build:server` compiles NestJS to `dist/`; `build:client` writes the SPA to `client-dist/`.
 NestJS serves the SPA at `/`, `/myboards`, `/board/:id` and `/profile` and serves hashed client assets at `/assets`.
-The same process handles REST, OAuth callbacks, avatars and Socket.IO. No extra web server or frontend container is required.
+The same process handles REST, OAuth callbacks, avatars and Socket.IO. A separate frontend container is not required.
+
+## Production HTTPS and reverse proxy
+
+Production requires a reverse proxy that terminates TLS. Direct public HTTP access
+to NestJS is unsupported; bind the application port to loopback or an isolated
+network accessible only to the proxy. The Compose example binds to loopback.
+
+Set `NODE_ENV=production`, `APP_PUBLIC_ORIGINS=https://retro.example.com` and
+`APP_TRUSTED_PROXY_CIDRS` to the actual immediate proxy IP/CIDR seen by NestJS.
+Multiple public origins are comma-separated, exact origins without paths or
+wildcards. An empty proxy list grants no trust. Do not trust every proxy or an
+entire shared Docker subnet merely because one proxy uses it. These settings
+remain in `.env` until the separate file-configuration roadmap stage.
+
+The trusted proxy must overwrite `Host`, `X-Forwarded-For` and
+`X-Forwarded-Proto` from its verified connection information. At the public edge,
+discard client-supplied forwarding headers; for chained proxies, trust only the
+configured prior hop. Forward WebSocket upgrades and polling requests to the same
+process. With an L4 PROXY-protocol hop, accept that protocol only from the known
+edge and derive the forwarded client address from the verified PROXY address.
+Use a proxy request-body limit of at least `2m` for the avatar endpoint; the
+application enforces a 1 MiB PNG upload limit plus bounded multipart parsing.
+
+Auth cookies are host-only, HttpOnly, SameSite=Lax and Secure for HTTPS.
+HTTP localhost is supported only in explicit development/test mode. The public
+Origin allowlist is enforced independently of CORS, including WebSocket admission.
+Ordinary same-origin polling GET is supported using browser fetch metadata (or
+strict same-origin Referer when metadata is absent); native clients must supply
+an allowed Origin for API mutations and WebSocket connections.
+
+## Sessions and upgrades
+
+Login credentials remain in the HttpOnly cookie; login JSON contains public
+`user` and `sessionId`, not a JWT. The SPA sends `X-Session-Id` on protected HTTP
+requests and the expected session ID in Socket.IO authentication. This ID is a
+correlation value, not an authentication credential. A stale tab must refresh its
+session instead of sending actions under a replacement account's cookie.
+
+Logout durably revokes only the selected session and closes its sockets. Other
+devices remain signed in. Logout deliberately does not delete the cookie:
+a delayed deletion could erase a newer login in another tab. The retained cookie
+is invalid on the server and is replaced by the next successful login.
+
+During the R4 migration, valid pre-cutover sessions can be registered once with
+their original identity and expiry, including old tokens without `jti`. The
+adoption deadline is fixed in the database and does not move on restart. Keep
+the existing `JWT_SECRET` during this transition to preserve those identities.
+New logins use registered server sessions. A revoked token cannot be registered
+again, and no session lifetime is extended by the upgrade.
+
+External provider identities are unique by provider and provider ID. The migration
+refuses duplicate/invalid existing identities; it does not silently merge board
+ownership, roles, authorship, votes or avatars. Resolve any reported collisions
+with an explicit data plan before rerunning the normal migration command.
+
+OAuth login attempts use separate short-lived one-time browser proofs; callbacks
+are checked before code exchange. Return paths are restricted to My Boards,
+Profile and a board UUID. Request limits protect login, board passwords and normal
+HTTP/WS work, with separate budgets for edit heartbeats and state recovery. HTTP
+429 and `RATE_LIMITED` include a retry delay; clients must not retry in a loop.
 
 The Dockerfile builds both parts with Node.js 26.13.0. Its default `runtime` target starts the existing migration entrypoint.
 Startup applies only pending SQL files in `migrations/`, in order, under one
@@ -69,7 +129,19 @@ If a COMMIT response is lost, the CLI reports an unknown outcome and does not
 blindly retry: inspect the ledger or rerun the normal migration command to resolve
 the recorded state. Do not delete history or manually replay an applied file.
 
-Uploaded avatars are stored in `/app/static/avatars`; mount that directory for persistence across container recreation.
+Uploaded avatars are stored in `/app/static/avatars`. The Compose example uses a
+bind mount from `/data/DATA_DOCKER/ohmyretro/avatars` on the host to that container
+directory, keeping mutable user data outside the repository. Uploads survive image
+rebuilds and container recreation. Create the host directory before the first start
+and make it writable by the container user; adjust the absolute host path for your
+installation. Back up this directory along with the database. Runtime uploads must
+remain outside Git and the Docker build context.
+
+When relocating an existing upload directory, stop the old application, copy the
+latest contents and verify every file hash before switching the bind source and
+recreating the container. A preliminary copy while the app is running is not the
+final snapshot: uploads or deletions may still occur. Preserve the old source
+until the new mount and served avatar contents have been verified.
 
 With valid application configuration, `/api/health/live` returns HTTP 200
 `{"status":"ok"}` without querying PostgreSQL. `/api/health/ready` performs a

@@ -1,3 +1,13 @@
+import type {
+  BoardRow,
+  BoardWithTimer,
+  BoardListRow,
+  BoardPhaseState,
+  BoardTimer,
+  BoardTimerSnapshot,
+  BoardTimerRow,
+} from './boards.types';
+import type { BoardRole } from './boards.policy';
 import { Inject, Injectable } from '@nestjs/common';
 import { Pool, PoolClient } from 'pg';
 import { AuthUser } from '../auth/auth.context';
@@ -6,30 +16,52 @@ import { BoardTransaction } from './board-transaction';
 
 @Injectable()
 export class BoardsRepository {
-  constructor(
-    @Inject('PG_POOL') private pool: Pool
-  ) {}
+  constructor(@Inject('PG_POOL') private pool: Pool) {}
 
   async transaction<T>(
     operation: (client: PoolClient) => Promise<T>,
   ): Promise<T> {
     const client = await this.pool.connect();
+    let committing = false;
     try {
       await client.query('BEGIN');
       const result = await operation(client);
+      committing = true;
       await client.query('COMMIT');
       return result;
-    } catch (error) {
-      await client.query('ROLLBACK');
+    } catch (error: unknown) {
+      const failure = error as {
+        severity?: string;
+        code?: string;
+        commitUnknown?: boolean;
+      };
+      if (
+        committing &&
+        (failure.severity !== 'ERROR' ||
+          !/^[0-9A-Z]{5}$/.test(failure.code ?? '') ||
+          /^08/.test(failure.code ?? ''))
+      )
+        failure.commitUnknown = true;
+      try {
+        await client.query('ROLLBACK');
+      } catch {
+        /* Preserve ambiguous COMMIT classification. */
+      }
       throw error;
     } finally {
       client.release();
     }
   }
 
-  async withBoardTransaction<T>(boardId: string, operation: (context: BoardTransaction) => Promise<T>): Promise<T> {
+  async withBoardTransaction<T>(
+    boardId: string,
+    operation: (context: BoardTransaction) => Promise<T>,
+  ): Promise<T> {
     return this.transaction(async (client) => {
-      const { rows } = await client.query('SELECT * FROM boards WHERE id = $1 FOR UPDATE', [boardId]);
+      const { rows } = await client.query<BoardRow>(
+        'SELECT * FROM boards WHERE id = $1 FOR UPDATE',
+        [boardId],
+      );
       if (!rows[0]) throw new Error('BOARD_NOT_FOUND');
       return operation({ client, board: rows[0] });
     });
@@ -42,37 +74,39 @@ export class BoardsRepository {
     password_hash: string | null,
     client?: PoolClient,
   ) {
-    const { rows } = await (client ?? this.pool).query(
+    const { rows } = await (client ?? this.pool).query<BoardRow>(
       `
       INSERT INTO boards (name, is_guest, expires_at, password_hash) VALUES ($1, $2, $3, $4) RETURNING *
       `,
-      [name, is_guest, expires_at, password_hash]
+      [name, is_guest, expires_at, password_hash],
     );
     return rows[0];
   }
 
-  async addOwner(
-    boardId: string,
-    user: AuthUser,
-    client?: PoolClient,
-  ) {
-    const { rows } = await (client ?? this.pool).query(
+  async addOwner(boardId: string, user: AuthUser, client?: PoolClient) {
+    const { rows } = await (client ?? this.pool).query<{
+      board_id: string;
+      user_id: string;
+      role: BoardRole;
+      created_at: Date;
+    }>(
       `
         INSERT INTO board_members(board_id, user_id, role) VALUES ($1, $2, $3) RETURNING *
       `,
-      [boardId, user.sub, 'owner']
+      [boardId, user.sub, 'owner'],
     );
     return rows[0];
   }
 
-  async getBoardRoles(
-    boardId: string
-  ) {
-    const { rows } = await this.pool.query(
+  async getBoardRoles(boardId: string, client?: PoolClient) {
+    const { rows } = await (client ?? this.pool).query<{
+      user_id: string;
+      role: BoardRole;
+    }>(
       `
         SELECT user_id, role FROM board_members WHERE board_id = $1
       `,
-      [boardId]
+      [boardId],
     );
 
     return rows;
@@ -83,8 +117,9 @@ export class BoardsRepository {
     role: 'owner' | 'participant',
     limit: number,
     offset: number,
+    client?: PoolClient,
   ) {
-    const { rows } = await this.pool.query(
+    const { rows } = await (client ?? this.pool).query<BoardListRow>(
       `
       WITH participant_boards AS (
         SELECT DISTINCT b.id
@@ -140,16 +175,17 @@ export class BoardsRepository {
       ORDER BY created_at DESC
       LIMIT $3 OFFSET $4;
       `,
-      [user.sub, role, limit, offset]
+      [user.sub, role, limit, offset],
     );
 
     return rows;
   }
 
-  async countBoardsByUser(
-    user: AuthUser
-  ) {
-    const { rows } = await this.pool.query(
+  async countBoardsByUser(user: AuthUser, client?: PoolClient) {
+    const { rows } = await (client ?? this.pool).query<{
+      role: 'owner' | 'participant';
+      total: number;
+    }>(
       `
       WITH participant_boards AS (
         SELECT DISTINCT b.id
@@ -186,20 +222,17 @@ export class BoardsRepository {
         ON mb.board_id = arb.id
       GROUP BY role;
       `,
-      [user.sub]
+      [user.sub],
     );
 
     return {
-      owner: rows.find(r => r.role === 'owner')?.total ?? 0,
-      participant: rows.find(r => r.role === 'participant')?.total ?? 0,
+      owner: rows.find((r) => r.role === 'owner')?.total ?? 0,
+      participant: rows.find((r) => r.role === 'participant')?.total ?? 0,
     };
   }
 
-
-  async getAllUserBoards(
-    user: AuthUser
-  ) {
-    const { rows } = await this.pool.query(
+  async getAllUserBoards(user: AuthUser, client?: PoolClient) {
+    const { rows } = await (client ?? this.pool).query<{ id: string }>(
       `
       SELECT DISTINCT b.id
       FROM boards b
@@ -217,15 +250,14 @@ export class BoardsRepository {
         OR cc.author_id = $1
         OR cl.author_id = $1
       `,
-      [user.sub]
+      [user.sub],
     );
 
-    return rows.map( r => r.id );
+    return rows.map((r) => r.id);
   }
 
-  async deleteBoard(
-    boardId: string, client?: PoolClient) {
-    const { rows } = await (client ?? this.pool).query(
+  async deleteBoard(boardId: string, client?: PoolClient) {
+    const { rows } = await (client ?? this.pool).query<BoardRow>(
       `
       DELETE FROM boards WHERE id = $1 RETURNING *
       `,
@@ -235,8 +267,12 @@ export class BoardsRepository {
   }
 
   async getBoardById(
-    boardId: string, client?: PoolClient) {
-    const { rows } = await (client ?? this.pool).query(
+    boardId: string,
+    client?: PoolClient,
+  ): Promise<BoardWithTimer | null> {
+    const { rows } = await (client ?? this.pool).query<
+      BoardRow & { timer?: BoardTimerSnapshot | null }
+    >(
       `
       SELECT
         b.*,
@@ -254,93 +290,114 @@ export class BoardsRepository {
 
     if (!rows[0]) return null;
 
-    const result = {
+    const result: BoardWithTimer & { timer?: BoardTimerSnapshot | null } = {
       ...rows[0],
-      timers: rows[0].timer ? rows[0].timer : []
+      timers: rows[0].timer ? rows[0].timer : [],
     };
     delete result.timer;
     return result;
   }
 
-  async getBoardPassword(
-    boardId: string, client?: PoolClient) {
-    const { rows } = await (client ?? this.pool).query(
-      `SELECT password_hash FROM boards WHERE id = $1`,
-      [boardId]
-    );
+  async getBoardPassword(boardId: string, client?: PoolClient) {
+    const { rows } = await (client ?? this.pool).query<
+      Pick<BoardRow, 'password_hash'>
+    >(`SELECT password_hash FROM boards WHERE id = $1`, [boardId]);
     return rows[0];
   }
 
   async getCleanupBoardIds(expired: boolean): Promise<string[]> {
-    const { rows } = await this.pool.query(expired
-      ? 'SELECT id FROM boards WHERE is_guest AND expires_at < now() ORDER BY id'
-      : "SELECT id FROM boards WHERE phase <> 'closed' ORDER BY id");
-    return rows.map(row => row.id);
+    const { rows } = await this.pool.query<{ id: string }>(
+      expired
+        ? 'SELECT id FROM boards WHERE is_guest AND expires_at < now() ORDER BY id'
+        : "SELECT id FROM boards WHERE phase <> 'closed' ORDER BY id",
+    );
+    return rows.map((row) => row.id);
   }
 
+  async cleanupBoard(
+    boardId: string,
+    expired: true,
+  ): Promise<{ id: string } | null>;
+  async cleanupBoard(
+    boardId: string,
+    expired: false,
+  ): Promise<BoardPhaseState | null>;
   async cleanupBoard(boardId: string, expired: boolean) {
-    return this.transaction(async client => {
-      const locked = await client.query('SELECT id FROM boards WHERE id=$1 FOR UPDATE', [boardId]);
+    return this.transaction(async (client) => {
+      const locked = await client.query(
+        'SELECT id FROM boards WHERE id=$1 FOR UPDATE',
+        [boardId],
+      );
       if (!locked.rowCount) return null;
       if (expired) {
-        const removed = await client.query('DELETE FROM boards WHERE id=$1 AND is_guest AND expires_at<now() RETURNING id', [boardId]);
+        const removed = await client.query<{ id: string }>(
+          'DELETE FROM boards WHERE id=$1 AND is_guest AND expires_at<now() RETURNING id',
+          [boardId],
+        );
         return removed.rows[0] ?? null;
       }
-      const changed = await client.query(`UPDATE boards b SET phase='closed' WHERE b.id=$1 AND b.phase<>'closed'
-        AND (SELECT GREATEST(COALESCE(MAX(cc.created_at),b.created_at),
-          COALESCE(MAX(cl.created_at),b.created_at),COALESCE(MAX(cm.created_at),b.created_at))
-          FROM board_columns bc LEFT JOIN column_cards cc ON cc.column_id=bc.id
-          LEFT JOIN card_likes cl ON cl.card_id=cc.id LEFT JOIN card_comments cm ON cm.card_id=cc.id
-          WHERE bc.board_id=b.id)<now()-INTERVAL '12 hours'
-        RETURNING id,name,phase,max_likes,created_at,is_guest,expires_at`, [boardId]);
+      const changed = await client.query<BoardPhaseState>(
+        `UPDATE boards b SET phase='closed',commit_revision=commit_revision+1 WHERE b.id=$1 AND b.phase<>'closed'
+        AND b.last_activity_at<now()-INTERVAL '12 hours'
+        RETURNING id,name,phase,max_likes,created_at,is_guest,expires_at,commit_revision`,
+        [boardId],
+      );
       if (!changed.rowCount) return null;
-      const timers = await client.query('UPDATE board_timer SET is_running=false,started_at=NULL WHERE board_id=$1 RETURNING duration_minutes,started_at,is_running',[boardId]);
-      return {...changed.rows[0],timers:timers.rows[0]??null};
+      const timers = await client.query<BoardTimer>(
+        'UPDATE board_timer SET is_running=false,started_at=NULL WHERE board_id=$1 RETURNING duration_minutes,started_at,is_running',
+        [boardId],
+      );
+      return { ...changed.rows[0], timers: timers.rows[0] ?? null };
     });
   }
 
   async deleteExpiredBoards(): Promise<number> {
-    let changed=0;
-    for (const id of await this.getCleanupBoardIds(true)) if (await this.cleanupBoard(id,true)) changed++;
+    let changed = 0;
+    for (const id of await this.getCleanupBoardIds(true))
+      if (await this.cleanupBoard(id, true)) changed++;
     return changed;
   }
 
   async closeInactiveBoards(): Promise<number> {
-    let changed=0;
-    for (const id of await this.getCleanupBoardIds(false)) if (await this.cleanupBoard(id,false)) changed++;
+    let changed = 0;
+    for (const id of await this.getCleanupBoardIds(false))
+      if (await this.cleanupBoard(id, false)) changed++;
     return changed;
   }
 
   async roleSet(
     boardId: string,
     userId: string,
-    role: string,
+    role: BoardRole,
     boardType: string,
     client?: PoolClient,
-  ) {
-    if (!client) return this.withBoardTransaction(boardId, ({client}) => this.roleSet(boardId,userId,role,boardType,client));
+  ): Promise<{ user_id: string; role: BoardRole }> {
+    if (!client)
+      return this.withBoardTransaction(boardId, ({ client }) =>
+        this.roleSet(boardId, userId, role, boardType, client),
+      );
     const ownerCheck = await client.query(
       `
       SELECT 1
       FROM board_members
       WHERE board_id = $1 AND user_id = $2 AND role = 'owner'
       `,
-      [boardId, userId]
+      [boardId, userId],
     );
 
     if ((ownerCheck.rowCount ?? 0) > 0) {
-      throw new Error("ROLE_OWNER_IMMUTABLE");
+      throw new Error('ROLE_OWNER_IMMUTABLE');
     }
-    if (boardType === "public") {
-      if (role === "participant") {
+    if (boardType === 'public') {
+      if (role === 'participant') {
         await client.query(
           `
           DELETE FROM board_members
           WHERE board_id = $1 AND user_id = $2
           `,
-          [boardId, userId]
+          [boardId, userId],
         );
-        return { user_id: userId, role: "participant" };
+        return { user_id: userId, role: 'participant' };
       }
       await client.query(
         `
@@ -349,11 +406,11 @@ export class BoardsRepository {
         ON CONFLICT (board_id, user_id)
         DO UPDATE SET role = EXCLUDED.role
         `,
-        [boardId, userId, role]
+        [boardId, userId, role],
       );
       return { user_id: userId, role };
     }
-    if (boardType === "protected") {
+    if (boardType === 'protected') {
       await client.query(
         `
         INSERT INTO board_members (board_id, user_id, role)
@@ -361,32 +418,32 @@ export class BoardsRepository {
         ON CONFLICT (board_id, user_id)
         DO UPDATE SET role = EXCLUDED.role
         `,
-        [boardId, userId, role]
+        [boardId, userId, role],
       );
       return { user_id: userId, role };
     }
 
-    throw new Error("BOARD_INVALID_TYPE");
+    throw new Error('BOARD_INVALID_TYPE');
   }
 
-  async roleGet(
-    boardId: string,
-    userId: string, client?: PoolClient){
-    const { rows } = await (client ?? this.pool).query(
+  async roleGet(boardId: string, userId: string, client?: PoolClient) {
+    const { rows } = await (client ?? this.pool).query<{ role: BoardRole }>(
       `
       SELECT role
       FROM board_members
       WHERE board_id = $1 AND user_id = $2
       `,
-      [boardId, userId]
+      [boardId, userId],
     );
     return rows[0];
   }
 
   async getUserLikesCount(
     boardId: string,
-    user: AuthUser, client?: PoolClient) {
-    const { rows } = await (client ?? this.pool).query(
+    user: AuthUser,
+    client?: PoolClient,
+  ) {
+    const { rows } = await (client ?? this.pool).query<{ count: string }>(
       `
       SELECT COUNT(*)
         FROM card_likes cl
@@ -395,16 +452,16 @@ export class BoardsRepository {
         WHERE bc.board_id = $1
           AND cl.author_id = $2;
       `,
-      [boardId, user.sub]
+      [boardId, user.sub],
     );
     return rows[0];
   }
 
-  async setLikesLimit(
-    boardId: string,
-    limit: number, client?: PoolClient) {
+  async setLikesLimit(boardId: string, limit: number, client?: PoolClient) {
     const value = limit > 0 ? limit : null;
-    const { rows } = await (client ?? this.pool).query(
+    const { rows } = await (client ?? this.pool).query<
+      Pick<BoardRow, 'id' | 'max_likes'>
+    >(
       `
       UPDATE boards
       SET max_likes = $2
@@ -425,20 +482,20 @@ export class BoardsRepository {
     const operation = async (client: PoolClient) => {
       // Lock the board before resetting its timer, matching timer:start's lock order.
       // Separate statements also see a first timer inserted while this update waited.
-      const { rows } = await client.query(
+      const { rows } = await client.query<BoardPhaseState>(
         `
           UPDATE boards
           SET phase = $2
           WHERE id = $1 AND ($3::board_phase IS NULL OR phase = $3)
           RETURNING id, name, phase, max_likes, created_at, is_guest, expires_at
         `,
-        [boardId, phase, expectedPhase ?? null]
+        [boardId, phase, expectedPhase ?? null],
       );
       if (!rows[0]) {
         if (expectedPhase) throw new Error('PHASE_INVALID_TRANSITION');
         return undefined;
       }
-      const { rows: timers } = await client.query(
+      const { rows: timers } = await client.query<BoardTimer>(
         `UPDATE board_timer SET is_running = false, started_at = NULL
          WHERE board_id = $1 RETURNING duration_minutes, started_at, is_running`,
         [boardId],
@@ -449,17 +506,19 @@ export class BoardsRepository {
   }
 
   async getExpiredTimerIds(): Promise<string[]> {
-    const {rows} = await this.pool.query(`SELECT b.id FROM boards b JOIN board_timer t ON t.board_id=b.id
+    const { rows } = await this.pool.query<{
+      id: string;
+    }>(`SELECT b.id FROM boards b JOIN board_timer t ON t.board_id=b.id
       WHERE b.phase IN ('brainstorm','voting','discussion') AND t.is_running AND t.started_at IS NOT NULL
       AND t.started_at+t.duration_minutes*INTERVAL '1 minute'<=clock_timestamp() ORDER BY b.id LIMIT 100`);
-    return rows.map(row => row.id);
+    return rows.map((row) => row.id);
   }
 
   async advanceExpiredTimers(boardId?: string) {
     return this.transaction(async (client) => {
       // All phase changes and timer starts lock boards before timers. Other workers
       // skip these boards; the next statement rechecks timers after any concurrent stop.
-      const { rows: candidates } = await client.query(
+      const { rows: candidates } = await client.query<{ id: string }>(
         `SELECT b.id FROM boards b
          WHERE b.phase IN ('brainstorm', 'voting', 'discussion') AND ($1::uuid IS NULL OR b.id=$1)
            AND EXISTS (
@@ -467,10 +526,11 @@ export class BoardsRepository {
                AND t.is_running AND t.started_at IS NOT NULL
                AND t.started_at + t.duration_minutes * INTERVAL '1 minute' <= clock_timestamp()
            )
-         ORDER BY b.id LIMIT 100 FOR UPDATE OF b SKIP LOCKED`, [boardId ?? null],
+         ORDER BY b.id LIMIT 100 FOR UPDATE OF b SKIP LOCKED`,
+        [boardId ?? null],
       );
       if (!candidates.length) return [];
-      const { rows: timers } = await client.query(
+      const { rows: timers } = await client.query<BoardTimerRow>(
         `UPDATE board_timer SET is_running = false, started_at = NULL
          WHERE board_id = ANY($1::uuid[]) AND is_running AND started_at IS NOT NULL
            AND started_at + duration_minutes * INTERVAL '1 minute' <= clock_timestamp()
@@ -478,18 +538,23 @@ export class BoardsRepository {
         [candidates.map((board) => board.id)],
       );
       if (!timers.length) return [];
-      const { rows: boards } = await client.query(
-        `UPDATE boards SET phase = CASE phase
+      const { rows: boards } = await client.query<BoardPhaseState>(
+        `UPDATE boards SET commit_revision=commit_revision+1, phase = CASE phase
            WHEN 'brainstorm' THEN 'voting'::board_phase
            WHEN 'voting' THEN 'discussion'::board_phase
            WHEN 'discussion' THEN 'closed'::board_phase
          END
          WHERE id = ANY($1::uuid[])
-         RETURNING id, name, phase, max_likes, created_at, is_guest, expires_at`,
+         RETURNING id, name, phase, max_likes, created_at, is_guest, expires_at, commit_revision`,
         [timers.map((timer) => timer.board_id)],
       );
-      const byBoard = new Map(timers.map(({ board_id, ...timer }) => [board_id, timer]));
-      return boards.map((board) => ({ ...board, timers: byBoard.get(board.id) }));
+      const byBoard = new Map(
+        timers.map(({ board_id, ...timer }) => [board_id, timer]),
+      );
+      return boards.map((board) => ({
+        ...board,
+        timers: byBoard.get(board.id),
+      }));
     });
   }
 }

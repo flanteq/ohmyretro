@@ -1,52 +1,67 @@
+import { stub } from '../../test/test-types';
 import { AuthController } from './auth.controller';
-import { AuthService } from './auth.service';
-
-describe('Explicit logout', () => {
-  const response = () => ({ clearCookie: jest.fn(), json: jest.fn() });
-  it('disconnects only the authenticated session and clears its cookie', () => {
-    const gateway = { disconnectSession: jest.fn() };
-    const controller = new AuthController({} as any, gateway as any);
+import { unitHandle, testSettings } from '../../test/auth-fixture';
+describe('Durable explicit logout', () => {
+  const response = () => ({ json: jest.fn(), clearCookie: jest.fn() });
+  it('revokes exactly the expected session without clearing a replacement cookie', async () => {
+    const session = unitHandle('user');
+    const sessions = { revoke: jest.fn().mockResolvedValue(true) };
+    const controller = new AuthController(
+      stub({}),
+      stub(sessions),
+      testSettings(),
+    );
     const res = response();
-    controller.logout(
-      {
-        cookies: { token: 'own-token' },
-        auth: { isAuthenticated: true, user: { sub: 'user' } },
-      },
-      res as any,
+    await controller.logout(
+      stub({ auth: { user: { sub: 'user', session }, isAuthenticated: true } }),
+      stub(res),
+      { expectedSessionId: session.id },
     );
-    expect(gateway.disconnectSession).toHaveBeenCalledWith('user', 'own-token');
-    expect(res.clearCookie).toHaveBeenCalledWith('token');
-    expect(res.json).toHaveBeenCalledWith({ ok: true });
+    expect(sessions.revoke).toHaveBeenCalledWith(session);
+    expect(res.clearCookie).not.toHaveBeenCalled();
+    expect(res.json).toHaveBeenCalledWith({
+      ok: true,
+      revoked: true,
+      sessionId: session.id,
+    });
   });
-  it('keeps anonymous and invalid-token logout idempotent without disconnecting anyone', () => {
-    const gateway = { disconnectSession: jest.fn() };
-    const controller = new AuthController({} as any, gateway as any);
+  it('does not revoke a newer cookie session when an old tab logs out', async () => {
+    const sessions = { revoke: jest.fn() };
+    const controller = new AuthController(
+      stub({}),
+      stub(sessions),
+      testSettings(),
+    );
     const res = response();
-    controller.logout(
-      { cookies: { token: 'invalid' }, auth: { isAuthenticated: false } },
-      res as any,
+    await controller.logout(
+      stub({ auth: { user: { session: unitHandle('user') } } }),
+      stub(res),
+      { expectedSessionId: 'older' },
     );
-    controller.logout(
-      { headers: {}, auth: { isAuthenticated: false } },
-      res as any,
-    );
-    expect(gateway.disconnectSession).not.toHaveBeenCalled();
-    expect(res.clearCookie).toHaveBeenCalledTimes(2);
+    expect(sessions.revoke).not.toHaveBeenCalled();
+    expect(res.clearCookie).not.toHaveBeenCalled();
+    expect(res.json).toHaveBeenCalledWith({
+      ok: true,
+      revoked: false,
+      sessionId: 'older',
+    });
   });
-  it('issues distinct session tokens for simultaneous logins of the same user', () => {
-    const previous = process.env.JWT_SECRET;
-    process.env.JWT_SECRET = 'token-test-only';
-    try {
-      const service = new AuthService({} as any);
-      const user = { sub: 'user', name: 'User', type: 'guest' } as const;
-      const first = service.issueToken(user).token;
-      const second = service.issueToken(user).token;
-      expect(first).not.toBe(second);
-      expect(service.verifyToken(first).sub).toBe(user.sub);
-      expect(service.verifyToken(second).sub).toBe(user.sub);
-    } finally {
-      if (previous === undefined) delete process.env.JWT_SECRET;
-      else process.env.JWT_SECRET = previous;
-    }
+  it('propagates durable revoke failure', async () => {
+    const session = unitHandle();
+    const sessions = {
+      revoke: jest.fn().mockRejectedValue(new Error('database unavailable')),
+    };
+    const controller = new AuthController(
+      stub({}),
+      stub(sessions),
+      testSettings(),
+    );
+    const res = response();
+    await expect(
+      controller.logout(stub({ auth: { user: { session } } }), stub(res), {
+        expectedSessionId: session.id,
+      }),
+    ).rejects.toThrow();
+    expect(res.json).not.toHaveBeenCalled();
   });
 });

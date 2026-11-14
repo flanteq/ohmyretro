@@ -57,7 +57,7 @@ describe('Card editing leases', () => {
           complete = resolve;
         }),
     );
-    const acquiring = jest.fn(async () => acquire());
+    const acquiring = jest.fn(() => Promise.resolve(acquire()));
     const next = locks.run('board', acquiring);
     await Promise.resolve();
     expect(acquiring).not.toHaveBeenCalled();
@@ -66,11 +66,11 @@ describe('Card editing leases', () => {
     await next;
     expect(acquiring).toHaveBeenCalledTimes(1);
     await expect(
-      locks.run('board', async () => {
-        throw new Error('failed');
-      }),
+      locks.run('board', () => Promise.reject(new Error('failed'))),
     ).rejects.toThrow('failed');
-    await expect(locks.run('board', async () => 123)).resolves.toBe(123);
+    await expect(locks.run('board', () => Promise.resolve(123))).resolves.toBe(
+      123,
+    );
   });
   it('releases only the affected user on role changes and the whole board on phase changes', () => {
     acquire();

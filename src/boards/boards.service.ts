@@ -1,3 +1,12 @@
+import { SessionService } from '../auth/session.service';
+import type { BoardRow, CommandReceipt } from './boards.types';
+import type { BoardRole } from './boards.policy';
+import {
+  CommandInput,
+  commandFingerprint,
+  validateCommand,
+} from './board-command.types';
+import { CommandReceiptsRepository } from './command-receipts.repository';
 import { PoolClient } from 'pg';
 import { BoardCoordinator } from './board-coordinator';
 import { DEFAULT_COLUMN_COLORS } from '../columns/column-colors';
@@ -33,6 +42,7 @@ export class BoardsService {
     private cardsService: CardsService,
     private commentsService: CommentsService,
     private usersRepo: UsersRepository,
+    private sessions: SessionService,
     private coordinator: BoardCoordinator = new BoardCoordinator(),
   ) {}
 
@@ -45,7 +55,14 @@ export class BoardsService {
       column_colors?: string[];
       password?: string | null;
     },
+    command?: CommandInput,
   ) {
+    if (command) validateCommand(command);
+    const receipts = new CommandReceiptsRepository(this.boardsRepo);
+    const fingerprint = command
+      ? commandFingerprint('http:board:create', board_data)
+      : '';
+    const receiptState: { replay: CommandReceipt | null } = { replay: null };
     let passwordHash: string | null = null;
     if (board_data.password && board_data.password.trim() !== '') {
       const saltRounds = 10;
@@ -56,6 +73,31 @@ export class BoardsService {
       ? new Date(Date.now() + 7 * 24 * 60 * 60 * 1000)
       : null;
     const board = await this.boardsRepo.transaction(async (client) => {
+      await this.sessions.lock(client, user);
+      if (command) {
+        await client.query(
+          'SELECT pg_advisory_xact_lock(hashtextextended($1,0))',
+          [`command:${user.sub}:global`],
+        );
+        receiptState.replay = await receipts.lookup(
+          client,
+          user.sub,
+          'global',
+          'http:board:create',
+          command,
+          fingerprint,
+        );
+        if (receiptState.replay) {
+          const current = await this.boardsRepo.getBoardById(
+            receiptState.replay.refs.boardId!,
+            client,
+          );
+          if (current && !(await this.roleGet(current.id, user.sub, client)))
+            throw new Error('ACCESS_DENIED');
+          await this.sessions.final(client, user);
+          return current;
+        }
+      }
       const created = await this.boardsRepo.createBoard(
         board_data.name,
         isGuest,
@@ -66,59 +108,102 @@ export class BoardsService {
       for (let i = 0; i < board_data.columns.length; i++) {
         await this.columnsRepo.createColumn(
           created.id,
-          board_data.column_names[board_data.columns[i]],
-          board_data.column_colors?.[board_data.columns[i]] ??
-            DEFAULT_COLUMN_COLORS[board_data.columns[i]],
+          board_data.column_names[Number(board_data.columns[i])],
+          board_data.column_colors?.[Number(board_data.columns[i])] ??
+            DEFAULT_COLUMN_COLORS[Number(board_data.columns[i])],
           i,
           client,
         );
       }
       await this.boardsRepo.addOwner(created.id, user, client);
+      if (command) {
+        await client.query(
+          'UPDATE boards SET commit_revision=commit_revision+1 WHERE id=$1',
+          [created.id],
+        );
+        await receipts.record(
+          client,
+          user.sub,
+          'global',
+          'http:board:create',
+          command,
+          fingerprint,
+          created.id,
+          true,
+          { boardId: created.id },
+          [],
+          '1',
+        );
+      }
+      await this.sessions.final(client, user);
       return created;
     });
 
-    console.log(`[board] Board ${board_data.name} (${board.id}) created`);
+    if (!receiptState.replay)
+      console.log(`[board] Board ${board_data.name} (${board!.id}) created`);
 
+    const boardId = board?.id ?? receiptState.replay?.refs.boardId;
     return {
-      boardId: board.id,
-      url: `/board/${board.id}`,
-      createdAt: board.created_at,
+      boardId,
+      url: `/board/${boardId}`,
+      createdAt: board?.created_at ?? null,
+      ...(command
+        ? {
+            ok: true,
+            status: 'applied',
+            commandId: command.commandId,
+            replayed: !!receiptState.replay,
+            result: {
+              refs: { boardId },
+              ...(!board ? { resourceGone: true } : {}),
+            },
+            stream: null,
+          }
+        : {}),
     };
   }
 
-  async deleteBoard(
-    boardId: string
-  ) {
-    const board = await this.boardsRepo.deleteBoard( boardId );
+  async deleteBoard(boardId: string) {
+    const board = await this.boardsRepo.deleteBoard(boardId);
     if (!board) throw new Error('BOARD_NOT_FOUND');
     console.log(`[board] Board ${board.name} (${board.id}) deleted`);
     return board;
   }
 
-  async getBoardState(
-    boardId: string
-  ) {
-    const board = await this.getBoardById(boardId);
+  async getBoardState(boardId: string, client?: PoolClient) {
+    const board = await this.getBoardById(boardId, client);
     if (!board) throw new Error('BOARD_NOT_FOUND');
 
-    let columns = await this.columnsRepo.getColumnsByBoard( boardId );
-    const cards = await this.cardsService.getCardsByBoard( boardId );
-    const comments = await this.commentsService.getCommentsByBoard( boardId );
+    const columns = await this.columnsRepo.getColumnsByBoard(boardId, client);
+    const cards = await this.cardsService.getCardsByBoard(boardId, client);
+    const comments = await this.commentsService.getCommentsByBoard(
+      boardId,
+      client,
+    );
     return { columns, cards, comments, board: board };
   }
 
-  async getBoardById(
-    boardId: string, client?: PoolClient) {
-    const board = await this.boardsRepo.getBoardById( boardId, client);
+  async getBoardById(boardId: string, client?: PoolClient) {
+    const board = await this.boardsRepo.getBoardById(boardId, client);
     return this.mapBoard(board);
   }
 
-  private mapBoard(board:any){
+  private mapBoard<T extends BoardRow>(
+    board: T | null,
+  ):
+    | (Omit<T, 'password_hash' | 'commit_revision' | 'last_activity_at'> & {
+        board_type: 'protected' | 'public';
+      })
+    | null {
     if (!board) return null;
     const { password_hash, ...rest } = board;
+    delete (rest as Partial<BoardRow>).commit_revision;
+    delete (rest as Partial<BoardRow>).last_activity_at;
     return {
       ...rest,
-      board_type: password_hash ? 'protected' : 'public'
+      board_type: password_hash ? 'protected' : 'public',
+    } as Omit<T, 'password_hash' | 'commit_revision' | 'last_activity_at'> & {
+      board_type: 'protected' | 'public';
     };
   }
 
@@ -126,10 +211,11 @@ export class BoardsService {
     user: AuthUser,
     ownerPage?: string,
     participantPage?: string,
+    client?: PoolClient,
   ) {
     const ownerRequested = Math.max(Number(ownerPage) || 1, 1);
     const participantRequested = Math.max(Number(participantPage) || 1, 1);
-    const totals = await this.boardsRepo.countBoardsByUser(user);
+    const totals = await this.boardsRepo.countBoardsByUser(user, client);
 
     const normalize = (total: number, requested: number) => {
       const pages = Math.max(1, Math.ceil(total / LIMIT));
@@ -147,12 +233,14 @@ export class BoardsService {
         'owner',
         LIMIT,
         ownerPg.offset,
+        client,
       ),
       this.boardsRepo.getBoardsByUser(
         user,
         'participant',
         LIMIT,
         participantPg.offset,
+        client,
       ),
     ]);
 
@@ -160,7 +248,7 @@ export class BoardsService {
       columns: [
         {
           ...BOARDS_COLUMNS_CONFIG.owner,
-          boards: ownerBoards.map(b => this.mapBoard(b)),
+          boards: ownerBoards.map((b) => this.mapBoard(b)),
           pagination: {
             total: ownerPg.total,
             pages: ownerPg.pages,
@@ -169,7 +257,7 @@ export class BoardsService {
         },
         {
           ...BOARDS_COLUMNS_CONFIG.participant,
-          boards: participantBoards.map(b => this.mapBoard(b)),
+          boards: participantBoards.map((b) => this.mapBoard(b)),
           pagination: {
             total: participantPg.total,
             pages: participantPg.pages,
@@ -180,47 +268,59 @@ export class BoardsService {
     };
   }
 
-  async getUsersByBoard(
-    boardId: string
-  ) {
-    const users = await this.usersRepo.getUsersByBoard( boardId );
+  async getUsersByBoard(boardId: string, client?: PoolClient) {
+    const users = await this.usersRepo.getUsersByBoard(boardId, client);
     if (!users) return [];
-    return users.map(row => ({
-      id: row.id,
-      name: row.name,
-      avatarUrl: getAvatarUrl(row.id)
-    }));
+    return Promise.all(
+      users.map(async (row) => ({
+        id: row.id,
+        name: row.name,
+        avatarUrl: await getAvatarUrl(row.id),
+      })),
+    );
   }
 
   async getUserLikesCount(
     boardId: string,
-    user: AuthUser, client?: PoolClient) {
-    const likes = await this.boardsRepo.getUserLikesCount( boardId, user, client);
+    user: AuthUser,
+    client?: PoolClient,
+  ) {
+    const likes = await this.boardsRepo.getUserLikesCount(
+      boardId,
+      user,
+      client,
+    );
     return likes.count;
   }
 
-  async roleGet(
-    boardId: string,
-    userId: string, client?: PoolClient) {
-    const board = await this.getBoardById( boardId, client );
-    if( !board ) throw new Error('BOARD_NOT_FOUND');
-    const member = await this.boardsRepo.roleGet( boardId, userId, client);
+  async roleGet(boardId: string, userId: string, client?: PoolClient) {
+    const board = await this.getBoardById(boardId, client);
+    if (!board) throw new Error('BOARD_NOT_FOUND');
+    const member = await this.boardsRepo.roleGet(boardId, userId, client);
 
     const isProtected = board.board_type === 'protected';
-    if ( isProtected ) return member?.role ?? null;
-    if ( member?.role ) return member.role;
+    if (isProtected) return member?.role ?? null;
+    if (member?.role) return member.role;
     return 'participant';
   }
 
   async roleSet(
     boardId: string,
     userId: string,
-    role: string,
-    type: string, client?: PoolClient) {
-    const result = await this.boardsRepo.roleSet( boardId, userId, role, type, client);
+    role: BoardRole,
+    type: string,
+    client?: PoolClient,
+  ) {
+    const result = await this.boardsRepo.roleSet(
+      boardId,
+      userId,
+      role,
+      type,
+      client,
+    );
     return {
       client: result.user_id,
-      role: result.role
+      role: result.role,
     };
   }
 
@@ -229,26 +329,49 @@ export class BoardsService {
     nextPhase: RetroPhase,
     client?: PoolClient,
   ) {
-    const board = await this.getBoardById( boardId, client );
-    const current = board.phase;
-    if( current == nextPhase ) return null;
+    const board = await this.getBoardById(boardId, client);
+    const current = board!.phase;
+    if (current == nextPhase) return null;
     if (nextPhase === 'created') throw new Error('PHASE_INVALID_TARGET');
     if (current === 'closed') throw new Error('PHASE_BOARD_CLOSED');
     const allowed = PHASE_TRANSITIONS[current] || [];
-    if (!allowed.includes( nextPhase )) throw new Error('PHASE_INVALID_TRANSITION');
-    const result = await this.boardsRepo.changePhase(boardId, nextPhase, current, client);
+    if (!allowed.includes(nextPhase))
+      throw new Error('PHASE_INVALID_TRANSITION');
+    const result = await this.boardsRepo.changePhase(
+      boardId,
+      nextPhase,
+      current,
+      client,
+    );
     return {
-      phase: result.phase,
-      timers: result.timers,
-    }
+      phase: result!.phase,
+      timers: result!.timers,
+    };
+  }
+
+  @Cron('0 * * * *')
+  async pruneCommandReceipts() {
+    await new CommandReceiptsRepository(this.boardsRepo).prune();
   }
 
   @Cron('0 3 * * *')
   async cleanupExpiredBoards() {
-    let deleted=0;
+    let deleted = 0;
     for (const id of await this.boardsRepo.getCleanupBoardIds(true)) {
       await this.coordinator.run(id, async () => {
-        if (await this.boardsRepo.cleanupBoard(id,true)) { this.coordinator.deleted(id); deleted++; }
+        try {
+          await this.boardsRepo.withBoardTransaction(id, (context) =>
+            this.coordinator.beforeChange(context),
+          );
+        } catch (error: unknown) {
+          if ((error as { message?: unknown }).message === 'BOARD_NOT_FOUND')
+            return;
+          throw error;
+        }
+        if (await this.boardsRepo.cleanupBoard(id, true)) {
+          this.coordinator.deleted(id);
+          deleted++;
+        }
       });
     }
     console.log(`[cleanup] Deleted ${deleted} guest boards`);
@@ -256,11 +379,23 @@ export class BoardsService {
 
   @Cron('0 4 * * *')
   async closeInactiveBoards() {
-    let closed=0;
+    let closed = 0;
     for (const id of await this.boardsRepo.getCleanupBoardIds(false)) {
       await this.coordinator.run(id, async () => {
-        const board=await this.boardsRepo.cleanupBoard(id,false);
-        if (board) { this.coordinator.phase(board); closed++; }
+        try {
+          await this.boardsRepo.withBoardTransaction(id, (context) =>
+            this.coordinator.beforeChange(context),
+          );
+        } catch (error: unknown) {
+          if ((error as { message?: unknown }).message === 'BOARD_NOT_FOUND')
+            return;
+          throw error;
+        }
+        const board = await this.boardsRepo.cleanupBoard(id, false);
+        if (board) {
+          this.coordinator.phase(board);
+          closed++;
+        }
       });
     }
     console.log(`[cleanup] Closed ${closed} boards due to inactivity`);

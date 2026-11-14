@@ -4,6 +4,7 @@ export interface AuthUser {
   sub: string;
   name: string;
   type: AuthUserType;
+  session?: import('./session.service').SessionHandle;
 }
 
 export interface AuthUserExtended extends AuthUser {
@@ -13,4 +14,5 @@ export interface AuthUserExtended extends AuthUser {
 export interface AuthContext {
   user: AuthUserExtended | null;
   isAuthenticated: boolean;
+  sessionId?: string | null;
 }

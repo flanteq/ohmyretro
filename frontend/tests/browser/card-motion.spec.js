@@ -1,3 +1,4 @@
+import { boardPost } from './board-api';
 import { test, expect } from '@playwright/test';
 
 async function openBoard(page) {
@@ -5,7 +6,7 @@ async function openBoard(page) {
   await page.getByPlaceholder('Ваше имя').fill('Motion owner');
   await page.getByRole('button', { name: 'Продолжить как гость' }).click();
   await expect(page).toHaveURL(/\/myboards$/);
-  const response = await page.request.post('/api/boards', {
+  const response = await boardPost(page, '/api/boards', {
     data: {
       board_name: 'Animated retro',
       columns: ['0', '1', '2'],
@@ -36,11 +37,9 @@ async function openBoard(page) {
   return boardId;
 }
 const card = (page, text) =>
-  page
-    .locator('[data-card-id]')
-    .filter({
-      has: page.locator('.card-text', { hasText: new RegExp(`^${text}$`) }),
-    });
+  page.locator('[data-card-id]').filter({
+    has: page.locator('.card-text', { hasText: new RegExp(`^${text}$`) }),
+  });
 async function sort(page, label) {
   await page.getByRole('button', { name: /^Сортировка:/ }).click();
   await page.getByRole('menuitemradio', { name: label, exact: true }).click();

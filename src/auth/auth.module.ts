@@ -1,3 +1,5 @@
+import { OAuthStateStore } from './oauth-state.store';
+import { OAuthGuard } from './oauth.guard';
 import { AuthController } from './auth.controller';
 import { AuthService } from './auth.service';
 import { Module } from '@nestjs/common';
@@ -9,22 +11,17 @@ import { LdapStrategy } from './strategies/ldap.strategy';
 import { BoardsModule } from '../boards/boards.module';
 
 @Module({
-  controllers: [
-    AuthController
-  ],
-  imports: [
-    PassportModule.register({ session: false }),
-    BoardsModule,
-  ],
+  controllers: [AuthController],
+  imports: [PassportModule.register({ session: false }), BoardsModule],
   providers: [
     AuthService,
+    OAuthStateStore,
+    OAuthGuard,
     UsersRepository,
     GoogleStrategy,
     GithubStrategy,
-    LdapStrategy
+    LdapStrategy,
   ],
-  exports: [
-    AuthService
-  ]
+  exports: [AuthService],
 })
 export class AuthModule {}

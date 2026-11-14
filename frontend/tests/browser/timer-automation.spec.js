@@ -1,8 +1,9 @@
+import { boardPost } from './board-api';
 import 'reflect-metadata';
 import { test, expect } from '@playwright/test';
 import pg from 'pg';
 import { randomBytes } from 'node:crypto';
-import { readFileSync } from 'node:fs';
+import { runMigrations } from '../../../scripts/migrate.cjs';
 import { BoardsRepository } from '../../../dist/boards/boards.repository.js';
 import { TimerRepository } from '../../../dist/timer/timer.repository.js';
 
@@ -22,7 +23,7 @@ test('expired timers advance once, survive new repository instances and respect 
   const boards = new BoardsRepository(pool),
     timers = new TimerRepository(pool);
   try {
-    await pool.query(readFileSync('migrations/001_init.sql', 'utf8'));
+    await runMigrations({ connectionString: url.href });
     async function create(phase) {
       const board = await boards.createBoard(
         'Automatic timer',
@@ -135,7 +136,7 @@ test('server advances phases for both clients and with no board viewers, stoppin
     await page.getByPlaceholder('Ваше имя').fill('Automatic timer owner');
     await page.getByRole('button', { name: 'Продолжить как гость' }).click();
     await expect(page).toHaveURL(/\/myboards$/);
-    const response = await page.request.post('/api/boards', {
+    const response = await boardPost(page, '/api/boards', {
       data: {
         board_name: 'Automatic timer',
         columns: ['0', '1'],

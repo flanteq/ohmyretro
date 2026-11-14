@@ -5,9 +5,7 @@ import { I18nService } from '../i18n/i18n.service';
 export class IcebreakerService {
   private readonly boardIcebreakers = new Map<string, string[]>();
 
-  constructor(
-    private readonly i18n: I18nService
-  ) {}
+  constructor(private readonly i18n: I18nService) {}
   async getOrCreate(boardId: string): Promise<string[]> {
     const existing = this.boardIcebreakers.get(boardId);
     if (existing) {
@@ -25,22 +23,18 @@ export class IcebreakerService {
     this.boardIcebreakers.set(boardId, keys);
     return keys;
   }
-  private async getAllIcebreakerKeys(): Promise<string[]> {
-    const translations = await this.i18n.getTranslations('en');
+  private getAllIcebreakerKeys(): string[] {
+    const translations = this.i18n.getTranslations('en');
     const ice = translations?.icebreakers;
     if (!ice || typeof ice !== 'object') {
       return [];
     }
-    return Object.keys(ice).map(
-      key => `icebreakers.${key}`,
-    );
+    return Object.keys(ice).map((key) => `icebreakers.${key}`);
   }
 
-  private async pickTwoRandomKeys(
-    exclude: string[] = [],
-  ): Promise<string[]> {
-    const allKeys = await this.getAllIcebreakerKeys();
-    const available = allKeys.filter(k => !exclude.includes(k));
+  private async pickTwoRandomKeys(exclude: string[] = []): Promise<string[]> {
+    const allKeys = await Promise.resolve(this.getAllIcebreakerKeys());
+    const available = allKeys.filter((k) => !exclude.includes(k));
     if (available.length < 2) {
       return this.shuffle(allKeys).slice(0, 2);
     }
@@ -59,7 +53,7 @@ export class IcebreakerService {
     return arr;
   }
   clear(boardId: string) {
-    console.log("Icebraker clear");
+    console.log('Icebraker clear');
     this.boardIcebreakers.delete(boardId);
   }
 }

@@ -3,6 +3,7 @@ import { ref, onMounted, onBeforeUnmount, nextTick, watch } from 'vue';
 import { session } from '../lib/session';
 import { assignableRoles } from '../lib/policy';
 import { t } from '../lib/i18n';
+import { boardCommandApplied } from '../lib/board-command';
 import Avatar from './Avatar.vue';
 import Icon from './Icon.vue';
 const props = defineProps({ board: Object });
@@ -53,7 +54,8 @@ async function toggle(user) {
   menu.querySelector('[aria-checked="true"]')?.focus({ preventScroll: true });
 }
 async function setRole(user, role) {
-  if (await command('role:set', { userId: user.id, role })) close(true);
+  if (boardCommandApplied(await command('role:set', { userId: user.id, role })))
+    close(true);
 }
 function outside(event) {
   if (!open.value) return;

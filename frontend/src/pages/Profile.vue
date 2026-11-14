@@ -1,7 +1,14 @@
 <script setup>
 import { ref, nextTick, onBeforeUnmount } from 'vue';
 import { api } from '../lib/api';
-import { session, notify, report, loadSession } from '../lib/session';
+import {
+  session,
+  notify,
+  report,
+  loadSession,
+  captureSession,
+  isSessionCurrent,
+} from '../lib/session';
 import { t } from '../lib/i18n';
 import LanguageMenu from '../components/LanguageMenu.vue';
 import Avatar from '../components/Avatar.vue';
@@ -17,13 +24,19 @@ let image,
   offsetX = 0,
   offsetY = 0,
   pointer;
+const actorSession = captureSession();
+let disposed = false;
+const isCurrent = () => !disposed && isSessionCurrent(actorSession);
 function cleanup() {
   if (sourceUrl) URL.revokeObjectURL(sourceUrl);
   sourceUrl = null;
   image = null;
   cropping.value = false;
 }
-onBeforeUnmount(cleanup);
+onBeforeUnmount(() => {
+  disposed = true;
+  cleanup();
+});
 function draw() {
   if (!canvas.value || !image) return;
   const ratio = Math.max(256 / image.width, 256 / image.height) * scale.value;
@@ -59,14 +72,18 @@ async function select(event) {
   cleanup();
   sourceUrl = URL.createObjectURL(file);
   image = new Image();
+  const selectedImage = image;
   image.onload = async () => {
+    if (!isCurrent() || image !== selectedImage) return;
     scale.value = 1;
     offsetX = offsetY = 0;
     cropping.value = true;
     await nextTick();
+    if (!isCurrent() || image !== selectedImage) return;
     draw();
   };
   image.onerror = () => {
+    if (!isCurrent() || image !== selectedImage) return;
     cleanup();
     notify(t('app.invalidImage'), true);
   };
@@ -85,31 +102,37 @@ function pan(event) {
   draw();
 }
 async function save() {
+  if (busy.value || !isCurrent()) return;
   busy.value = true;
   try {
     const blob = await new Promise((resolve) =>
       canvas.value.toBlob(resolve, 'image/png'),
     );
     if (!blob) throw new Error('AVATAR_NO_FILE');
+    if (!isCurrent()) return;
     const body = new FormData();
     body.append('avatar', blob, 'avatar.png');
     await api('/api/users/avatar', { method: 'POST', body });
+    if (!isCurrent()) return;
     await loadSession(true);
+    if (!isCurrent()) return;
     cleanup();
     notify(t('app.avatarSaved'));
   } catch (error) {
-    report(error);
+    if (isCurrent()) report(error);
   } finally {
     busy.value = false;
   }
 }
 async function remove() {
+  if (busy.value || !isCurrent()) return;
   busy.value = true;
   try {
     await api('/api/users/avatar', { method: 'DELETE' });
+    if (!isCurrent()) return;
     await loadSession(true);
   } catch (error) {
-    report(error);
+    if (isCurrent()) report(error);
   } finally {
     busy.value = false;
   }

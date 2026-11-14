@@ -22,7 +22,7 @@ export function columnColor(
   if (COLUMN_COLORS.includes(style as (typeof COLUMN_COLORS)[number]))
     return style!;
   // Existing boards store Bootstrap classes in this field.
-  const legacy = {
+  const legacy: Record<string, string> = {
     success: 'mint',
     danger: 'coral',
     primary: 'blue',

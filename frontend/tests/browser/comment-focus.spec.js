@@ -1,3 +1,4 @@
+import { boardPost } from './board-api';
 import { test, expect } from '@playwright/test';
 
 test('comment input keeps its full focus outline after expanding and reopening a stack', async ({
@@ -8,7 +9,7 @@ test('comment input keeps its full focus outline after expanding and reopening a
   await page.getByPlaceholder('Ваше имя').fill('Focus outline owner');
   await page.getByRole('button', { name: 'Продолжить как гость' }).click();
   await expect(page).toHaveURL(/\/myboards$/);
-  const response = await page.request.post('/api/boards', {
+  const response = await boardPost(page, '/api/boards', {
     data: {
       board_name: 'Comment focus',
       columns: ['0', '1'],

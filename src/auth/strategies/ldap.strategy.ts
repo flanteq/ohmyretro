@@ -1,3 +1,4 @@
+import type { LdapProfile } from '../identity.types';
 import { Injectable } from '@nestjs/common';
 import { PassportStrategy } from '@nestjs/passport';
 import LdapAuthStrategy from 'passport-ldapauth';
@@ -25,13 +26,14 @@ export class LdapStrategy extends PassportStrategy(LdapAuthStrategy, 'ldap') {
         searchBase: process.env.LDAP_BASE_DN!,
         searchFilter: process.env.LDAP_USER_FILTER!,
         tlsOptions: {
-          rejectUnauthorized: process.env.LDAP_TLS_REJECT_UNAUTHORIZED !== 'false',
+          rejectUnauthorized:
+            process.env.LDAP_TLS_REJECT_UNAUTHORIZED !== 'false',
         },
       },
     });
   }
 
-  async validate(ldapUser: any) {
+  validate(ldapUser: LdapProfile) {
     return {
       provider: 'ldap',
       externalId: ldapUser.uid || ldapUser.cn,

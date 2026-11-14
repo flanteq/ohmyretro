@@ -1,3 +1,4 @@
+import { boardPost, guestLoginRequest } from './board-api';
 import { test, expect } from '@playwright/test';
 
 async function holdFirstLikeAck(page) {
@@ -34,15 +35,13 @@ async function holdFirstLikeAck(page) {
   return gate;
 }
 async function login(page, name) {
-  const response = await page.request.post('/api/auth/guest', {
-    data: { username: name },
-  });
+  const response = await guestLoginRequest(page, name);
   expect(response.ok()).toBe(true);
 }
 async function openVotingBoard(page) {
   await page.setViewportSize({ width: 1440, height: 950 });
   await login(page, 'Queue owner');
-  const response = await page.request.post('/api/boards', {
+  const response = await boardPost(page, '/api/boards', {
     data: {
       board_name: 'Like queue regression',
       columns: ['0', '1'],

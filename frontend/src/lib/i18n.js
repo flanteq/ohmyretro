@@ -272,8 +272,58 @@ const extra = {
     account: 'Account',
   },
 };
+const clientErrors = {
+  ru: {
+    AUTH_UNAUTHORIZED: 'Сессия завершена. Войдите снова.',
+    AUTH_OAUTH_FAILED: 'Не удалось завершить вход. Попробуйте войти снова.',
+    RATE_LIMITED:
+      'Слишком много запросов. Подождите немного и повторите действие.',
+    AVATAR_TOO_LARGE:
+      'Изображение слишком большое. Выберите файл меньшего размера.',
+    AVATAR_INVALID_IMAGE:
+      'Не удалось прочитать изображение. Выберите PNG или JPEG.',
+    AVATAR_DIMENSIONS: 'Размеры изображения превышают допустимый предел.',
+    COMMIT_UNKNOWN:
+      'Не удалось подтвердить результат действия. Проверьте доску перед повторной попыткой.',
+    COMMAND_EXPIRED:
+      'Срок повторной отправки истёк. Обновите доску и проверьте результат действия.',
+    COMMAND_ID_REUSED:
+      'Не удалось безопасно повторить действие. Обновите доску и проверьте результат.',
+    COMMAND_CLOCK_SKEW:
+      'Не удалось согласовать время с сервером. Обновите страницу и повторите действие.',
+    COMMAND_CAPACITY: 'Слишком много действий. Повторите позже.',
+    COMMAND_BUSY: 'Дождитесь завершения текущего действия.',
+    BOARD_NOT_JOINED:
+      'Соединение с доской восстанавливается. Повторите после подключения.',
+    PROTOCOL_MISMATCH: 'Версия соединения изменилась. Обновите страницу.',
+  },
+  en: {
+    AUTH_UNAUTHORIZED: 'Your session has ended. Please sign in again.',
+    AUTH_OAUTH_FAILED:
+      'Could not complete sign-in. Please try signing in again.',
+    RATE_LIMITED: 'Too many requests. Wait a moment and try again.',
+    AVATAR_TOO_LARGE: 'The image is too large. Please choose a smaller file.',
+    AVATAR_INVALID_IMAGE:
+      'Could not read the image. Please choose PNG or JPEG.',
+    AVATAR_DIMENSIONS: 'The image dimensions exceed the allowed limit.',
+    COMMIT_UNKNOWN:
+      'The action outcome could not be confirmed. Check the board before trying again.',
+    COMMAND_EXPIRED:
+      'The retry window has expired. Refresh the board and check the action outcome.',
+    COMMAND_ID_REUSED:
+      'The action could not be safely retried. Refresh the board and check the outcome.',
+    COMMAND_CLOCK_SKEW:
+      'Could not synchronize time with the server. Refresh the page and try again.',
+    COMMAND_CAPACITY: 'Too many actions. Please try again later.',
+    COMMAND_BUSY: 'Wait for the current action to finish.',
+    BOARD_NOT_JOINED: 'Reconnecting to the board. Try again once connected.',
+    PROTOCOL_MISMATCH: 'The connection version has changed. Refresh the page.',
+  },
+};
 export function t(key) {
   const lang = locale.value;
+  if (key.startsWith('errors.') && clientErrors[lang]?.[key.slice(7)])
+    return clientErrors[lang][key.slice(7)];
   if (key.startsWith('app.')) {
     const parts = key.slice(4).split('.');
     const get = (dict) => parts.reduce((value, part) => value?.[part], dict);

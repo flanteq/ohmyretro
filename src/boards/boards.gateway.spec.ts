@@ -1,43 +1,73 @@
+import { unitSessions, testSettings, testRates } from '../../test/auth-fixture';
+import type { FixtureSocket } from '../../test/test-types';
+import { stub } from '../../test/test-types';
+import { unitBoardRepository, bindUnitSocket } from '../../test/r3-fixture';
+import { installFixtureCommands, FixtureGateway } from '../../test/r1-fixture';
 import { BoardsGateway } from './boards.gateway';
 
 describe('BoardsGateway authorization boundaries', () => {
-  let gateway: BoardsGateway;
-  let cards: any;
-  let boards: any;
-  let comments: any;
-  let permission: any;
-  let client: any;
+  let gateway: FixtureGateway;
+  function makeCards() {
+    return {
+      assertColumnsOnBoard: jest.fn<Promise<unknown>, unknown[]>(),
+      createCard: jest.fn<Promise<unknown>, unknown[]>(),
+      getCardById: jest.fn<Promise<unknown>, unknown[]>(),
+      moveCard: jest.fn<Promise<unknown>, unknown[]>(),
+      moveChildren: jest.fn<Promise<unknown>, unknown[]>(),
+    };
+  }
+  let cards: ReturnType<typeof makeCards>;
+  function makeBoards() {
+    return {
+      roleGet: jest
+        .fn<Promise<unknown>, unknown[]>()
+        .mockResolvedValue('participant'),
+      roleSet: jest.fn<Promise<unknown>, unknown[]>(),
+      getBoardById: jest.fn<Promise<unknown>, unknown[]>(),
+    };
+  }
+  let boards: ReturnType<typeof makeBoards>;
+  let comments: {
+    getCommentById: jest.Mock<Promise<unknown>, unknown[]>;
+    deleteComment: jest.Mock<Promise<unknown>, unknown[]>;
+  };
+  let permission: { assertCan: jest.Mock<Promise<void>, unknown[]> };
+  function makeClient() {
+    return stub<FixtureSocket>({
+      data: {
+        user: { sub: 'actor', name: 'Actor', avatarUrl: null, type: 'guest' },
+      },
+      emit: jest.fn<Promise<unknown>, unknown[]>(),
+    });
+  }
+  let client: ReturnType<typeof makeClient>;
   beforeEach(() => {
-    cards = {
-      assertColumnsOnBoard: jest.fn(),
-      createCard: jest.fn(),
-      getCardById: jest.fn(),
-      moveCard: jest.fn(),
-      moveChildren: jest.fn(),
+    process.env.JWT_SECRET = 'r3-unit-only';
+    cards = makeCards();
+    boards = makeBoards();
+    comments = {
+      getCommentById: jest.fn<Promise<unknown>, unknown[]>(),
+      deleteComment: jest.fn<Promise<unknown>, unknown[]>(),
     };
-    boards = {
-      roleGet: jest.fn(),
-      roleSet: jest.fn(),
-      getBoardById: jest.fn(),
-    };
-    comments = { getCommentById: jest.fn(), deleteComment: jest.fn() };
-    permission = { assertCan: jest.fn() };
-    client = {
-      data: { user: { sub: 'actor', type: 'guest' } },
-      emit: jest.fn(),
-    };
+    permission = { assertCan: jest.fn<Promise<void>, unknown[]>() };
+    client = makeClient();
     gateway = new BoardsGateway(
-      boards,
-      cards,
-      comments,
-      {} as any,
-      { withBoardTransaction: async (_id, work) => work({client:undefined,board:undefined}) } as any,
-      permission,
-      {} as any,
+      stub(boards),
+      stub(cards),
+      stub(comments),
+      stub({}),
+      stub(unitBoardRepository(() => ({ phase: 'brainstorm' }))),
+      stub(permission),
+      stub({}),
+      unitSessions(),
+      testSettings(),
+      testRates(),
     );
-    gateway.server = {
+    gateway.server = stub({
       to: jest.fn().mockReturnValue({ emit: jest.fn() }),
-    } as any;
+    });
+    bindUnitSocket(gateway, client, 'own');
+    gateway = installFixtureCommands(gateway);
   });
   it('does not create a card in a column belonging to a different board', async () => {
     cards.assertColumnsOnBoard.mockRejectedValue(new Error('ACCESS_DENIED'));
@@ -75,15 +105,15 @@ describe('BoardsGateway authorization boundaries', () => {
     ).rejects.toThrow('CARD_NOT_FOUND');
     expect(comments.deleteComment).not.toHaveBeenCalled();
   });
-  it.each(['owner', 'moderator'])(
+  it.each(['owner', 'moderator'] as const)(
     'does not let a moderator assign %s',
     async (role) => {
-      boards.roleGet
-        .mockResolvedValueOnce('moderator')
-        .mockResolvedValueOnce('participant');
+      boards.roleGet.mockImplementation((_board, id) =>
+        Promise.resolve(id === 'actor' ? 'moderator' : 'participant'),
+      );
       await expect(
         gateway.handleUserToggleModerator(
-          { boardId: 'board', userId: 'other', role },
+          { boardId: 'own', userId: 'other', role },
           client,
         ),
       ).rejects.toThrow('ROLE_SET_MODERATOR_DENIED');
@@ -94,7 +124,7 @@ describe('BoardsGateway authorization boundaries', () => {
     boards.roleGet.mockResolvedValue('moderator');
     await expect(
       gateway.handleUserToggleModerator(
-        { boardId: 'board', userId: 'actor', role: 'owner' },
+        { boardId: 'own', userId: 'actor', role: 'owner' },
         client,
       ),
     ).rejects.toThrow('ROLE_SET_MODERATOR_DENIED');
@@ -107,7 +137,11 @@ describe('BoardsGateway authorization boundaries', () => {
         { boardId: 'own', columnId: 'own', text: 'hello' },
         client,
       ),
-    ).resolves.toEqual({ ok: true });
-    expect(cards.assertColumnsOnBoard).toHaveBeenCalledWith('own', ['own'], undefined);
+    ).resolves.toMatchObject({ ok: true });
+    expect(cards.assertColumnsOnBoard).toHaveBeenCalledWith(
+      'own',
+      ['own'],
+      expect.anything(),
+    );
   });
 });

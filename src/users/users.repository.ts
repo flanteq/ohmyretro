@@ -1,18 +1,16 @@
-import { Injectable, Inject } from '@nestjs/common';
-import { Pool } from 'pg';
+import { Injectable, Inject, UnauthorizedException } from '@nestjs/common';
+import { Pool, PoolClient } from 'pg';
+import type { LdapIdentity, OAuthIdentity } from '../auth/identity.types';
+import type { AuthUser } from '../auth/auth.context';
 import { randomUUID } from 'node:crypto';
 
 @Injectable()
 export class UsersRepository {
-  constructor(
-    @Inject('PG_POOL') private pool: Pool
-  ) {}
+  constructor(@Inject('PG_POOL') private pool: Pool) {}
 
-  async createGuest(
-    name: string
-  ) {
+  async createGuest(name: string, client?: PoolClient): Promise<AuthUser> {
     const id = randomUUID();
-    await this.pool.query(
+    await (client ?? this.pool).query(
       `
       INSERT INTO users (id, name, type)
       VALUES ($1, $2, 'guest')
@@ -23,37 +21,46 @@ export class UsersRepository {
   }
 
   async findOrCreateLdapUser(
-    ldapUser: any
-  ) {
-    const externalId = ldapUser.profile.sAMAccountName || ldapUser.profile.uid;
-    const { rows } = await this.pool.query(
-      `
-      SELECT id, name FROM users
-      WHERE external_id = $1 AND type = 'ldap'
-      `,
-      [externalId],
+    identity: LdapIdentity,
+    client?: PoolClient,
+  ): Promise<AuthUser> {
+    const id = identity.profile.sAMAccountName || identity.profile.uid;
+    return this.external(
+      'ldap',
+      id,
+      identity.profile.displayName || identity.profile.cn,
+      client,
     );
-
-    if (rows.length > 0) {
-      return { sub: rows[0].id, name: rows[0].name, type: 'ldap' };
-    }
-
-    const id = randomUUID();
-    await this.pool.query(
-      `
-      INSERT INTO users (id, name, type, external_id)
-      VALUES ($1, $2, 'ldap', $3)
-      `,
-      [id, ldapUser.profile.displayName, externalId],
-    );
-
-    return { sub: id, name: ldapUser.profile.displayName, type: 'ldap' };
   }
 
-  async getUsersByBoard(
-    boardId: string,
-  ) {
-    const { rows } = await this.pool.query(
+  private async external(
+    type: 'ldap' | 'google' | 'github',
+    externalId: unknown,
+    name: unknown,
+    client?: PoolClient,
+  ): Promise<AuthUser> {
+    if (
+      typeof externalId !== 'string' ||
+      !externalId.trim() ||
+      externalId.length > 512 ||
+      typeof name !== 'string' ||
+      !name.trim()
+    )
+      throw new UnauthorizedException('AUTH_IDENTITY_INVALID');
+    const db = client ?? this.pool;
+    const { rows } = await db.query<{ id: string; name: string }>(
+      `INSERT INTO users(id,name,type,external_id) VALUES($1,$2,$3,$4)
+      ON CONFLICT(type,external_id) WHERE type IN ('google','github','ldap') DO UPDATE SET external_id=EXCLUDED.external_id RETURNING id,name`,
+      [randomUUID(), name.trim().slice(0, 200), type, externalId],
+    );
+    return { sub: rows[0].id, name: rows[0].name, type };
+  }
+
+  async getUsersByBoard(boardId: string, client?: PoolClient) {
+    const { rows } = await (client ?? this.pool).query<{
+      id: string;
+      name: string;
+    }>(
       `
       SELECT DISTINCT
         u.id,
@@ -81,36 +88,24 @@ export class UsersRepository {
         SELECT user_id FROM board_members WHERE board_id = $1
       );
       `,
-      [boardId]
+      [boardId],
     );
-    if(!rows) return [];
+    if (!rows) return [];
     return rows;
   }
 
-  async findOrCreateOAuthUser(oauthUser: any) {
-    const { rows } = await this.pool.query(
-      `
-      SELECT id, name
-      FROM users
-      WHERE external_id = $1 AND type = $2
-      `,
-      [ oauthUser.profile.id, oauthUser.profile.provider ]
+  async findOrCreateOAuthUser(
+    identity: OAuthIdentity,
+    client?: PoolClient,
+  ): Promise<AuthUser> {
+    const profile = identity.profile;
+    if (!['google', 'github'].includes(profile.provider))
+      throw new UnauthorizedException('AUTH_IDENTITY_INVALID');
+    return this.external(
+      profile.provider,
+      profile.id,
+      profile.displayName || profile.username,
+      client,
     );
-
-    if ( rows.length > 0){
-      return { sub: rows[0].id, name: rows[0].name, type: oauthUser.profile.provider };
-    }
-
-    const id = randomUUID();
-    const name = oauthUser.profile.displayName || oauthUser.profile.username;
-    await this.pool.query(
-      `
-      INSERT INTO users (id, name, type, external_id)
-      VALUES ($1, $2, $3, $4)
-      `,
-      [id, name, oauthUser.profile.provider, oauthUser.profile.id],
-    );
-
-    return { sub: id, name: name, type: oauthUser.profile.provider };
   }
 }

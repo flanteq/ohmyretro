@@ -53,7 +53,7 @@ export class OwnedPool extends Pool {
       });
     }
     return super.connect().then((client) => {
-      this.own(client, client.release.bind(client));
+      this.own(client, client.release.bind(client) as Release);
       return client;
     });
   }

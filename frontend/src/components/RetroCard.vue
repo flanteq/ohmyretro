@@ -6,6 +6,7 @@ import Dropdown from './Dropdown.vue';
 import { confirmAction } from '../lib/confirmation';
 import { t } from '../lib/i18n';
 import { session } from '../lib/session';
+import { boardCommandApplied } from '../lib/board-command';
 const props = defineProps({ card: Object, board: Object, nested: Boolean });
 const { state, can, command, busy } = props.board;
 const { activeEdit, savingEdit } = props.board;
@@ -107,20 +108,22 @@ watch(
   },
 );
 const liked = computed(() => props.card.likes?.includes(session.user.id));
-const commentDraftKey = computed(
-  () => `retro-comment:${session.user.id}:${props.card.id}`,
-);
-commentText.value = localStorage.getItem(commentDraftKey.value) || '';
+const commentDraftKey = `retro-comment:${session.user.id}:${props.card.id}`;
+commentText.value = localStorage.getItem(commentDraftKey) || '';
 watch(commentText, (value) =>
   value
-    ? localStorage.setItem(commentDraftKey.value, value)
-    : localStorage.removeItem(commentDraftKey.value),
+    ? localStorage.setItem(commentDraftKey, value)
+    : localStorage.removeItem(commentDraftKey),
 );
 async function addComment() {
-  const text = commentText.value.trim();
+  const submitted = commentText.value;
+  const text = submitted.trim();
   if (
     text &&
-    (await command('comment:create', { cardId: props.card.id, text }))
+    boardCommandApplied(
+      await command('comment:create', { cardId: props.card.id, text }),
+    ) &&
+    commentText.value === submitted
   )
     commentText.value = '';
 }
@@ -128,7 +131,7 @@ async function likeCard() {
   if (liking.value) return;
   liking.value = true;
   try {
-    await command('card:like', { cardId: props.card.id });
+    await command('card:like', { cardId: props.card.id, liked: !liked.value });
   } finally {
     liking.value = false;
   }

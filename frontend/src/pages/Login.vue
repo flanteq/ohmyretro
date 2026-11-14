@@ -1,8 +1,15 @@
 <script setup>
-import { ref } from 'vue';
+import { ref, onBeforeUnmount, onMounted } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { api } from '../lib/api';
-import { session, loadSession, report, safeRedirect } from '../lib/session';
+import {
+  session,
+  loadSession,
+  report,
+  safeRedirect,
+  captureSession,
+  isSessionCurrent,
+} from '../lib/session';
 import { t } from '../lib/i18n';
 import Icon from '../components/Icon.vue';
 const route = useRoute(),
@@ -11,9 +18,22 @@ const name = ref(''),
   password = ref(''),
   mode = ref('guest'),
   busy = ref(false);
+let disposed = false;
+onBeforeUnmount(() => {
+  disposed = true;
+});
+onMounted(() => {
+  if (route.query.authError === 'AUTH_OAUTH_FAILED') {
+    report(new Error('AUTH_OAUTH_FAILED'));
+    const query = { ...route.query };
+    delete query.authError;
+    router.replace({ path: '/', query });
+  }
+});
 async function login() {
   if (!name.value.trim() || busy.value) return;
   busy.value = true;
+  const captured = captureSession();
   try {
     await api(`/api/auth/${mode.value}`, {
       method: 'POST',
@@ -22,10 +42,12 @@ async function login() {
           ? { username: name.value.trim() }
           : { username: name.value.trim(), password: password.value },
     });
-    await loadSession(true);
+    if (disposed || !isSessionCurrent(captured)) return;
+    await loadSession(true, true);
+    if (disposed || session.suspended) return;
     await router.replace(safeRedirect(route.query.redirect));
   } catch (error) {
-    report(error);
+    if (!disposed) report(error);
   } finally {
     busy.value = false;
   }

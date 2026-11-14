@@ -1,3 +1,12 @@
+import { SessionService } from '../src/auth/session.service';
+import { registerPrincipal, testSettings, testRates } from './auth-fixture';
+import { stub, gatewayInternals, FixtureSocket } from './test-types';
+import type {
+  AuthUser,
+  AuthUserType,
+  AuthUserExtended,
+} from '../src/auth/auth.context';
+import type { RetroPhase } from '../src/boards/boards.policy';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -43,15 +52,15 @@ export async function r1Fixture(upgrade = true) {
     connectionTimeoutMillis: 5000,
   });
   const schema = `r1_${randomBytes(8).toString('hex')}`;
-  const identity = await admin.query(
+  const identity = await admin.query<{ name: string; address: string | null }>(
     'SELECT current_database() AS name, inet_server_addr() AS address',
   );
   expect(identity.rows[0].name).toBe('retro_r1_test_20261113');
   expect(identity.rows[0].address).not.toBeNull();
-  await admin.query(
+  await admin.query<Record<string, unknown>>(
     'CREATE EXTENSION IF NOT EXISTS "uuid-ossp" WITH SCHEMA public',
   );
-  await admin.query(`DO $$ BEGIN
+  await admin.query<Record<string, unknown>>(`DO $$ BEGIN
     IF NOT EXISTS(SELECT 1 FROM pg_type t JOIN pg_namespace n ON n.oid=t.typnamespace WHERE n.nspname='public' AND t.typname='board_role') THEN
       CREATE TYPE public.board_role AS ENUM('owner','moderator','participant','readonly');
     END IF;
@@ -59,7 +68,7 @@ export async function r1Fixture(upgrade = true) {
       CREATE TYPE public.board_phase AS ENUM('created','brainstorm','voting','discussion','closed');
     END IF;
   END $$`);
-  await admin.query(`CREATE SCHEMA "${schema}"`);
+  await admin.query<Record<string, unknown>>(`CREATE SCHEMA "${schema}"`);
   const config = {
     connectionString: target.href,
     options: `-c search_path=${schema},public`,
@@ -81,23 +90,38 @@ export async function r1Fixture(upgrade = true) {
     if (upgrade) {
       const db = await pool.connect();
       try {
-        await db.query('BEGIN');
+        await db.query<Record<string, unknown>>('BEGIN');
         await db.query(migration004());
-        await db.query('COMMIT');
+        await db.query<Record<string, unknown>>('COMMIT');
       } catch (error) {
-        await db.query('ROLLBACK');
+        await db.query<Record<string, unknown>>('ROLLBACK');
         throw error;
       } finally {
         db.release();
       }
     }
+    if (upgrade)
+      await pool.query(
+        readFileSync(
+          join(__dirname, '../migrations/005_board_sync.sql'),
+          'utf8',
+        ),
+      );
+    for (const name of ['006_auth_identity.sql', '007_auth_sessions.sql'])
+      await pool.query(
+        readFileSync(join(__dirname, '../migrations', name), 'utf8'),
+      );
   } catch (error) {
     await pool.end();
     await observer.end();
-    await admin.query(`DROP SCHEMA "${schema}" CASCADE`);
+    await admin.query<Record<string, unknown>>(
+      `DROP SCHEMA "${schema}" CASCADE`,
+    );
     await admin.end();
     throw error;
   }
+  const settings = testSettings();
+  const sessions = new SessionService(pool, settings);
   const boards = new BoardsRepository(pool);
   const cardsRepo = new CardsRepository(pool);
   const cards = new CardsService(cardsRepo);
@@ -109,10 +133,12 @@ export async function r1Fixture(upgrade = true) {
     cards,
     comments,
     new UsersRepository(pool),
+    sessions,
     coordinator,
   );
   const permission = new PermissionService(service);
   const timers = new TimerRepository(pool);
+  if (!process.env.JWT_SECRET) process.env.JWT_SECRET = 'r1-pg-test-only';
   const gateway = new BoardsGateway(
     service,
     cards,
@@ -120,28 +146,46 @@ export async function r1Fixture(upgrade = true) {
     timers,
     boards,
     permission,
-    { regenerate: async () => [] } as any,
+    stub({
+      regenerate: () => Promise.resolve([]),
+      getOrCreate: () => Promise.resolve([]),
+      clear: () => {},
+    }),
+    sessions,
+    settings,
+    testRates(),
     coordinator,
   );
-  const events: { event: string; payload: any; boardId: string }[] = [];
-  gateway.server = {
+  const events: {
+    event: string;
+    payload: unknown;
+    boardId: string;
+    socketId?: string;
+  }[] = [];
+  gateway.server = stub({
     to: (boardId: string) => ({
-      emit: (event: string, payload: any) =>
+      emit: (event: string, payload: unknown) =>
         events.push({ event, payload, boardId }),
     }),
-  } as any;
-  const user = async (type = 'guest') => {
-    const actor = { sub: randomUUID(), name: 'R1 fixture', type };
-    await pool.query('INSERT INTO users(id,name,type) VALUES($1,$2,$3)', [
-      actor.sub,
-      actor.name,
+  });
+  const fixtureGateway = installFixtureCommands(gateway);
+  const user = async (type: AuthUserType = 'guest') => {
+    const actor: AuthUserExtended = {
+      sub: randomUUID(),
+      name: 'R1 fixture',
+      avatarUrl: null,
       type,
-    ]);
-    return actor as any;
+    };
+    await pool.query<Record<string, unknown>>(
+      "INSERT INTO users(id,name,type,external_id) VALUES($1::uuid,$2,$3,CASE WHEN $3 IN ('google','github','ldap') THEN $1::text ELSE NULL END)",
+      [actor.sub, actor.name, type],
+    );
+    await registerPrincipal(actor, pool, sessions);
+    return actor;
   };
   const board = async (
-    owner: any,
-    phase = 'brainstorm',
+    owner: AuthUser,
+    phase: RetroPhase = 'brainstorm',
     password: string | null = null,
   ) => {
     const made = await service.createBoard(owner, {
@@ -150,24 +194,46 @@ export async function r1Fixture(upgrade = true) {
       column_names: ['Good', 'Improve'],
       password,
     });
-    await boards.changePhase(made.boardId, phase as any);
-    const columns = await pool.query(
+    if (!made.boardId) throw new Error('Fixture board was not created');
+    await boards.changePhase(made.boardId, phase);
+    const columns = await pool.query<{ id: string }>(
       'SELECT id FROM board_columns WHERE board_id=$1 ORDER BY position',
       [made.boardId],
     );
     return {
       id: made.boardId,
-      columns: columns.rows.map((row) => row.id) as string[],
+      columns: columns.rows.map((row) => row.id),
     };
   };
-  const socket = (actor: any, boardId: string) => {
-    const client: any = {
+  const socket = (actor: AuthUser, boardId: string) => {
+    const client = stub<FixtureSocket>({
       id: randomUUID(),
       connected: true,
-      data: { user: actor },
-      emit: (event, payload) => events.push({ boardId, event, payload }),
-    };
-    (gateway as any).socketToUser.set(client.id, `${boardId}:${actor.sub}`);
+      leave: () => {},
+      data: { user: actor, authSession: actor.session!.id },
+      emit: (event: string, payload: unknown) => {
+        if (event === 'board:event')
+          for (const change of (
+            payload as { changes: { event: string; payload: unknown }[] }
+          ).changes)
+            events.push({ boardId, socketId: client.id, ...change });
+        else if (event === 'board:signal')
+          events.push({
+            boardId,
+            socketId: client.id,
+            event: (payload as { event: string }).event,
+            payload: (payload as { payload: unknown }).payload,
+          });
+      },
+    });
+    const joinRequestId = randomUUID();
+    client.data.boardBinding = { boardId, joinRequestId };
+    gatewayInternals(gateway).socketToUser.set(
+      client.id,
+      `${boardId}:${actor.sub}`,
+    );
+    gatewayInternals(gateway).sockets.set(client.id, client);
+    coordinator.subscribe(client.id, boardId, joinRequestId);
     return client;
   };
   return {
@@ -183,17 +249,22 @@ export async function r1Fixture(upgrade = true) {
     service,
     permission,
     timers,
-    gateway,
+    sessions,
+    settings,
+    gateway: fixtureGateway,
     events,
     user,
     board,
     socket,
     async close() {
       gateway.onModuleDestroy();
+      sessions.onModuleDestroy();
       await pool.end();
       await observer.end();
       try {
-        await admin.query(`DROP SCHEMA "${schema}" CASCADE`);
+        await admin.query<Record<string, unknown>>(
+          `DROP SCHEMA "${schema}" CASCADE`,
+        );
       } finally {
         await admin.end();
       }
@@ -207,4 +278,93 @@ export function gate() {
     release = resolve;
   });
   return { wait, release };
+}
+
+export function commandIntent(issuedAt = Date.now()) {
+  return { issuedAt, commandId: `${issuedAt}:${randomUUID()}` };
+}
+export type FixtureCommandName =
+  | 'handleEditStart'
+  | 'handleEditSave'
+  | 'handleEditHeartbeat'
+  | 'handleEditCancel'
+  | 'handleNewCard'
+  | 'handleDeleteCard'
+  | 'handleToggleLike'
+  | 'handleMoveCard'
+  | 'handleGroupCard'
+  | 'addComment'
+  | 'handleDeleteCardComment'
+  | 'startTimer'
+  | 'stopTimer'
+  | 'handleLikesLimit'
+  | 'handleUserToggleModerator'
+  | 'handlePhaseSet';
+type WithFixtureEnvelope<T> = Omit<
+  T,
+  'commandId' | 'issuedAt' | 'joinRequestId'
+> &
+  Partial<
+    Pick<
+      import('../src/boards/board-command.types').CommandInput,
+      'commandId' | 'issuedAt' | 'joinRequestId'
+    >
+  >;
+export type FixtureGateway = Omit<BoardsGateway, FixtureCommandName> & {
+  [K in FixtureCommandName]: (
+    data: WithFixtureEnvelope<Parameters<BoardsGateway[K]>[0]>,
+    socket: FixtureSocket,
+  ) => ReturnType<BoardsGateway[K]>;
+};
+
+export function installFixtureCommands(
+  gateway: BoardsGateway | FixtureGateway,
+): FixtureGateway {
+  for (const name of [
+    'handleEditStart',
+    'handleEditSave',
+    'handleEditHeartbeat',
+    'handleEditCancel',
+    'handleNewCard',
+    'handleDeleteCard',
+    'handleToggleLike',
+    'handleMoveCard',
+    'handleGroupCard',
+    'addComment',
+    'handleDeleteCardComment',
+    'startTimer',
+    'stopTimer',
+    'handleLikesLimit',
+    'handleUserToggleModerator',
+    'handlePhaseSet',
+  ] as const) {
+    type Handler = (
+      data: Record<string, unknown>,
+      socket: FixtureSocket,
+    ) => Promise<{ ok?: boolean; message?: string }>;
+    const handlers = stub<Record<typeof name, Handler>>(gateway);
+    const original = handlers[name].bind(gateway) as Handler;
+    handlers[name] = async (data, socket) => {
+      const result = await original(
+        {
+          ...commandIntent(),
+          joinRequestId: socket.data.boardBinding?.joinRequestId,
+          ...data,
+        },
+        socket,
+      );
+      if (
+        result?.ok === false &&
+        ![
+          'handleEditStart',
+          'handleEditSave',
+          'handleEditHeartbeat',
+          'handleEditCancel',
+        ].includes(name)
+      )
+        throw new Error(result.message);
+      return result;
+    };
+  }
+  return stub<FixtureGateway>(gateway);
 }

@@ -1,37 +1,201 @@
+import type { BoardPhaseState } from './boards.types';
 import { Injectable } from '@nestjs/common';
+import { randomUUID } from 'node:crypto';
 import { CardEditLocks } from './card-edit-locks';
+import type { BoardTransaction } from './board-transaction';
 
-// One process owns both the lease queue and publication after a database commit.
+export type BoardChange = {
+  event: string;
+  payload: unknown;
+  socketId?: string;
+};
+export type BoardSubscription = {
+  boardId: string;
+  joinRequestId: string;
+  subscriptionId: string;
+  epoch: string;
+  revision: number;
+  socketId: string;
+  needsSync: boolean;
+};
+
+// One process owns the queue, ephemeral state and personalized publication cursor.
 @Injectable()
 export class BoardCoordinator {
-  private publisher: (boardId: string, event: string, payload: any) => void =
-    () => {};
+  readonly epoch = randomUUID();
+  private publisher: (
+    boardId: string,
+    event: string,
+    payload: unknown,
+  ) => void = () => {};
+  private streamPublisher?: (
+    socketId: string,
+    event: string,
+    payload: unknown,
+  ) => void;
+  private pending = new Map<string, BoardChange[]>();
+  private subscriptions = new Map<string, BoardSubscription>();
+  private markers = new Map<string, string>();
+  private deletedBoards = new Set<string>();
+  private publishFailures = new Set<string>();
+  private deletedHandler: (boardId: string) => void = () => {};
+  private reconciler: (context: BoardTransaction) => Promise<void> = () =>
+    Promise.resolve();
+  setReconciler(callback: (context: BoardTransaction) => Promise<void>) {
+    this.reconciler = callback;
+  }
+  beforeChange(context: BoardTransaction) {
+    return this.reconciler(context);
+  }
   readonly edits = new CardEditLocks((boardId, edit) =>
     this.emit(boardId, 'event:card:editing', edit),
   );
-
+  setDeletedHandler(handler: (boardId: string) => void) {
+    this.deletedHandler = handler;
+  }
+  hasDirty(boardId: string) {
+    return (
+      this.publishFailures.has(boardId) ||
+      [...this.subscriptions.values()].some(
+        (sub) => sub.boardId === boardId && sub.needsSync,
+      )
+    );
+  }
   setPublisher(
-    publisher: (boardId: string, event: string, payload: any) => void,
+    publisher: (boardId: string, event: string, payload: unknown) => void,
   ) {
     this.publisher = publisher;
   }
-
-  run<T>(boardId: string, operation: () => Promise<T>) {
-    return this.edits.run(boardId, operation);
+  setStreamPublisher(
+    publisher: (socketId: string, event: string, payload: unknown) => void,
+  ) {
+    this.streamPublisher = publisher;
   }
-
-  emit(boardId: string, event: string, payload: any) {
-    this.publisher(boardId, event, payload);
+  run<T>(boardId: string, operation: () => Promise<T>): Promise<T> {
+    return this.edits.run(boardId, async () => {
+      this.publishFailures.delete(boardId);
+      this.pending.set(boardId, []);
+      try {
+        return await operation();
+      } finally {
+        const changes = this.pending.get(boardId) ?? [];
+        this.pending.delete(boardId);
+        this.publish(boardId, changes);
+        if (this.deletedBoards.delete(boardId)) this.deletedHandler(boardId);
+      }
+    });
   }
-
-  phase(board: any) {
-    this.edits.invalidate(board.id);
-    this.emit(board.id, 'state:board:phase', board);
+  subscribe(socketId: string, boardId: string, joinRequestId: string) {
+    this.subscriptions.set(socketId, {
+      socketId,
+      boardId,
+      joinRequestId,
+      subscriptionId: randomUUID(),
+      epoch: this.epoch,
+      revision: 0,
+      needsSync: false,
+    });
+    return this.cursor(socketId)!;
+  }
+  unsubscribe(socketId: string) {
+    this.subscriptions.delete(socketId);
+  }
+  cursor(
+    socketId: string,
+  ): Omit<BoardSubscription, 'socketId' | 'needsSync'> | null {
+    const sub = this.subscriptions.get(socketId);
+    if (!sub) return null;
+    const cursor = { ...sub };
+    delete (cursor as Partial<BoardSubscription>).socketId;
+    delete (cursor as Partial<BoardSubscription>).needsSync;
+    return cursor;
+  }
+  needsSync(socketId: string) {
+    return this.subscriptions.get(socketId)?.needsSync ?? true;
+  }
+  dirty(boardId: string) {
+    for (const sub of this.subscriptions.values())
+      if (sub.boardId === boardId) sub.needsSync = true;
+  }
+  marker(boardId: string) {
+    return this.markers.get(boardId);
+  }
+  remember(boardId: string, revision: string) {
+    this.markers.set(boardId, String(revision));
+  }
+  emit(boardId: string, event: string, payload: unknown, socketId?: string) {
+    const change = { event, payload, socketId };
+    const pending = this.pending.get(boardId);
+    if (pending) pending.push(change);
+    else this.publish(boardId, [change]);
+  }
+  signal(boardId: string, event: string, payload: unknown) {
+    for (const sub of this.subscriptions.values())
+      if (sub.boardId === boardId) {
+        try {
+          this.streamPublisher?.(sub.socketId, 'board:signal', {
+            ...this.cursor(sub.socketId),
+            event,
+            payload,
+          });
+        } catch {
+          /* Best effort hints do not advance the reliable head. */
+        }
+      }
+  }
+  private publish(boardId: string, changes: BoardChange[]) {
+    if (!changes.length) return;
+    if (!this.streamPublisher) {
+      for (const change of changes)
+        try {
+          this.publisher(boardId, change.event, change.payload);
+        } catch {
+          this.dirty(boardId);
+        }
+      return;
+    }
+    for (const sub of this.subscriptions.values()) {
+      if (sub.boardId !== boardId) continue;
+      const visible = changes
+        .filter(
+          (change) => !change.socketId || change.socketId === sub.socketId,
+        )
+        .map(({ event, payload }) => ({ event, payload }));
+      if (!visible.length) continue;
+      sub.revision++;
+      if (!Number.isSafeInteger(sub.revision)) {
+        sub.needsSync = true;
+        sub.revision = Number.MAX_SAFE_INTEGER;
+      }
+      try {
+        this.streamPublisher(sub.socketId, 'board:event', {
+          ...this.cursor(sub.socketId),
+          changes: sub.needsSync ? [] : visible,
+          ...(sub.needsSync ? { needsSync: true } : {}),
+        });
+      } catch {
+        sub.needsSync = true;
+        this.publishFailures.add(boardId);
+      }
+    }
+  }
+  phase(
+    board: Pick<BoardPhaseState, 'id'> & Partial<BoardPhaseState>,
+    cleanup = true,
+  ) {
+    const { commit_revision, ...visible } = board;
+    delete visible.last_activity_at;
+    if (commit_revision !== undefined)
+      this.remember(board.id, String(commit_revision));
+    if (cleanup) this.edits.invalidate(board.id);
+    this.emit(board.id, 'state:board:phase', visible);
     this.emit(board.id, 'state:timer', board.timers ?? null);
   }
-
   deleted(boardId: string) {
     this.edits.invalidate(boardId);
     this.emit(boardId, 'event:board:delete', { boardId });
+    this.markers.delete(boardId);
+    if (this.pending.has(boardId)) this.deletedBoards.add(boardId);
+    else this.deletedHandler(boardId);
   }
 }

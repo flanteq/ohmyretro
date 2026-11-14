@@ -21,6 +21,7 @@ export const router = createRouter({
 });
 router.beforeEach(async (to) => {
   await loadSession();
+  if (session.suspended) return false;
   if (to.meta.auth && !session.user)
     return { path: '/', query: { redirect: to.fullPath } };
   if (to.path === '/' && session.user) {

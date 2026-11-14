@@ -1,4 +1,6 @@
+import { boardPost } from './board-api';
 import { test, expect } from '@playwright/test';
+import { issuePhotoAccountBrowserSession } from './r4-session-fixture';
 
 async function login(page, name = 'Browser tester') {
   await page.goto('/');
@@ -315,7 +317,7 @@ test('grouping and moving cards with menus, then closing without exposing a pass
     page.locator('.retro-column').first().getByText('Idea A'),
   ).toBeVisible();
   const id = page.url().split('/').pop();
-  const response = await page.request.post(`/api/boards/${id}/close`);
+  const response = await boardPost(page, `/api/boards/${id}/close`);
   expect(response.ok()).toBe(true);
   expect((await response.json()).board).not.toHaveProperty('password_hash');
   await expect(page.locator('.board-heading .phase-label')).toHaveText(
@@ -326,36 +328,10 @@ test('grouping and moving cards with menus, then closing without exposing a pass
 test('profile photo cropping and upload for an authenticated account', async ({
   page,
   context,
+  baseURL,
 }) => {
-  const { randomUUID } = await import('node:crypto');
-  const { default: pg } = await import('pg');
-  const { default: jwt } = await import('jsonwebtoken');
-  if (!process.env.DATABASE_URL?.endsWith('/retro_test'))
-    throw new Error('Photo test requires the isolated retro_test database');
-  const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL });
-  const id = randomUUID();
-  try {
-    await pool.query(
-      "INSERT INTO users (id, name, type, external_id) VALUES ($1, 'Photo tester', 'google', $2)",
-      [id, id],
-    );
-  } finally {
-    await pool.end();
-  }
-  const token = jwt.sign(
-    { sub: id, name: 'Photo tester', type: 'google' },
-    process.env.JWT_SECRET,
-    { expiresIn: '5m' },
-  );
-  await context.addCookies([
-    {
-      name: 'token',
-      value: token,
-      url: 'http://127.0.0.1:3000',
-      httpOnly: true,
-      sameSite: 'Lax',
-    },
-  ]);
+  const account = await issuePhotoAccountBrowserSession(context, baseURL);
+  expect(account.user.type).toBe('google');
   await page.goto('/profile');
   const png = await page.evaluate(() => {
     const canvas = document.createElement('canvas');

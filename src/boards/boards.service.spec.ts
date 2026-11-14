@@ -1,3 +1,5 @@
+import { unitSessions } from '../../test/auth-fixture';
+import { stub } from '../../test/test-types';
 import { BoardsService } from './boards.service';
 import { DEFAULT_COLUMN_COLORS } from '../columns/column-colors';
 import * as bcrypt from 'bcrypt';
@@ -5,20 +7,24 @@ import * as bcrypt from 'bcrypt';
 jest.mock('bcrypt', () => ({ hash: jest.fn() }));
 
 describe('BoardsService', () => {
-  let repo: any;
+  function makeRepo() {
+    return {
+      getBoardById: jest.fn<Promise<unknown>, unknown[]>(),
+      roleGet: jest.fn<Promise<unknown>, unknown[]>(),
+      changePhase: jest.fn<Promise<unknown>, unknown[]>(),
+    };
+  }
+  let repo: ReturnType<typeof makeRepo>;
   let service: BoardsService;
   beforeEach(() => {
-    repo = {
-      getBoardById: jest.fn(),
-      roleGet: jest.fn(),
-      changePhase: jest.fn(),
-    };
+    repo = makeRepo();
     service = new BoardsService(
-      repo,
-      {} as any,
-      {} as any,
-      {} as any,
-      {} as any,
+      stub(repo),
+      stub({}),
+      stub({}),
+      stub({}),
+      stub({}),
+      unitSessions(),
     );
   });
   it('does not expose a password hash in a board view', async () => {
@@ -28,7 +34,7 @@ describe('BoardsService', () => {
       password_hash: 'private',
     });
     const board = await service.getBoardById('board');
-    expect(board.board_type).toBe('protected');
+    expect(board!.board_type).toBe('protected');
     expect(board).not.toHaveProperty('password_hash');
   });
   it('does not grant a default participant role on a protected board', async () => {
@@ -74,24 +80,41 @@ describe('BoardsService.createBoard', () => {
     column_names: ['First', 'Unused', 'Third', 'Fourth'],
     column_colors: ['blue', 'amber', 'violet'],
   };
-  let client: any;
-  let repo: any;
-  let columns: any;
+  let client: import('pg').PoolClient;
+  function makeRepo() {
+    return {
+      transaction: jest.fn(
+        (operation: (db: import('pg').PoolClient) => Promise<unknown>) =>
+          operation(client),
+      ),
+      createBoard: jest
+        .fn()
+        .mockResolvedValue({ id: 'created', created_at: createdAt }),
+      addOwner: jest.fn<Promise<unknown>, unknown[]>().mockResolvedValue({}),
+    };
+  }
+  let repo: ReturnType<typeof makeRepo>;
+  let columns: { createColumn: jest.Mock<Promise<unknown>, unknown[]> };
   let service: BoardsService;
   let log: jest.SpyInstance;
 
   beforeEach(() => {
     jest.clearAllMocks();
-    client = { query: jest.fn() };
-    repo = {
-      transaction: jest.fn(async (operation) => operation(client)),
-      createBoard: jest
-        .fn()
-        .mockResolvedValue({ id: 'created', created_at: createdAt }),
-      addOwner: jest.fn().mockResolvedValue({}),
+    client = stub({ query: jest.fn() });
+    repo = makeRepo();
+    columns = {
+      createColumn: jest
+        .fn<Promise<unknown>, unknown[]>()
+        .mockResolvedValue({}),
     };
-    columns = { createColumn: jest.fn().mockResolvedValue({}) };
-    service = new BoardsService(repo, columns, {} as any, {} as any, {} as any);
+    service = new BoardsService(
+      stub(repo),
+      stub(columns),
+      stub({}),
+      stub({}),
+      stub({}),
+      unitSessions(),
+    );
     log = jest.spyOn(console, 'log').mockImplementation(() => {});
     (bcrypt.hash as jest.Mock).mockResolvedValue('hashed-password');
   });

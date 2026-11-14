@@ -1,3 +1,4 @@
+import { boardPost } from './board-api';
 import { test, expect } from '@playwright/test';
 
 test('comments expand and collapse smoothly, keep drafts through rapid toggles and respect reduced motion', async ({
@@ -8,7 +9,7 @@ test('comments expand and collapse smoothly, keep drafts through rapid toggles a
   await page.getByPlaceholder('Ваше имя').fill('Comments owner');
   await page.getByRole('button', { name: 'Продолжить как гость' }).click();
   await expect(page).toHaveURL(/\/myboards$/);
-  const response = await page.request.post('/api/boards', {
+  const response = await boardPost(page, '/api/boards', {
     data: {
       board_name: 'Comment animation',
       columns: ['0', '1'],
@@ -29,16 +30,12 @@ test('comments expand and collapse smoothly, keep drafts through rapid toggles a
       .click();
     await expect(column.locator('.card-text', { hasText: text })).toBeVisible();
   }
-  const card = column
-    .locator('.retro-card')
-    .filter({
-      has: page.locator('.card-text', { hasText: /^Comments card$/ }),
-    });
-  const below = column
-    .locator('.retro-card')
-    .filter({
-      has: page.locator('.card-text', { hasText: /^Below the comments$/ }),
-    });
+  const card = column.locator('.retro-card').filter({
+    has: page.locator('.card-text', { hasText: /^Comments card$/ }),
+  });
+  const below = column.locator('.retro-card').filter({
+    has: page.locator('.card-text', { hasText: /^Below the comments$/ }),
+  });
   const toggle = card.getByRole('button', {
     name: 'Показать комментарии',
     exact: true,

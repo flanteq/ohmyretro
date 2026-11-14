@@ -1,9 +1,6 @@
-const { validateSql, verifyLedger } = require('../../scripts/migrate.cjs');
-const {
-  BoundedClient,
-  databaseConfig,
-} = require('../../scripts/pg-client.cjs');
-const { Client } = require('pg');
+import { validateSql, verifyLedger } from '../../scripts/migrate.cjs';
+import { BoundedClient, databaseConfig } from '../../scripts/pg-client.cjs';
+import { Client, QueryResult } from 'pg';
 
 describe('migration policy and driver timeout safety', () => {
   it('accepts applied prefixes or the complete four-file baseline followed by applied entries', () => {
@@ -12,7 +9,10 @@ describe('migration policy and driver timeout safety', () => {
       name: `00${i + 1}_known.sql`,
       checksum: `hash${i}`,
     }));
-    const row = (file, kind = 'applied') => ({
+    const row = (
+      file: { version: number; name: string; checksum: string },
+      kind = 'applied',
+    ) => ({
       ...file,
       kind,
       applied_at: new Date(),
@@ -79,7 +79,7 @@ describe('migration policy and driver timeout safety', () => {
   it('does not confuse DO bodies, identifiers, strings, or nested comments with transaction controls', () => {
     expect(() =>
       validateSql(`DO $body$ BEGIN RAISE NOTICE 'COMMIT'; END $body$;
-      SELECT 'COMMIT; ''ROLLBACK''', E'escaped\\\' quote; COMMIT';
+      SELECT 'COMMIT; ''ROLLBACK''', E'escaped\\' quote; COMMIT';
       SELECT "COMMIT", foo$tag$ FROM example;
       /* outer /* COMMIT; */ END; */ SELECT 1;`),
     ).not.toThrow();
@@ -137,14 +137,18 @@ describe('migration policy and driver timeout safety', () => {
 
   it('retires a timed-out promise query before reporting the error', async () => {
     const client = new BoundedClient({});
-    const end = jest.spyOn(client, 'end').mockResolvedValue(undefined);
+    const promiseClient: { end: () => Promise<void> } = client;
+    const promiseDriver: {
+      query: (sql: string) => Promise<QueryResult<Record<string, unknown>>>;
+    } = Client.prototype;
+    const end = jest.spyOn(promiseClient, 'end').mockResolvedValue(undefined);
     const query = jest
-      .spyOn(Client.prototype, 'query')
+      .spyOn(promiseDriver, 'query')
       .mockRejectedValueOnce(new Error('Query read timeout'));
     try {
-      await expect(client.query('SELECT 1')).rejects.toThrow(
-        'Query read timeout',
-      );
+      await expect(
+        client.query<Record<string, unknown>>('SELECT 1'),
+      ).rejects.toThrow('Query read timeout');
       expect(end).toHaveBeenCalledTimes(1);
     } finally {
       query.mockRestore();
@@ -153,15 +157,19 @@ describe('migration policy and driver timeout safety', () => {
 
   it('retires a timed-out callback query before invoking its callback', () => {
     const client = new BoundedClient({});
-    const end = jest.spyOn(client, 'end').mockResolvedValue(undefined);
+    const promiseClient: { end: () => Promise<void> } = client;
+    const callbackDriver: {
+      query: (sql: string, callback: (error: Error) => void) => void;
+    } = Client.prototype;
+    const end = jest.spyOn(promiseClient, 'end').mockResolvedValue(undefined);
     const query = jest
-      .spyOn(Client.prototype, 'query')
-      .mockImplementationOnce((...args: any[]) => {
-        args[args.length - 1](new Error('Query read timeout'));
+      .spyOn(callbackDriver, 'query')
+      .mockImplementationOnce((_sql, callback) => {
+        callback(new Error('Query read timeout'));
       });
     const callback = jest.fn(() => expect(end).toHaveBeenCalledTimes(1));
     try {
-      client.query('SELECT 1', callback);
+      client.query<Record<string, unknown>>('SELECT 1', callback);
       expect(callback).toHaveBeenCalledTimes(1);
     } finally {
       query.mockRestore();
