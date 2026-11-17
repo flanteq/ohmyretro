@@ -1,11 +1,193 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { api, setApiSessionHooks } from '../src/lib/api';
+import { api, apiBlob, setApiSessionHooks } from '../src/lib/api';
 let generation, hooks;
 const response = (status, payload) => ({
   ok: status < 400,
   status,
   headers: { get: () => null },
   json: async () => payload,
+});
+
+describe('binary HTTP session boundary', () => {
+  const path = '/api/boards/board/export';
+  const options = () => ({
+    method: 'POST',
+    body: { format: 'pdf', includeAuthors: false, locale: 'en' },
+    type: 'application/pdf',
+    maxBytes: 8,
+  });
+  const binary = (chunks, headers = {}) =>
+    new Response(
+      new ReadableStream({
+        start(controller) {
+          for (const chunk of chunks) controller.enqueue(new Uint8Array(chunk));
+          controller.close();
+        },
+      }),
+      { headers: { 'content-type': 'application/pdf', ...headers } },
+    );
+  it('posts with the existing session header and preserves attachment metadata', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue(
+        binary([[37, 80, 68, 70]], {
+          'content-disposition': "attachment; filename*=UTF-8''report.pdf",
+        }),
+      ),
+    );
+    const result = await apiBlob(path, options());
+    expect(await result.blob.text()).toBe('%PDF');
+    expect(result.contentDisposition).toContain('report.pdf');
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(fetch.mock.calls[0][1]).toMatchObject({
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { 'X-Session-Id': 'sid', 'Content-Type': 'application/json' },
+      body: JSON.stringify(options().body),
+    });
+  });
+  it.each([401, 409, 429])(
+    'preserves structured %s errors without repeating generation',
+    async (status) => {
+      const code =
+        status === 401
+          ? 'AUTH_UNAUTHORIZED'
+          : status === 409
+            ? 'EXPORT_STATE_CHANGED'
+            : 'EXPORT_BUSY';
+      vi.stubGlobal(
+        'fetch',
+        vi.fn().mockResolvedValue(
+          response(status, {
+            code,
+            message: 'unsafe details',
+            correlationId: 'safe-id',
+            retryAfterMs: 1000,
+          }),
+        ),
+      );
+      await expect(apiBlob(path, options())).rejects.toMatchObject({
+        code,
+        status,
+        correlationId: 'safe-id',
+        retryAfterMs: 1000,
+      });
+      expect(fetch).toHaveBeenCalledTimes(1);
+      expect(hooks.unauthorized).toHaveBeenCalledTimes(status === 401 ? 1 : 0);
+      expect(hooks.changed).not.toHaveBeenCalled();
+    },
+  );
+  it('uses the existing SESSION_CHANGED refresh hook', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue(response(409, { code: 'SESSION_CHANGED' })),
+    );
+    await expect(apiBlob(path, options())).rejects.toMatchObject({
+      code: 'SESSION_CHANGED',
+    });
+    expect(hooks.changed).toHaveBeenCalledTimes(1);
+  });
+  it('never accepts an HTML error page as a downloadable PDF', async () => {
+    const cancel = vi.fn();
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue(
+        new Response(new ReadableStream({ cancel }), {
+          headers: { 'content-type': 'text/html' },
+        }),
+      ),
+    );
+    await expect(apiBlob(path, options())).rejects.toMatchObject({
+      code: 'EXPORT_UNAVAILABLE',
+    });
+    expect(cancel).toHaveBeenCalledTimes(1);
+  });
+  it.each([{}, { 'content-length': '4' }])(
+    'bounds streaming bytes even with missing or inaccurate length %j',
+    async (headers) => {
+      vi.stubGlobal(
+        'fetch',
+        vi.fn().mockResolvedValue(
+          binary(
+            [
+              [1, 2, 3, 4],
+              [5, 6, 7, 8, 9],
+            ],
+            headers,
+          ),
+        ),
+      );
+      await expect(apiBlob(path, options())).rejects.toMatchObject({
+        code: 'EXPORT_TOO_LARGE',
+      });
+    },
+  );
+  it('rejects an excessive advertised length before reading any bytes', async () => {
+    const cancel = vi.fn();
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue(
+        new Response(new ReadableStream({ cancel }), {
+          headers: { 'content-type': 'application/pdf', 'content-length': '9' },
+        }),
+      ),
+    );
+    await expect(apiBlob(path, options())).rejects.toMatchObject({
+      code: 'EXPORT_TOO_LARGE',
+    });
+    expect(cancel).toHaveBeenCalledTimes(1);
+  });
+  it('ignores old-session bytes after the response body completes', async () => {
+    let stream;
+    const cancel = vi.fn();
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue(
+        new Response(
+          new ReadableStream({
+            start(controller) {
+              stream = controller;
+            },
+            cancel,
+          }),
+          { headers: { 'content-type': 'application/pdf' } },
+        ),
+      ),
+    );
+    const result = apiBlob(path, options());
+    await Promise.resolve();
+    generation++;
+    stream.enqueue(new Uint8Array([1]));
+    await expect(result).rejects.toMatchObject({ cancelled: true });
+    expect(hooks.unauthorized).not.toHaveBeenCalled();
+    expect(cancel).toHaveBeenCalledTimes(1);
+  });
+  it('aborts an in-progress body without returning a partial file', async () => {
+    const cancel = vi.fn();
+    const controller = new AbortController();
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue(
+        new Response(new ReadableStream({ cancel }), {
+          headers: { 'content-type': 'application/pdf' },
+        }),
+      ),
+    );
+    const result = apiBlob(path, { ...options(), signal: controller.signal });
+    await Promise.resolve();
+    await Promise.resolve();
+    controller.abort();
+    await expect(result).rejects.toMatchObject({ cancelled: true });
+    expect(cancel).toHaveBeenCalledTimes(1);
+  });
+  it('does not request or expose downloads from a suspended session', async () => {
+    hooks.capture = () => ({ suspended: true, sessionId: 'sid', generation });
+    vi.stubGlobal('fetch', vi.fn());
+    await expect(apiBlob(path, options())).rejects.toMatchObject({
+      cancelled: true,
+    });
+    expect(fetch).not.toHaveBeenCalled();
+  });
 });
 beforeEach(() => {
   generation = 0;

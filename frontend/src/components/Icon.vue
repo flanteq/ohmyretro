@@ -34,6 +34,7 @@ import {
   Columns3,
   SlidersHorizontal,
   Pencil,
+  Download,
 } from '@lucide/vue';
 defineProps({
   name: { type: String, default: 'plus' },
@@ -74,6 +75,7 @@ const icons = {
   columns: Columns3,
   sort: SlidersHorizontal,
   edit: Pencil,
+  download: Download,
 };
 </script>
 <template>

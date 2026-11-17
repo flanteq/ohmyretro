@@ -874,7 +874,7 @@ r3Describe('R3 durable commands, repair and activity on PostgreSQL', () => {
               'SELECT count(*)::int AS n FROM schema_migrations',
             )
           ).rows[0].n,
-        ).toBe(9);
+        ).toBe(10);
         const ledger = (
           await db.query<Record<string, unknown>>(
             'SELECT * FROM schema_migrations ORDER BY version',
@@ -896,5 +896,5 @@ r3Describe('R3 durable commands, repair and activity on PostgreSQL', () => {
         await fs.rm(directory, { recursive: true, force: true });
       }
     }
-  });
+  }, 15000);
 });

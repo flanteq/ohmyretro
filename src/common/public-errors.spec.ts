@@ -1,12 +1,54 @@
 import { createRequire } from 'node:module';
 import { HttpException } from '@nestjs/common';
 import { commandError, errorStatus } from '../boards/board-command.types';
+import { ExportBusyError } from '../boards/export/export.service';
 import { SecurityExceptionFilter } from '../auth/security-exception.filter';
 import { stub } from '../../test/test-types';
 import type { ArgumentsHost } from '@nestjs/common';
 import type { Response } from 'express';
 
 describe('R5 safe errors and diagnostic correlation', () => {
+  it.each([1000, 1501, 60000])(
+    'publishes export busy retry timing %d through the HTTP filter',
+    (retryAfterMs) => {
+      const json = jest.fn();
+      const status = jest.fn().mockReturnValue({ json });
+      const setHeader = jest.fn();
+      new SecurityExceptionFilter().catch(
+        new ExportBusyError(retryAfterMs),
+        stub<ArgumentsHost>({
+          getType: () => 'http',
+          switchToHttp: () => ({
+            getResponse: () => stub<Response>({ status, setHeader }),
+            getRequest: () => ({ originalUrl: '/api/boards/report/export' }),
+          }),
+        }),
+      );
+      expect(status).toHaveBeenCalledWith(429);
+      expect(setHeader).toHaveBeenCalledWith(
+        'Retry-After',
+        Math.ceil(retryAfterMs / 1000),
+      );
+      expect(json).toHaveBeenCalledWith(
+        expect.objectContaining({ code: 'EXPORT_BUSY', retryAfterMs }),
+      );
+    },
+  );
+  it.each([
+    ['EXPORT_FORBIDDEN', 403],
+    ['EXPORT_NOT_CLOSED', 409],
+    ['EXPORT_STATE_CHANGED', 409],
+    ['EXPORT_TOO_LARGE', 413],
+    ['EXPORT_BUSY', 429],
+    ['EXPORT_TIMEOUT', 503],
+    ['EXPORT_UNAVAILABLE', 503],
+  ])(
+    'publishes export error %s with its stable HTTP status',
+    (code, status) => {
+      expect(commandError(new Error(code)).code).toBe(code);
+      expect(errorStatus(code)).toBe(status);
+    },
+  );
   it('keeps correlation through HTTP and excludes sensitive failure details from response and diagnostic', () => {
     const log = jest.spyOn(console, 'error').mockImplementation(() => {});
     const failure = commandError(

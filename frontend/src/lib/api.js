@@ -28,7 +28,11 @@ function observeTime(response, payload) {
   if (Number.isSafeInteger(payload?.serverTime))
     observeBoardServerTime(payload.serverTime);
 }
-export async function api(path, { body, ...options } = {}) {
+function assertCurrent({ protectedRequest, captured }) {
+  if (protectedRequest && captured && !sessionHooks?.isCurrent(captured))
+    throw cancelledRequest();
+}
+async function fetchResponse(path, { body, ...options } = {}) {
   const protectedRequest = protectedPath(path);
   const captured = sessionHooks?.capture();
   if (protectedRequest && captured?.suspended) throw cancelledRequest();
@@ -55,9 +59,11 @@ export async function api(path, { body, ...options } = {}) {
       throw cancelledRequest();
     throw new Error('NETWORK_ERROR');
   }
-  const payload = await response.json().catch(() => ({}));
-  if (protectedRequest && captured && !sessionHooks?.isCurrent(captured))
-    throw cancelledRequest();
+  return { response, protectedRequest, captured };
+}
+function finishResponse(context, payload) {
+  const { response, protectedRequest, captured } = context;
+  assertCurrent(context);
   observeTime(response, payload);
   if (!response.ok) {
     const error = requestError(payload, `HTTP_${response.status}`);
@@ -74,6 +80,84 @@ export async function api(path, { body, ...options } = {}) {
     throw error;
   }
   return payload;
+}
+export async function api(path, options = {}) {
+  const context = await fetchResponse(path, options);
+  const payload = await context.response.json().catch(() => ({}));
+  return finishResponse(context, payload);
+}
+
+// Binary responses use the same identity fence and error hooks as JSON calls.
+// Read a bounded stream: Content-Length alone cannot constrain chunked responses.
+export async function apiBlob(path, { type, maxBytes, ...options }) {
+  let context;
+  try {
+    context = await fetchResponse(path, options);
+  } catch (error) {
+    if (options.signal?.aborted) throw cancelledRequest();
+    throw error;
+  }
+  const { response } = context;
+  const check = () => {
+    assertCurrent(context);
+    if (options.signal?.aborted) throw cancelledRequest();
+  };
+  try {
+    check();
+    if (!response.ok) {
+      const payload = await response.json().catch(() => ({}));
+      check();
+      return finishResponse(context, payload);
+    }
+    if (
+      response.headers
+        .get('content-type')
+        ?.split(';')[0]
+        .trim()
+        .toLowerCase() !== type ||
+      !Number.isSafeInteger(maxBytes) ||
+      maxBytes < 1 ||
+      !response.body?.getReader
+    )
+      throw requestError(null, 'EXPORT_UNAVAILABLE');
+    if (Number(response.headers.get('content-length')) > maxBytes)
+      throw requestError(null, 'EXPORT_TOO_LARGE');
+  } catch (error) {
+    await response.body?.cancel?.().catch(() => {});
+    throw error;
+  }
+  const reader = response.body.getReader();
+  const cancel = () => {
+    reader.cancel().catch(() => {});
+  };
+  options.signal?.addEventListener('abort', cancel, { once: true });
+  const chunks = [];
+  let size = 0;
+  try {
+    check();
+    while (true) {
+      const { done, value } = await reader.read();
+      check();
+      if (done) break;
+      size += value.byteLength;
+      if (size > maxBytes) throw requestError(null, 'EXPORT_TOO_LARGE');
+      chunks.push(value);
+    }
+    if (!size) throw requestError(null, 'EXPORT_UNAVAILABLE');
+    finishResponse(context);
+    return {
+      blob: new Blob(chunks, { type }),
+      contentDisposition: response.headers.get('content-disposition') || '',
+    };
+  } catch (error) {
+    cancel();
+    check();
+    if (error.code || error.cancelled) throw error;
+    throw requestError(null, 'NETWORK_ERROR');
+  } finally {
+    options.signal?.removeEventListener('abort', cancel);
+    reader.releaseLock();
+  }
 }
 
 // Opt-in for persistent board operations only. No auth/avatar/general GET retry.

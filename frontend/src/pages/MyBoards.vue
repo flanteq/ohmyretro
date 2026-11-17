@@ -18,6 +18,7 @@ import {
   dismissCreatedBoardNotice,
 } from '../lib/board-creation';
 import Dropdown from '../components/Dropdown.vue';
+import ExportMenu from '../components/ExportMenu.vue';
 import { confirmAction } from '../lib/confirmation';
 import { boardNotice, dismissBoardNotice } from '../lib/board-notice';
 const groups = ref([]),
@@ -241,47 +242,62 @@ onMounted(() => {
             </div>
             <div class="tile-footer">
               <span>{{ board.owner_name || session.user.name }}</span>
-              <Dropdown
-                v-if="board.role === 'owner'"
-                trigger-class="icon-button"
-                :label="t('app.actions')"
-                align="end"
+              <div
+                v-if="board.phase === 'closed' || board.role === 'owner'"
+                class="tile-actions"
               >
-                <template #trigger>
-                  <Icon name="more" />
-                </template>
-                <template #default="{ close }">
-                  <button
-                    type="button"
-                    role="menuitem"
-                    :disabled="actionId === board.id"
-                    @click="
-                      close(true);
-                      action(
-                        board,
-                        board.phase === 'closed' ? 'reopen' : 'close',
-                      );
-                    "
-                  >
-                    {{
-                      board.phase === 'closed'
-                        ? t('app.reopen')
-                        : t('app.close')
-                    }}</button
-                  ><button
-                    type="button"
-                    role="menuitem"
-                    class="danger-text"
-                    :disabled="actionId === board.id"
-                    @click="
-                      close(true);
-                      action(board, 'delete');
-                    "
-                  >
-                    <Icon name="delete" :size="16" />{{ t('app.delete') }}
-                  </button>
-                </template>
-              </Dropdown>
+                <ExportMenu
+                  v-if="board.phase === 'closed'"
+                  :board-id="board.id"
+                  :role="board.role"
+                  :is-current="
+                    () => isCurrent() && !loading && board.phase === 'closed'
+                  "
+                  lazy
+                  compact
+                />
+                <Dropdown
+                  v-if="board.role === 'owner'"
+                  trigger-class="icon-button"
+                  :label="t('app.actions')"
+                  align="end"
+                >
+                  <template #trigger>
+                    <Icon name="more" />
+                  </template>
+                  <template #default="{ close }">
+                    <button
+                      type="button"
+                      role="menuitem"
+                      :disabled="actionId === board.id"
+                      @click="
+                        close(true);
+                        action(
+                          board,
+                          board.phase === 'closed' ? 'reopen' : 'close',
+                        );
+                      "
+                    >
+                      {{
+                        board.phase === 'closed'
+                          ? t('app.reopen')
+                          : t('app.close')
+                      }}</button
+                    ><button
+                      type="button"
+                      role="menuitem"
+                      class="danger-text"
+                      :disabled="actionId === board.id"
+                      @click="
+                        close(true);
+                        action(board, 'delete');
+                      "
+                    >
+                      <Icon name="delete" :size="16" />{{ t('app.delete') }}
+                    </button>
+                  </template>
+                </Dropdown>
+              </div>
             </div>
             <p v-if="board.expires_at" class="hint">
               {{ t('pages.myboards.table.expires') }}:
@@ -316,3 +332,12 @@ onMounted(() => {
     />
   </div>
 </template>
+
+<style scoped>
+.tile-actions {
+  display: flex;
+  align-items: center;
+  flex-shrink: 0;
+  gap: 4px;
+}
+</style>

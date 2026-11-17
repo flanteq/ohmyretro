@@ -83,7 +83,20 @@ export class BoardsRepository {
     return rows[0];
   }
 
-  async addOwner(boardId: string, user: AuthUser, client?: PoolClient) {
+  async addOwner(
+    boardId: string,
+    user: AuthUser,
+    client?: PoolClient,
+  ): Promise<{
+    board_id: string;
+    user_id: string;
+    role: BoardRole;
+    created_at: Date;
+  }> {
+    if (!client)
+      return this.withBoardTransaction(boardId, ({ client }) =>
+        this.addOwner(boardId, user, client),
+      );
     const { rows } = await (client ?? this.pool).query<{
       board_id: string;
       user_id: string;
@@ -95,7 +108,21 @@ export class BoardsRepository {
       `,
       [boardId, user.sub, 'owner'],
     );
+    await this.recordParticipation(boardId, user.sub, 'owner', client);
     return rows[0];
+  }
+
+  async recordParticipation(
+    boardId: string,
+    userId: string,
+    basis: 'join' | 'owner' | 'moderator',
+    client: PoolClient,
+  ) {
+    await client.query(
+      `INSERT INTO board_participation(board_id,user_id,basis) VALUES($1,$2,$3)
+       ON CONFLICT(board_id,user_id) DO NOTHING`,
+      [boardId, userId, basis],
+    );
   }
 
   async getBoardRoles(boardId: string, client?: PoolClient) {
@@ -405,6 +432,8 @@ export class BoardsRepository {
         `,
         [boardId, userId, role],
       );
+      if (role === 'moderator')
+        await this.recordParticipation(boardId, userId, 'moderator', client);
       return { user_id: userId, role };
     }
     if (boardType === 'protected') {
@@ -417,6 +446,8 @@ export class BoardsRepository {
         `,
         [boardId, userId, role],
       );
+      if (role === 'moderator')
+        await this.recordParticipation(boardId, userId, 'moderator', client);
       return { user_id: userId, role };
     }
 

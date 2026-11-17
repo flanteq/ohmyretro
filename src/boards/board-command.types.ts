@@ -97,6 +97,13 @@ export function businessInput(input: object): Record<string, unknown> {
   );
 }
 const SAFE_CODES = new Set([
+  'EXPORT_FORBIDDEN',
+  'EXPORT_NOT_CLOSED',
+  'EXPORT_STATE_CHANGED',
+  'EXPORT_TOO_LARGE',
+  'EXPORT_BUSY',
+  'EXPORT_TIMEOUT',
+  'EXPORT_UNAVAILABLE',
   'VALIDATION_ERROR',
   'COMMENT_TEXT_TOO_LONG',
   'LIKES_INVALID_LIMIT',
@@ -220,13 +227,28 @@ export function commandError(error: unknown, commandId?: string) {
 
 export function errorStatus(code: string): number {
   if (code === 'SERVER_ERROR') return 500;
-  if (['AUTH_UNAVAILABLE', 'COMMIT_UNKNOWN'].includes(code)) return 503;
-  if (['RATE_LIMITED', 'COMMAND_CAPACITY', 'BOARD_CAPACITY'].includes(code))
+  if (
+    [
+      'AUTH_UNAVAILABLE',
+      'COMMIT_UNKNOWN',
+      'EXPORT_TIMEOUT',
+      'EXPORT_UNAVAILABLE',
+    ].includes(code)
+  )
+    return 503;
+  if (
+    [
+      'RATE_LIMITED',
+      'COMMAND_CAPACITY',
+      'BOARD_CAPACITY',
+      'EXPORT_BUSY',
+    ].includes(code)
+  )
     return 429;
   if (['AUTH_UNAUTHORIZED', 'AUTH_IDENTITY_INVALID'].includes(code)) return 401;
   if (['BOARD_NOT_FOUND', 'CARD_NOT_FOUND', 'COMMENT_NOT_FOUND'].includes(code))
     return 404;
-  if (code === 'AVATAR_TOO_LARGE') return 413;
+  if (['AVATAR_TOO_LARGE', 'EXPORT_TOO_LARGE'].includes(code)) return 413;
   if (
     code.endsWith('_FORBIDDEN') ||
     [
@@ -241,6 +263,8 @@ export function errorStatus(code: string): number {
   if (
     [
       'SESSION_CHANGED',
+      'EXPORT_NOT_CLOSED',
+      'EXPORT_STATE_CHANGED',
       'BOARD_NOT_JOINED',
       'BOARD_CONNECTION_REPLACED',
       'BOARD_CONNECTION_EXPIRED',

@@ -22,11 +22,16 @@ import { IcebreakerService } from 'src/icebreaker/icebreaker.service';
 import { I18nService } from 'src/i18n/i18n.service';
 import { BoardCoordinator } from './board-coordinator';
 import { CommandReceiptsRepository } from './command-receipts.repository';
+import { ExportController } from './export/export.controller';
+import { ExportRepository } from './export/export.repository';
+import { ExportService } from './export/export.service';
 
 @Module({
   imports: [SecurityModule],
-  controllers: [BoardsController, UsersController],
+  controllers: [BoardsController, UsersController, ExportController],
   providers: [
+    ExportRepository,
+    ExportService,
     WsRateInterceptor,
     AvatarGuard,
     AvatarUploadInterceptor,

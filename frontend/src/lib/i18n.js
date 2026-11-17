@@ -7,6 +7,14 @@ export const locale = ref(
 );
 const extra = {
   ru: {
+    export: {
+      label: 'Экспорт отчёта',
+      authors: 'Включать авторов',
+      preparing: 'Готовим отчёт…',
+      checking: 'Проверяем доступ к экспорту…',
+      statusFailed: 'Не удалось проверить доступ к экспорту.',
+      started: 'Скачивание отчёта началось.',
+    },
     capacity: {
       label: 'Доступность досок',
       summary: 'Сейчас открыто досок: {used} из {max} · свободно мест: {free}',
@@ -170,6 +178,14 @@ const extra = {
     account: 'Аккаунт',
   },
   en: {
+    export: {
+      label: 'Export report',
+      authors: 'Include authors',
+      preparing: 'Preparing report…',
+      checking: 'Checking export access…',
+      statusFailed: 'Could not check export access.',
+      started: 'Report download started.',
+    },
     capacity: {
       label: 'Board availability',
       summary: 'Boards open now: {used} of {max} · room for {free} more',
@@ -335,6 +351,15 @@ const extra = {
 };
 const clientErrors = {
   ru: {
+    EXPORT_FORBIDDEN: 'Экспорт доступен только участникам этой ретроспективы.',
+    EXPORT_NOT_CLOSED: 'Завершите ретроспективу перед экспортом отчёта.',
+    EXPORT_STATE_CHANGED:
+      'Доска изменилась во время подготовки отчёта. Повторите экспорт.',
+    EXPORT_TOO_LARGE: 'Отчёт превышает допустимый размер.',
+    EXPORT_BUSY: 'Сейчас готовится другой отчёт. Повторите позже.',
+    EXPORT_TIMEOUT:
+      'Подготовка отчёта заняла слишком много времени. Повторите позже.',
+    EXPORT_UNAVAILABLE: 'Не удалось подготовить отчёт. Повторите позже.',
     VALIDATION_ERROR: 'Проверьте введённые данные.',
     USERNAME_EMPTY: 'Укажите допустимое имя пользователя.',
     TIMER_INVALID_DURATION: 'Укажите целое число минут от 1 до 240.',
@@ -377,6 +402,16 @@ const clientErrors = {
     PROTOCOL_MISMATCH: 'Версия соединения изменилась. Обновите страницу.',
   },
   en: {
+    EXPORT_FORBIDDEN:
+      'Export is only available to participants of this retrospective.',
+    EXPORT_NOT_CLOSED: 'Finish the retrospective before exporting its report.',
+    EXPORT_STATE_CHANGED:
+      'The board changed while preparing the report. Try exporting again.',
+    EXPORT_TOO_LARGE: 'The report exceeds the size limit.',
+    EXPORT_BUSY: 'Another report is being prepared. Please try again later.',
+    EXPORT_TIMEOUT:
+      'The report took too long to prepare. Please try again later.',
+    EXPORT_UNAVAILABLE: 'Could not prepare the report. Please try again later.',
     VALIDATION_ERROR: 'Check the entered values.',
     USERNAME_EMPTY: 'Enter a valid username.',
     TIMER_INVALID_DURATION: 'Enter a whole number of minutes from 1 to 240.',

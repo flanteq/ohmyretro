@@ -115,6 +115,7 @@ export async function r3Fixture(upgrade = true) {
       '007_auth_sessions.sql',
       '008_avatar_metadata.sql',
       '009_board_admissions.sql',
+      '010_board_participation.sql',
     ])
       await pool.query(
         readFileSync(join(__dirname, '../migrations', name), 'utf8'),
@@ -335,9 +336,15 @@ export function unitBoardRepository(getBoard: () => Partial<BoardRow>) {
   let marker = 0;
   const receipts = new Map<string, Record<string, unknown>>();
   const admissions = new Map<string, string>();
+  const participation = new Set<string>();
   const db = stub<PoolClient>({
     query: jest.fn((sql: string, args: unknown[] = []) => {
       const result = (() => {
+        if (sql.startsWith('SELECT 1 FROM board_participation'))
+          return {
+            rows: [],
+            rowCount: participation.has(args.slice(0, 2).join(':')) ? 1 : 0,
+          };
         if (sql.startsWith('SELECT admission_id FROM board_admissions'))
           return {
             rows: admissions.has(args.slice(0, 2).join(':'))
@@ -381,6 +388,10 @@ export function unitBoardRepository(getBoard: () => Partial<BoardRow>) {
     }),
   });
   return {
+    recordParticipation: (boardId: string, userId: string) => {
+      participation.add(`${boardId}:${userId}`);
+      return Promise.resolve();
+    },
     transaction: <T>(work: (client: PoolClient) => Promise<T>) => work(db),
     withBoardTransaction: <T>(
       id: string,

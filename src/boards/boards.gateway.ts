@@ -1336,6 +1336,7 @@ export class BoardsGateway {
           let emptyStop: EmptyStop | undefined;
           let state: Awaited<ReturnType<BoardsGateway['snapshot']>> | undefined;
           let icebreakers: string[] = [];
+          let participationIntended = false;
           try {
             try {
               await this.withUserBoardTransaction(
@@ -1409,6 +1410,16 @@ export class BoardsGateway {
                       [data.boardId, user.sub, data.admissionId],
                     );
                   assertGeneration();
+                  if (context.board.phase !== 'closed') {
+                    participationIntended = true;
+                    await this.boardsRepo.recordParticipation(
+                      data.boardId,
+                      user.sub,
+                      'join',
+                      context.client,
+                    );
+                  }
+                  assertGeneration();
                 },
               );
               committed = true;
@@ -1429,6 +1440,16 @@ export class BoardsGateway {
                 latest = await this.boardsRepo.withBoardTransaction(
                   data.boardId,
                   async ({ client: db, board: resolvedBoard }) => {
+                    if (
+                      participationIntended &&
+                      !(
+                        await db.query(
+                          'SELECT 1 FROM board_participation WHERE board_id=$1 AND user_id=$2',
+                          [data.boardId, user.sub],
+                        )
+                      ).rowCount
+                    )
+                      throw error;
                     // A pre-existing same admission alone cannot prove a timer
                     // stop committed. Its revision must be confirmed as well.
                     if (

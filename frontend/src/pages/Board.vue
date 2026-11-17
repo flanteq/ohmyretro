@@ -32,6 +32,7 @@ import SortMenu from '../components/SortMenu.vue';
 import { sortCards } from '../lib/board-state';
 import Icon from '../components/Icon.vue';
 import RetroCard from '../components/RetroCard.vue';
+import ExportMenu from '../components/ExportMenu.vue';
 const router = useRouter();
 const route = useRoute(),
   boardId = route.params.id.toLowerCase();
@@ -85,6 +86,8 @@ const {
   command,
 } = board;
 const connectionFailure = computed(() => readFailure.value || failure.value);
+const exportIsCurrent = () =>
+  board.isCurrent() && ready.value && state.board.phase === 'closed';
 watch([ready, failure], ([connected, error]) => {
   if (connected) createdBoard = null;
   if (board.isCurrent() && showCreatedBoardCapacity(createdBoard, error)) {
@@ -445,6 +448,12 @@ async function changeClosed() {
         }}</strong></span
       >
       <div class="board-toolbar-actions">
+        <ExportMenu
+          v-if="ready && state.board.phase === 'closed'"
+          :board-id="boardId"
+          :role="myRole"
+          :is-current="exportIsCurrent"
+        />
         <button
           class="button secondary"
           :aria-label="t('app.copyLink')"
