@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Logger } from '@nestjs/common';
 import type { CookieOptions, Request } from 'express';
 import type { IncomingMessage } from 'node:http';
 import { BlockList, isIP } from 'node:net';
@@ -6,8 +6,12 @@ import { BlockList, isIP } from 'node:net';
 @Injectable()
 export class SecuritySettings {
   readonly limits = {
+    maxConcurrentBoards: this.capacityLimit('MAX_CONCURRENT_BOARDS', 30),
+    maxUsersPerBoard: this.capacityLimit('MAX_USERS_PER_BOARD', 50),
     sockets: 5000,
+    socketReserve: 64,
     socketsPerSession: 16,
+    replacementTimeoutMs: 5000,
     uploads: 8,
     uploadsPerActor: 2,
     uploadTimeoutMs: 30000,
@@ -16,6 +20,18 @@ export class SecuritySettings {
   readonly jwtSecret: string;
   private readonly proxies = new BlockList();
   readonly secure: boolean;
+  private capacityLimit(name: string, fallback: number) {
+    const raw = process.env[name];
+    if (raw === undefined) return fallback;
+    const value = raw.trim();
+    const parsed = Number(value);
+    if (/^[0-9]+$/.test(value) && Number.isSafeInteger(parsed) && parsed > 0)
+      return parsed;
+    new Logger(SecuritySettings.name).warn(
+      `${name} invalid; using ${fallback}`,
+    );
+    return fallback;
+  }
   constructor() {
     this.jwtSecret = process.env.JWT_SECRET || '';
     if (!this.jwtSecret) throw new Error('JWT_SECRET_REQUIRED');

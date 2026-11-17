@@ -82,4 +82,54 @@ describe('Card editing leases', () => {
     locks.invalidate('board');
     expect(locks.snapshot('board')).toEqual([]);
   });
+  it.each(['upper-first', 'lower-first'])(
+    'uses one canonical card resource for %s without changing opaque socket/edit tokens',
+    (direction) => {
+      const lower = 'abcdefab-cdef-4abc-8def-abcdefabcdef';
+      const upper = lower.toUpperCase();
+      const first = direction === 'upper-first' ? upper : lower;
+      const alias = direction === 'upper-first' ? lower : upper;
+      const edit = locks.acquire('board', first, 'Socket-A', 'user', 'Name');
+      const lease = locks.assertOwner('board', alias, edit.editId, 'Socket-A');
+      expect(edit.cardId).toBe(lower);
+      expect(locks.snapshot('board')).toEqual([edit]);
+      expect(locks.own('board', 'Socket-A')).toEqual({
+        cardId: lower,
+        editId: edit.editId,
+      });
+      expect(() =>
+        locks.acquire('board', alias, 'Socket-B', 'foreign', 'Foreign'),
+      ).toThrow('CARD_EDIT_LOCKED');
+      expect(() => locks.assertUnlocked('board', [alias])).toThrow(
+        'CARD_EDIT_LOCKED',
+      );
+      expect(() =>
+        locks.assertOwner('board', alias, edit.editId, 'socket-a'),
+      ).toThrow('CARD_EDIT_EXPIRED');
+      locks.cancel('board', alias, edit.editId, 'socket-a');
+      expect(locks.snapshot('board')).toEqual([edit]);
+      const originalExpiry = lease.expiresAt;
+      jest.advanceTimersByTime(1000);
+      locks.invalidateExcept('board', 'user', new Set([upper]));
+      expect(
+        locks.assertOwner('board', alias, edit.editId, 'Socket-A').expiresAt,
+      ).toBe(originalExpiry);
+      locks.renew('board', alias, edit.editId, 'Socket-A');
+      expect(lease.expiresAt).toBe(originalExpiry + 1000);
+      locks.cancel('board', alias, edit.editId, 'Socket-A');
+      expect(locks.snapshot('board')).toEqual([]);
+      expect(emit).toHaveBeenLastCalledWith('board', {
+        cardId: lower,
+        editId: edit.editId,
+        released: true,
+      });
+      const next = locks.acquire('board', alias, 'Socket-A', 'user', 'Name');
+      locks.cancel('board', first, edit.editId, 'Socket-A');
+      expect(locks.snapshot('board')).toEqual([next]);
+      locks.releaseSocket('socket-a');
+      expect(locks.snapshot('board')).toEqual([next]);
+      locks.releaseSocket('Socket-A');
+      expect(locks.snapshot('board')).toEqual([]);
+    },
+  );
 });

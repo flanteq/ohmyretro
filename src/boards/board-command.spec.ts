@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import {
+  BoardCapacityError,
   commandError,
   commandFingerprint,
   validateCommand,
@@ -12,6 +13,32 @@ const intent = (time = Date.now()) => ({
   commandId: `${time}:${randomUUID()}`,
 });
 describe('R3 immutable commands and atomic view stream', () => {
+  it('projects capacity scope only from the typed business error', () => {
+    expect(
+      commandError(new BoardCapacityError('concurrent-boards')),
+    ).toMatchObject({
+      ok: false,
+      status: 'rejected',
+      retryable: false,
+      code: 'BOARD_CAPACITY',
+      capacityScope: 'concurrent-boards',
+    });
+    expect(
+      commandError(
+        Object.assign(new Error('BOARD_CAPACITY'), {
+          capacityScope: 'concurrent-boards',
+          private: 'secret',
+        }),
+      ),
+    ).not.toHaveProperty('capacityScope');
+    expect(
+      commandError(
+        Object.assign(new BoardCapacityError('per-board'), {
+          commitUnknown: true,
+        }),
+      ),
+    ).not.toHaveProperty('capacityScope');
+  });
   const previous = process.env.JWT_SECRET;
   beforeAll(() => {
     process.env.JWT_SECRET = 'r3-unit-test-only';

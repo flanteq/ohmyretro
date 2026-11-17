@@ -7,6 +7,7 @@ import {
   commandIdentity,
   boardCommandFailure,
 } from './board-command';
+import { requestError, requestErrorCode } from './request-error';
 
 let sessionHooks;
 export function setApiSessionHooks(hooks) {
@@ -59,11 +60,7 @@ export async function api(path, { body, ...options } = {}) {
     throw cancelledRequest();
   observeTime(response, payload);
   if (!response.ok) {
-    const error = new Error(
-      typeof payload.message === 'string'
-        ? payload.message
-        : `HTTP_${response.status}`,
-    );
+    const error = requestError(payload, `HTTP_${response.status}`);
     error.status = response.status;
     error.outcome = payload;
     if (protectedRequest && response.status === 401)
@@ -71,7 +68,7 @@ export async function api(path, { body, ...options } = {}) {
     if (
       protectedRequest &&
       response.status === 409 &&
-      (payload.code || payload.message) === 'SESSION_CHANGED'
+      requestErrorCode(payload) === 'SESSION_CHANGED'
     )
       sessionHooks?.changed(captured);
     throw error;

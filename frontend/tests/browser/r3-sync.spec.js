@@ -15,7 +15,7 @@ import {
 
 test('R3 restores a last lost create while keeping the exact own editor and unsaved text', async ({
   page,
-  context,
+  browser,
 }) => {
   await page.setViewportSize({ width: 1440, height: 1000 });
   const wire = await interceptBoard(page);
@@ -35,7 +35,8 @@ test('R3 restores a last lost create while keeping the exact own editor and unsa
       packet.command?.event === 'card:edit:start' && packet.response?.ok,
   )?.response.edit;
   expect(lease?.editId).toEqual(expect.any(String));
-  const observer = await context.newPage();
+  const observer = await browser.newPage();
+  await loginGuest(observer, 'R3 independent observer');
   await joinBoard(observer, id);
   const initialSyncs = wire.commands.filter(
     (command) => command.event === 'board:sync',
@@ -97,16 +98,17 @@ test('R3 restores a last lost create while keeping the exact own editor and unsa
 
 test('R3 ignores a held old-subscription update after latest snapshot recovery', async ({
   page,
-  context,
+  browser,
 }) => {
   const wire = await interceptBoard(page);
   await loginGuest(page);
   const id = await createBoard(page);
   await startBoard(page, id);
-  await addCard(page, 'Original text');
   await wire.wait();
-  const observer = await context.newPage();
+  const observer = await browser.newPage();
+  await loginGuest(observer, 'R3 independent editor');
   await joinBoard(observer, id);
+  await addCard(observer, 'Original text');
   let armed = true;
   wire.filter = (packet) => {
     if (
@@ -153,7 +155,8 @@ test('R3 detects a lost final delete after the server subscription disappears', 
   await addCard(page, 'Must disappear');
   await wire.wait();
   const actor = await context.newPage();
-  await joinBoard(actor, id);
+  // Owner HTTP deletion does not require opening another board subscription.
+  await actor.goto('/myboards');
   wire.filter = (packet) =>
     packet.event === 'board:event' &&
     packet.payload.changes.some(

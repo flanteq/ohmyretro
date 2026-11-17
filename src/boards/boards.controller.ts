@@ -1,6 +1,8 @@
+import { pick, projectBoard, projectRefs } from './board-projections';
+import type { DurableSuccess } from './boards.gateway';
+import { object, uuid, password, page } from '../common/runtime-validation';
 import { RateLimiter } from '../auth/rate-limiter';
 import { SessionService } from '../auth/session.service';
-import { COLUMN_COLORS } from '../columns/column-colors';
 import { BoardsGateway } from './boards.gateway';
 import { BoardsService } from './boards.service';
 import {
@@ -12,16 +14,20 @@ import {
   Req,
   Query,
   Body,
-  BadRequestException,
   UnauthorizedException,
   ForbiddenException,
+  Header,
 } from '@nestjs/common';
 import type { Request } from 'express';
 import { CommentsService } from 'src/comments/comments.service';
 import { PermissionService } from '../permissions/permissions.service';
 import { BoardsRepository } from './boards.repository';
 import * as bcrypt from 'bcrypt';
-import { commandError, validateCommand } from './board-command.types';
+import {
+  commandError,
+  validateCommand,
+  errorStatus,
+} from './board-command.types';
 import type { CommandInput } from './board-command.types';
 import { HttpException } from '@nestjs/common';
 
@@ -55,40 +61,7 @@ export class BoardsController {
     if (!auth?.isAuthenticated) throw new UnauthorizedException();
 
     const user = auth.user!;
-    if (typeof body.board_name !== 'string' || !body.board_name.trim())
-      throw new BadRequestException('BOARD_EMPTY_NAME');
-    if (
-      !Array.isArray(body.columns) ||
-      body.columns.length < 2 ||
-      body.columns.length > 5 ||
-      new Set(body.columns).size !== body.columns.length ||
-      body.columns.some(
-        (slot) => typeof slot !== 'string' || !/^[0-4]$/.test(slot),
-      )
-    )
-      throw new BadRequestException('BOARD_TOO_LESS_COLUMNS');
-    if (
-      !Array.isArray(body.column_names) ||
-      body.columns.some(
-        (slot) =>
-          typeof body.column_names[Number(slot)] !== 'string' ||
-          !body.column_names[Number(slot)].trim(),
-      )
-    )
-      throw new BadRequestException('BOARD_NOT_ALL_COLUMN_NAMES');
-    if (
-      body.column_colors !== undefined &&
-      (!Array.isArray(body.column_colors) ||
-        body.columns.some(
-          (slot) =>
-            !COLUMN_COLORS.includes(
-              body.column_colors![
-                Number(slot)
-              ] as (typeof COLUMN_COLORS)[number],
-            ),
-        ))
-    )
-      throw new BadRequestException('BOARD_INVALID_COLUMN_COLOR');
+    object(body);
     let release: (() => void) | undefined;
     try {
       validateCommand(body);
@@ -119,6 +92,10 @@ export class BoardsController {
   ) {
     const auth = req.auth;
     if (!auth?.isAuthenticated) throw new UnauthorizedException();
+    object(body);
+    uuid(body.boardId, 'boardId');
+    validateCommand(body);
+    password(body.password, false);
     const board = await this.boardsRepo.getBoardPassword(body.boardId);
     if (!board?.password_hash)
       throw new ForbiddenException('BOARD_INVALID_PASSWORD');
@@ -131,7 +108,11 @@ export class BoardsController {
       board.password_hash,
     );
     this.check(result);
-    return { ...(result.value ?? {}), ...this.meta(result) };
+    const role =
+      result.value && 'client' in result.value
+        ? pick(result.value, ['client', 'role'])
+        : {};
+    return { ...role, ...this.meta(result) };
   }
 
   @Post(':id/close')
@@ -143,6 +124,8 @@ export class BoardsController {
     const auth = req.auth;
     if (!auth?.isAuthenticated) throw new UnauthorizedException();
     const user = auth.user!;
+    uuid(id, 'boardId');
+    object(body);
     try {
       const result = await this.boardsGateway.httpPhase(
         id,
@@ -156,7 +139,7 @@ export class BoardsController {
 
       return {
         message: `BOARD_CLOSED`,
-        ...(board ? { board } : {}),
+        ...(board ? { board: projectBoard(board) } : {}),
         ...this.meta(result),
       };
     } catch (error) {
@@ -174,6 +157,8 @@ export class BoardsController {
     const auth = req.auth;
     if (!auth?.isAuthenticated) throw new UnauthorizedException();
     const user = auth.user!;
+    uuid(id, 'boardId');
+    object(body);
     try {
       const result = await this.boardsGateway.httpPhase(
         id,
@@ -187,7 +172,7 @@ export class BoardsController {
 
       return {
         message: `BOARD_REOPENED`,
-        ...(board ? { board } : {}),
+        ...(board ? { board: projectBoard(board) } : {}),
         ...this.meta(result),
       };
     } catch (error) {
@@ -197,6 +182,7 @@ export class BoardsController {
   }
 
   @Get('my')
+  @Header('Cache-Control', 'no-store')
   async getMyBoards(
     @Req() req: Request,
     @Query('ownerPage') ownerPage?: string,
@@ -207,7 +193,9 @@ export class BoardsController {
       throw new UnauthorizedException();
     }
     const user = auth.user!;
-    return this.sessions.read(user, (client) =>
+    page(ownerPage, 'ownerPage');
+    page(participantPage, 'participantPage');
+    const result = await this.sessions.read(user, (client) =>
       this.boardsService.getBoardsByUser(
         user,
         ownerPage,
@@ -215,6 +203,7 @@ export class BoardsController {
         client,
       ),
     );
+    return { ...result, capacity: this.boardsGateway.capacitySnapshot() };
   }
 
   @Delete(':id')
@@ -226,6 +215,8 @@ export class BoardsController {
     const auth = req.auth;
     if (!auth?.isAuthenticated) throw new UnauthorizedException();
     const user = auth.user!;
+    uuid(id, 'boardId');
+    object(body);
     try {
       const result = await this.boardsGateway.httpDelete(id, user, body);
       this.check(result);
@@ -235,10 +226,24 @@ export class BoardsController {
       this.fail(error, body?.commandId);
     }
   }
-  private meta<T extends { value?: unknown }>(result: T) {
-    const meta = { ...result };
-    delete meta.value;
-    return meta;
+  private meta(result: DurableSuccess) {
+    return {
+      ...pick(result, ['ok', 'status', 'commandId', 'replayed', 'needsSync']),
+      result: {
+        refs: projectRefs(result.result.refs),
+        ...pick(result.result, ['resourceGone']),
+      },
+      stream:
+        result.stream === null
+          ? null
+          : pick(result.stream, [
+              'boardId',
+              'joinRequestId',
+              'subscriptionId',
+              'epoch',
+              'revision',
+            ]),
+    };
   }
   private check<T extends { ok: boolean; status?: string }>(
     result: T,
@@ -247,36 +252,13 @@ export class BoardsController {
       const code = 'code' in result ? result.code : undefined;
       throw new HttpException(
         result,
-        result.status === 'unknown'
-          ? 503
-          : code === 'AUTH_UNAVAILABLE'
-            ? 503
-            : code === 'SERVER_ERROR'
-              ? 500
-              : code === 'AUTH_UNAUTHORIZED'
-                ? 401
-                : code === 'RATE_LIMITED'
-                  ? 429
-                  : 400,
+        errorStatus(typeof code === 'string' ? code : 'SERVER_ERROR'),
       );
     }
   }
 
   private fail(error: unknown, commandId?: string): never {
     const failure = commandError(error, commandId);
-    throw new HttpException(
-      failure,
-      failure.retryable
-        ? 503
-        : failure.code === 'AUTH_UNAVAILABLE'
-          ? 503
-          : failure.code === 'SERVER_ERROR'
-            ? 500
-            : failure.code === 'AUTH_UNAUTHORIZED'
-              ? 401
-              : failure.code === 'RATE_LIMITED'
-                ? 429
-                : 400,
-    );
+    throw new HttpException(failure, errorStatus(failure.code));
   }
 }

@@ -1,3 +1,5 @@
+import { object, text, InputError } from '../common/runtime-validation';
+import { Injectable, ExecutionContext } from '@nestjs/common';
 import { AuthService } from './auth.service';
 import {
   Controller,
@@ -14,8 +16,39 @@ import type { LdapIdentity, OAuthIdentity } from './identity.types';
 import { SessionService } from './session.service';
 import { SecuritySettings } from './security.settings';
 import { publicUser } from './auth.helper';
-import { getAvatarUrl } from './avatar.util';
+import { avatarVersionUrl } from './avatar.util';
 import { OAuthGuard } from './oauth.guard';
+
+@Injectable()
+export class ValidatedLdapGuard extends AuthGuard('ldap') {
+  canActivate(context: ExecutionContext) {
+    const req = context.switchToHttp().getRequest<Request>();
+    object(req.body);
+    text(
+      req.body.username,
+      'username',
+      100,
+      'USERNAME_EMPTY',
+      'USERNAME_EMPTY',
+      true,
+    );
+    if (
+      typeof req.body.password !== 'string' ||
+      !req.body.password ||
+      req.body.password.includes('\0')
+    )
+      throw new InputError('VALIDATION_ERROR', 'password', 'REQUIRED');
+    if (Buffer.byteLength(req.body.password, 'utf8') > 4096)
+      throw new InputError(
+        'VALIDATION_ERROR',
+        'password',
+        'TEXT_TOO_LONG',
+        4096,
+      );
+    req.body.username = (req.body.username as string).trim();
+    return super.canActivate(context);
+  }
+}
 
 type IdentityRequest<T> = Request & { user: T; oauthRedirect?: string };
 @Controller('api/auth')
@@ -32,7 +65,7 @@ export class AuthController {
       sessionId: req.auth?.sessionId || null,
     };
   }
-  private async finish(
+  private finish(
     result: Awaited<ReturnType<AuthService['loginGuest']>>,
     res: Response,
   ) {
@@ -43,7 +76,7 @@ export class AuthController {
     );
     const user = {
       ...result.user,
-      avatarUrl: await getAvatarUrl(result.user.sub),
+      avatarUrl: avatarVersionUrl(result.user.sub, result.user.avatarVersion),
     };
     return { user: publicUser(user), sessionId: result.sessionId };
   }
@@ -55,7 +88,7 @@ export class AuthController {
     return this.finish(await this.authService.loginGuest(body?.username), res);
   }
   @Post('ldap')
-  @UseGuards(AuthGuard('ldap'))
+  @UseGuards(ValidatedLdapGuard)
   async ldapLogin(
     @Req() req: IdentityRequest<LdapIdentity>,
     @Res({ passthrough: true }) res: Response,
@@ -82,7 +115,7 @@ export class AuthController {
   }
   private async callback(req: IdentityRequest<OAuthIdentity>, res: Response) {
     try {
-      await this.finish(await this.authService.loginOAuth(req.user), res);
+      this.finish(await this.authService.loginOAuth(req.user), res);
       return res.redirect(req.oauthRedirect || '/myboards');
     } catch {
       return res.redirect('/?authError=AUTH_OAUTH_FAILED');

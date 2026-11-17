@@ -12,6 +12,7 @@ import * as jwt from 'jsonwebtoken';
 import { createHash, randomUUID } from 'node:crypto';
 import type { AuthUser, AuthUserExtended, AuthUserType } from './auth.context';
 import { SecuritySettings } from './security.settings';
+import { avatarVersionUrl } from './avatar.util';
 
 export type SessionHandle = {
   id: string;
@@ -82,9 +83,12 @@ export class SessionService implements OnModuleDestroy {
     if (!h || h.revoked || h.expiresAt <= Date.now())
       throw new UnauthorizedException('AUTH_UNAUTHORIZED');
   }
-  attach(h: SessionHandle) {
+  attach(h: SessionHandle, pendingReplacement = false) {
     this.current(h);
-    if (h.sockets >= this.settings.limits.socketsPerSession)
+    if (
+      h.sockets >=
+      this.settings.limits.socketsPerSession + (pendingReplacement ? 1 : 0)
+    )
       throw new RateLimitError(1000);
     h.sockets++;
     this.schedule(h);
@@ -199,7 +203,10 @@ export class SessionService implements OnModuleDestroy {
           id: string;
           name: string;
           type: AuthUserType;
-        }>('SELECT id,name,type FROM users WHERE id=$1', [claims.sub]);
+          avatar_version: string | null;
+        }>('SELECT id,name,type,avatar_version FROM users WHERE id=$1', [
+          claims.sub,
+        ]);
         const user = users.rows[0];
         if (!user) return null;
         await client.query(
@@ -220,7 +227,7 @@ export class SessionService implements OnModuleDestroy {
             sub: user.id,
             name: user.name,
             type: user.type,
-            avatarUrl: null,
+            avatarUrl: avatarVersionUrl(user.id, user.avatar_version),
             session: h,
           },
           session: h,

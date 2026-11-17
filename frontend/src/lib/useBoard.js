@@ -11,8 +11,11 @@ import {
   refreshSession,
 } from './session';
 import { t } from './i18n';
+import { INPUT_LIMITS, validateText } from './input-validation';
+import { requestError } from './request-error';
 import { can as check } from './policy';
 import { applyBoardEvent } from './board-state';
+import { setBoardNotice } from './board-notice';
 import {
   createBoardStream,
   restartBoardStream,
@@ -47,7 +50,8 @@ export function useBoard(boardId) {
   const status = ref('connecting'),
     ready = ref(false),
     busy = ref(false),
-    failure = ref(null);
+    failure = ref(null),
+    readFailure = ref(null);
   const grabbed = reactive(new Set());
   const activeEdit = ref(null),
     savingEdit = ref(false);
@@ -78,13 +82,17 @@ export function useBoard(boardId) {
     editConnection = null,
     editBinding = null;
   let joinRequestId = null,
+    admissionId = boardUuid(),
+    admissionAttempted = false,
+    admissionPaused = false,
     activeRequest = null,
     requestEpoch = 0;
   let stream = createBoardStream(boardId),
     pendingSnapshot = null,
     progressRequest = null;
   let polling,
-    attemptSequence = 0;
+    attemptSequence = 0,
+    readRecovery = null;
   const queuedRequests = [],
     uncertainRequests = new Map(),
     grabTimers = new Map();
@@ -94,6 +102,131 @@ export function useBoard(boardId) {
     const age = boardTime() - intent.issuedAt;
     return age <= BOARD_RETRY_WINDOW && age >= -120000;
   };
+  function resetReadRecovery() {
+    if (readRecovery) {
+      clearTimeout(readRecovery.timer);
+      clearTimeout(readRecovery.deadlineTimer);
+    }
+    readRecovery = null;
+    readFailure.value = null;
+  }
+  function readLimited(response, requestId) {
+    return (
+      response?.ok === false &&
+      (response.code || response.message) === 'RATE_LIMITED' &&
+      Object.entries({ requestId, boardId, joinRequestId }).every(
+        ([key, value]) =>
+          response[key] === undefined || response[key] === value,
+      )
+    );
+  }
+  function syncReadExhausted() {
+    return readRecovery?.exhausted && readRecovery.kind === 'sync';
+  }
+  function readBlockedOutcome(entry) {
+    const offered = entry.sent || entry.autoAttempts > 0;
+    return (
+      entry.confirmed ||
+      boardCommandFailure(
+        offered ? 'COMMIT_UNKNOWN' : 'RATE_LIMITED',
+        offered ? 'unknown' : 'rejected',
+        entry.intent?.commandId,
+      )
+    );
+  }
+  function settleReadBlockedRequests() {
+    for (const entry of queuedRequests.splice(0))
+      settleEntry(entry, readBlockedOutcome(entry));
+    const entry = activeRequest;
+    // A REST operation already running owns its receipt/retry completion.
+    if (entry && !entry.runningRest) {
+      activeRequest = null;
+      settleEntry(entry, readBlockedOutcome(entry));
+    }
+    updateBusy();
+  }
+  function exhaustReadRecovery(episode) {
+    if (readRecovery !== episode || !isCurrent()) return;
+    clearTimeout(episode.timer);
+    clearTimeout(episode.deadlineTimer);
+    episode.timer = null;
+    episode.exhausted = true;
+    progressRequest = null;
+    if (episode.kind === 'sync') {
+      clearSnapshot(false);
+      settleReadBlockedRequests();
+    }
+    readFailure.value = requestError(episode.reason, 'RATE_LIMITED');
+  }
+  function readNotBefore(reason) {
+    const hint = reason?.retryAfterMs;
+    return Date.now() + (Number.isFinite(hint) && hint >= 0 ? hint : 0);
+  }
+  function beginReadRecovery(kind, reason, notBefore = readNotBefore(reason)) {
+    const episode = (readRecovery = {
+      kind,
+      reason,
+      notBefore,
+      offers: 1,
+      deadline: Date.now() + 20000,
+      connection: connectionGeneration,
+      binding: joinRequestId,
+      timer: null,
+      deadlineTimer: null,
+      exhausted: false,
+    });
+    episode.deadlineTimer = setTimeout(
+      () => exhaustReadRecovery(episode),
+      20000,
+    );
+    return episode;
+  }
+  function deferRead(kind, reason) {
+    const episode = readRecovery || beginReadRecovery(kind, reason);
+    if (kind === 'sync') {
+      episode.kind = 'sync';
+      progressRequest = null;
+    }
+    if (reason) {
+      episode.reason = reason;
+      episode.notBefore = readNotBefore(reason);
+    }
+    if (episode.exhausted) {
+      if (episode.kind === 'sync') settleReadBlockedRequests();
+      return;
+    }
+    if (episode.timer !== null) return;
+    const delay =
+      Math.max(
+        episode.offers === 1 ? 1000 : 2000,
+        episode.notBefore - Date.now(),
+      ) + Math.floor(Math.random() * 251);
+    if (
+      episode.offers >= 3 ||
+      delay > 5000 ||
+      Date.now() + delay >= episode.deadline
+    ) {
+      exhaustReadRecovery(episode);
+      return;
+    }
+    episode.timer = setTimeout(() => {
+      if (
+        readRecovery !== episode ||
+        !isCurrent() ||
+        episode.connection !== connectionGeneration ||
+        episode.binding !== joinRequestId
+      )
+        return;
+      episode.timer = null;
+      if (Date.now() >= episode.deadline) {
+        exhaustReadRecovery(episode);
+        return;
+      }
+      episode.offers++;
+      if (episode.kind === 'sync') requestSnapshot(false, true);
+      else checkProgress(true);
+    }, delay);
+  }
   function releaseGrabbed(id) {
     clearTimeout(grabTimers.get(id));
     grabTimers.delete(id);
@@ -144,6 +277,7 @@ export function useBoard(boardId) {
     if (!isCurrent() || activeRequest !== entry || entry.epoch !== requestEpoch)
       return;
     if (authFailure(outcome)) return;
+    if (admissionFailure(outcome)) return;
     activeRequest = null;
     if (!outcome.ok && outcome.status !== 'cancelled')
       report(boardCommandError(outcome));
@@ -219,6 +353,10 @@ export function useBoard(boardId) {
               socket?.connected
             ) {
               if (outcome.ok) entry.confirmed = outcome;
+              if (syncReadExhausted()) {
+                finishRequest(entry, outcome);
+                return;
+              }
               requestSnapshot();
               if (outcome.ok) return;
             }
@@ -282,6 +420,7 @@ export function useBoard(boardId) {
             recoverRequest(entry);
             return;
           }
+          if (admissionFailure(response)) return;
           observeBoardServerTime(response.serverTime);
           if (response.status === 'unknown' || response.retryable === true) {
             recoverRequest(entry);
@@ -346,6 +485,7 @@ export function useBoard(boardId) {
       (event.sessionId && event.sessionId !== actorSession.sessionId)
     )
       return;
+    resetReadRecovery();
     ready.value = false;
     cancelEdit();
     cancelAll('AUTH_UNAUTHORIZED');
@@ -364,6 +504,7 @@ export function useBoard(boardId) {
       return true;
     }
     if (code === 'SESSION_CHANGED') {
+      resetReadRecovery();
       ready.value = false;
       cancelEdit();
       cancelAll('COMMAND_CANCELLED');
@@ -376,10 +517,15 @@ export function useBoard(boardId) {
     return false;
   }
   function terminal(code) {
+    if (disposed || terminated) return;
+    resetReadRecovery();
+    setBoardNotice(actorId, boardId, code, state.board.name);
     ready.value = false;
     cancelEdit();
     cancelAll(code);
+    uncertainRequests.clear();
     terminated = true;
+    clearInterval(polling);
     clearSnapshot(false);
     progressRequest = null;
     clearDomain();
@@ -387,8 +533,34 @@ export function useBoard(boardId) {
     socket?.disconnect();
     router.replace('/myboards');
   }
+  function admissionFailure(response) {
+    const code = response?.code || response?.message;
+    if (
+      ['BOARD_CONNECTION_REPLACED', 'BOARD_CONNECTION_EXPIRED'].includes(code)
+    ) {
+      terminal(code);
+      return true;
+    }
+    if (['BOARD_CAPACITY', 'PROTOCOL_MISMATCH'].includes(code)) {
+      resetReadRecovery();
+      admissionPaused = true;
+      ready.value = false;
+      cancelEdit();
+      cancelAll(code);
+      uncertainRequests.clear();
+      clearSnapshot(false);
+      progressRequest = null;
+      clearDomain();
+      failure.value = requestError(response);
+      socket?.disconnect();
+      status.value = 'paused';
+      return true;
+    }
+    return false;
+  }
   function rejoin() {
     if (!isCurrent() || !socket?.connected) return;
+    resetReadRecovery();
     clearSnapshot(false);
     cancelEdit();
     if (activeRequest && !activeRequest.run) {
@@ -408,10 +580,14 @@ export function useBoard(boardId) {
     clearTimeout(pending.timer);
     pending.resolve(result);
   }
-  function requestSnapshot(initial = false) {
+  function requestSnapshot(initial = false, recoveryOffer = false) {
     if (pendingSnapshot) return pendingSnapshot.promise;
-    if (!isCurrent() || !socket?.connected || !joinRequestId)
+    if (!isCurrent() || admissionPaused || !socket?.connected || !joinRequestId)
       return Promise.resolve(false);
+    if (!initial && readRecovery && !recoveryOffer) {
+      deferRead('sync');
+      return Promise.resolve(false);
+    }
     progressRequest = null;
     stream = restartBoardStream(stream);
     const requestId = boardUuid();
@@ -428,44 +604,62 @@ export function useBoard(boardId) {
       promise,
     });
     pending.timer = setTimeout(() => {
-      if (pendingSnapshot === pending) clearSnapshot(false);
+      if (pendingSnapshot === pending) {
+        clearSnapshot(false);
+        if (!initial && readRecovery) deferRead('sync');
+      }
     }, 5000);
-    socket
-      .timeout(5000)
-      .emit(
-        initial ? 'board:join' : 'board:sync',
-        { boardId, joinRequestId, requestId },
-        (error, response) => {
-          if (
-            pendingSnapshot !== pending ||
-            !isCurrent() ||
-            pending.connection !== connectionGeneration ||
-            pending.binding !== joinRequestId
-          )
-            return;
-          if (!error && authFailure(response)) return;
-          if (
-            !error &&
-            response?.requestId === requestId &&
-            response.ok === false
-          ) {
-            clearSnapshot(false);
-            const code = response.code || response.message || 'NETWORK_ERROR';
-            if (
-              [
-                'BOARD_NOT_FOUND',
-                'BOARD_JOIN_FORBIDDEN',
-                'ACCESS_DENIED',
-              ].includes(code)
-            )
-              terminal(code);
-            else if (code === 'BOARD_NOT_JOINED') {
-              if (initial) terminal(code);
-              else rejoin();
+    socket.timeout(5000).emit(
+      initial ? 'board:join' : 'board:sync',
+      {
+        boardId,
+        joinRequestId,
+        requestId,
+        ...(initial
+          ? {
+              admissionId,
+              admissionMode: admissionAttempted ? 'resume' : 'enter',
             }
-          }
-        },
-      );
+          : {}),
+      },
+      (error, response) => {
+        if (
+          pendingSnapshot !== pending ||
+          !isCurrent() ||
+          pending.connection !== connectionGeneration ||
+          pending.binding !== joinRequestId
+        )
+          return;
+        if (!error && authFailure(response)) return;
+        if (!initial && !error && readLimited(response, requestId)) {
+          clearSnapshot(false);
+          deferRead('sync', response);
+          return;
+        }
+        if (
+          !error &&
+          response?.requestId === requestId &&
+          response.ok === false
+        ) {
+          if (admissionFailure(response)) return;
+          clearSnapshot(false);
+          const code = response.code || response.message || 'NETWORK_ERROR';
+          if (
+            [
+              'BOARD_NOT_FOUND',
+              'BOARD_JOIN_FORBIDDEN',
+              'ACCESS_DENIED',
+            ].includes(code)
+          )
+            terminal(code);
+          else if (code === 'BOARD_NOT_JOINED') {
+            if (initial) terminal(code);
+            else rejoin();
+          } else if (!initial && readRecovery) deferRead('sync');
+        }
+      },
+    );
+    if (initial) admissionAttempted = true;
     return promise;
   }
   function receiveSnapshot(snapshot) {
@@ -486,6 +680,7 @@ export function useBoard(boardId) {
     }
     const accepted = acceptBoardSnapshot(stream, snapshot, pending.generation);
     if (!accepted.snapshot) return;
+    if (!accepted.needsSync) resetReadRecovery();
     stream = accepted.stream;
     observeBoardServerTime(snapshot.serverTime);
     for (const key of [
@@ -556,9 +751,19 @@ export function useBoard(boardId) {
     else sendNextRequest();
     if (accepted.needsSync) requestSnapshot();
   }
-  function checkProgress() {
-    if (!isCurrent() || !socket?.connected || !joinRequestId || pendingSnapshot)
+  function checkProgress(recoveryOffer = false) {
+    if (
+      !isCurrent() ||
+      admissionPaused ||
+      !socket?.connected ||
+      !joinRequestId ||
+      pendingSnapshot
+    )
       return;
+    if (readRecovery && !recoveryOffer) {
+      if (stream.awaitingSnapshot || !stream.cursor) deferRead('sync');
+      return;
+    }
     if (stream.awaitingSnapshot || !stream.cursor) {
       requestSnapshot(!ready.value);
       return;
@@ -595,15 +800,23 @@ export function useBoard(boardId) {
           return;
         progressRequest = null;
         if (!error && authFailure(response)) return;
+        if (!error && readLimited(response, pending.requestId)) {
+          observeBoardServerTime(response.serverTime);
+          deferRead('progress', response);
+          return;
+        }
         if (
           error ||
           response?.requestId !== pending.requestId ||
           response.boardId !== boardId ||
           response.joinRequestId !== joinRequestId
-        )
+        ) {
+          if (readRecovery) deferRead(readRecovery.kind);
           return;
+        }
         observeBoardServerTime(response.serverTime);
         if (response.ok === false) {
+          if (admissionFailure(response)) return;
           const code = response.code || response.message;
           if (
             [
@@ -624,6 +837,7 @@ export function useBoard(boardId) {
           response.revision > stream.cursor.revision
         )
           requestSnapshot();
+        else resetReadRecovery();
       },
     );
   }
@@ -655,6 +869,11 @@ export function useBoard(boardId) {
       auth: { sessionId: actorSession.sessionId },
     });
     socket.on('connect', () => {
+      if (!isCurrent() || admissionPaused) {
+        socket.disconnect();
+        return;
+      }
+      resetReadRecovery();
       connectionGeneration++;
       joinRequestId = boardUuid();
       status.value = 'connecting';
@@ -663,6 +882,7 @@ export function useBoard(boardId) {
       requestSnapshot(true);
     });
     socket.on('disconnect', () => {
+      resetReadRecovery();
       connectionGeneration++;
       ready.value = false;
       status.value = 'offline';
@@ -683,6 +903,7 @@ export function useBoard(boardId) {
     socket.on('connect_error', (error) => {
       if (!isCurrent()) return;
       if (authFailure(error?.data || error)) return;
+      if (admissionFailure(error?.data || error)) return;
       status.value = 'offline';
     });
     socket.on('auth:logout', endSession);
@@ -695,6 +916,17 @@ export function useBoard(boardId) {
       if (accepted.needsSync) requestSnapshot();
     });
     socket.on('board:signal', (frame) => {
+      if (
+        frame?.event === 'event:board:connection:replaced' &&
+        isCurrent() &&
+        frame.boardId === boardId &&
+        frame.joinRequestId === joinRequestId &&
+        frame.payload?.admissionId === admissionId &&
+        frame.payload.code === 'BOARD_CONNECTION_REPLACED'
+      ) {
+        terminal(frame.payload.code);
+        return;
+      }
       if (
         !isCurrent() ||
         !stream.cursor ||
@@ -717,14 +949,17 @@ export function useBoard(boardId) {
     socket.on('exception', (error) => {
       if (!isCurrent()) return;
       if (authFailure(error)) return;
+      if (admissionFailure(error)) return;
       // Business commands settle only their correlated ACK, never another request.
       else if (!ready.value)
-        failure.value = new Error(error?.message || 'ACCESS_DENIED');
+        failure.value = requestError(error, 'ACCESS_DENIED');
     });
     polling = setInterval(checkProgress, 5000);
     socket.connect();
   }
   function enqueueRequest(event, data = {}, run) {
+    if (syncReadExhausted())
+      return Promise.resolve(boardCommandFailure('RATE_LIMITED', 'rejected'));
     if (!isCurrent() || !ready.value || !socket?.connected)
       return Promise.resolve(boardCommandFailure('NETWORK_ERROR'));
     const background = !run && event === 'card:like';
@@ -800,6 +1035,16 @@ export function useBoard(boardId) {
   async function saveEdit() {
     const edit = activeEdit.value;
     if (!edit || busy.value || savingEdit.value) return false;
+    const invalid = validateText(edit.text, {
+      field: 'text',
+      max: INPUT_LIMITS.cardText,
+      emptyCode: 'CARD_EMPTY_TEXT',
+      longCode: 'CARD_TEXT_TOO_LONG',
+    });
+    if (invalid) {
+      report(invalid);
+      return false;
+    }
     savingEdit.value = true;
     try {
       const saved = await command('card:edit:save', {
@@ -855,6 +1100,7 @@ export function useBoard(boardId) {
                 return;
               }
               if (authFailure(response)) return;
+              if (admissionFailure(response)) return;
               if (response?.code === 'RATE_LIMITED') {
                 report(new Error('RATE_LIMITED'));
                 return;
@@ -874,7 +1120,48 @@ export function useBoard(boardId) {
       socket.emit(event, { boardId, joinRequestId, cardId });
   }
   function retry() {
+    if (!isCurrent()) return;
+    if (readRecovery) {
+      if (!readRecovery.exhausted) return;
+      const { kind, reason, notBefore } = readRecovery;
+      resetReadRecovery();
+      const episode = beginReadRecovery(kind, reason, notBefore);
+      const delay = Math.max(0, notBefore - Date.now());
+      if (delay >= 20000) {
+        exhaustReadRecovery(episode);
+        return;
+      }
+      const offer = () => {
+        if (
+          readRecovery !== episode ||
+          !isCurrent() ||
+          episode.connection !== connectionGeneration ||
+          episode.binding !== joinRequestId
+        )
+          return;
+        episode.timer = null;
+        episode.offers = 1;
+        if (episode.kind === 'sync') requestSnapshot(false, true);
+        else checkProgress(true);
+      };
+      if (delay > 0) {
+        episode.offers = 0;
+        episode.timer = setTimeout(offer, delay);
+      } else offer();
+      return;
+    }
+    if (failure.value?.message === 'PROTOCOL_MISMATCH') {
+      window.location.reload();
+      return;
+    }
+    if (admissionPaused) {
+      admissionPaused = false;
+      admissionId = boardUuid();
+      admissionAttempted = false;
+      joinRequestId = null;
+    }
     failure.value = null;
+    status.value = 'connecting';
     if (socket?.connected) requestSnapshot(!ready.value);
     else socket?.connect();
   }
@@ -907,6 +1194,7 @@ export function useBoard(boardId) {
     },
   );
   onBeforeUnmount(() => {
+    resetReadRecovery();
     disposed = true;
     cancelEdit();
     cancelAll();
@@ -930,6 +1218,7 @@ export function useBoard(boardId) {
     ready,
     busy,
     failure,
+    readFailure,
     grabbed,
     activeEdit,
     savingEdit,

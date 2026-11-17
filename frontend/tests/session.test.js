@@ -109,6 +109,9 @@ describe('session lifecycle', () => {
     expect(assign).toHaveBeenCalledTimes(1);
     // The old mounted identity is retained only until navigation/unmount.
     expect(auth.session.sessionId).toBe('one');
+    expect(assign).toHaveBeenCalledWith(
+      '/?redirect=%2Fboard%2F11111111-1111-1111-1111-111111111111',
+    );
   });
   it('does not turn unavailable me into logout', async () => {
     await bootstrap();
@@ -129,7 +132,10 @@ describe('session lifecycle', () => {
     await expect(refresh).resolves.toBeUndefined();
     expect(auth.session.suspended).toBe(true);
   });
-  it('remounts an anonymous tab on a cross-tab login but accepts its own explicit login', async () => {
+  it('remounts an anonymous cross-tab login at My Boards instead of its stale board redirect', async () => {
+    window.location.pathname = '/';
+    window.location.search =
+      '?redirect=/board/11111111-1111-1111-1111-111111111111';
     h.api.mockImplementation((path) =>
       Promise.resolve(
         path.endsWith('/me') ? { user: null, sessionId: null } : {},
@@ -141,7 +147,53 @@ describe('session lifecycle', () => {
     );
     await auth.loadSession(true);
     expect(assign).toHaveBeenCalledTimes(1);
+    expect(assign).toHaveBeenCalledWith('/?redirect=%2Fmyboards');
     expect(auth.session.user).toBeNull();
+  });
+  it('keeps the existing board return path when refreshed auth becomes anonymous', async () => {
+    await bootstrap();
+    h.api.mockImplementation((path) =>
+      Promise.resolve(
+        path.endsWith('/me') ? { user: null, sessionId: null } : {},
+      ),
+    );
+    await auth.loadSession(true);
+    expect(assign).toHaveBeenCalledWith(
+      '/?redirect=%2Fboard%2F11111111-1111-1111-1111-111111111111',
+    );
+  });
+  it('remounts a passive board tab at My Boards when another identity replaces its cookie', async () => {
+    await bootstrap();
+    const old = auth.captureSession();
+    h.api.mockClear();
+    h.api.mockImplementation((path) =>
+      Promise.resolve(path.endsWith('/me') ? principal('two', 'actor-b') : {}),
+    );
+    await auth.loadSession(true);
+    expect(assign).toHaveBeenCalledWith('/?redirect=%2Fmyboards');
+    expect(auth.isSessionCurrent(old)).toBe(false);
+    expect(auth.session.user.id).toBe('actor');
+    expect(
+      h.api.mock.calls.every(([path]) =>
+        ['/api/auth/me', '/api/ui'].includes(path),
+      ),
+    ).toBe(true);
+  });
+  it('accepts the initiating tab explicit login without redirecting or suspending it', async () => {
+    h.api.mockImplementation((path) =>
+      Promise.resolve(
+        path.endsWith('/me') ? { user: null, sessionId: null } : {},
+      ),
+    );
+    await auth.loadSession();
+    h.api.mockImplementation((path) =>
+      Promise.resolve(path.endsWith('/me') ? principal('two', 'actor-b') : {}),
+    );
+    await auth.loadSession(true, true);
+    expect(assign).not.toHaveBeenCalled();
+    expect(auth.session.suspended).toBe(false);
+    expect(auth.session.user.id).toBe('actor-b');
+    expect(auth.session.sessionId).toBe('two');
   });
   it.each([
     'https://example.test',

@@ -1,3 +1,5 @@
+import { requestError } from './request-error';
+
 let serverOffset = 0;
 export function boardUuid() {
   if (typeof crypto.randomUUID === 'function') return crypto.randomUUID();
@@ -50,7 +52,7 @@ export function boardCommandFailure(code, status = 'rejected', commandId) {
 export const boardCommandApplied = (outcome) =>
   outcome?.ok === true && ['applied', 'noop'].includes(outcome.status);
 export function boardCommandError(outcome) {
-  return new Error(outcome?.code || outcome?.message || 'NETWORK_ERROR');
+  return requestError(outcome);
 }
 export function commandIdentity(operation, payload) {
   const canonical = (value) => {

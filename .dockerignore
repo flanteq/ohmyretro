@@ -14,3 +14,9 @@ static/fontawesome
 coverage
 
 static/avatars
+
+# Local team instructions and internal documentation
+docs-internal
+AGENTS.md
+.codex
+.agents

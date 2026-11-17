@@ -11,7 +11,6 @@ import { getAuthToken } from './auth.helper';
 import { SessionService } from './session.service';
 import { SecuritySettings } from './security.settings';
 import { RateLimiter, RateLimitError } from './rate-limiter';
-import { getAvatarUrl } from './avatar.util';
 @Injectable()
 export class AuthContextMiddleware implements NestMiddleware {
   constructor(
@@ -47,8 +46,6 @@ export class AuthContextMiddleware implements NestMiddleware {
       if (/^\/api\/auth\/(google|github)$/.test(path))
         this.rates.take('oauth', ip);
       const identity = await this.sessions.authenticate(getAuthToken(req));
-      if (identity)
-        identity.user.avatarUrl = await getAvatarUrl(identity.user.sub);
       req.auth = identity
         ? {
             user: identity.user,

@@ -22,7 +22,7 @@ import { FileInterceptor } from '@nestjs/platform-express';
 import type { Request } from 'express';
 import { BoardsGateway } from '../boards/boards.gateway';
 import { avatarStore } from '../auth/avatar.util';
-import { SessionService } from '../auth/session.service';
+import { AvatarMetadataService } from '../auth/avatar-metadata.service';
 import { RateLimiter, RateLimitError } from '../auth/rate-limiter';
 @Injectable()
 export class AvatarGuard implements CanActivate {
@@ -53,7 +53,7 @@ export class AvatarGuard implements CanActivate {
 @UseGuards(AvatarGuard)
 export class UsersController {
   constructor(
-    private readonly sessions: SessionService,
+    private readonly avatars: AvatarMetadataService,
     private readonly gateway: BoardsGateway,
   ) {}
   @Post('avatar')
@@ -77,25 +77,21 @@ export class UsersController {
   ) {
     if (!file) throw new BadRequestException('AVATAR_NO_FILE');
     const buffer = await avatarStore.decode(file.buffer);
-    return this.apply(req, () =>
-      avatarStore.replace(req.auth!.user!.sub, buffer),
-    );
+    return this.apply(req, buffer);
   }
   @Delete('avatar')
   async deleteAvatar(@Req() req: Request) {
-    return this.apply(req, () => avatarStore.remove(req.auth!.user!.sub));
+    return this.apply(req, null);
   }
-  private async apply(req: Request, operation: () => Promise<string | null>) {
+  private async apply(req: Request, bytes: Buffer | null) {
     const user = req.auth!.user!;
-    return avatarStore.run(user.sub, async () => {
-      const avatarUrl = await this.sessions.external(user, operation);
-      user.avatarUrl = avatarUrl;
-      try {
-        await this.gateway.notifyUserUpdated(user);
-      } catch {
-        /* The atomic file replacement has already succeeded; progress repairs delivery. */
-      }
-      return { ok: true, avatarUrl };
-    });
+    const avatarUrl = await this.avatars.change(user, bytes);
+    user.avatarUrl = avatarUrl;
+    try {
+      await this.gateway.notifyUserUpdated(user);
+    } catch {
+      /* Committed metadata is repaired by progress if live delivery fails. */
+    }
+    return { ok: true, avatarUrl };
   }
 }

@@ -6,6 +6,7 @@ import {
   addCard,
   beginEdit,
   interceptBoard,
+  parseSocketPacket,
 } from './r3-helpers';
 
 async function login(page, name) {
@@ -31,6 +32,24 @@ const composer = (page) =>
     .first()
     .getByRole('textbox', { name: /Добавить карточку/ });
 
+function recordBoardJoins(page) {
+  const attempts = [];
+  const record = (message) => {
+    for (const raw of String(message || '').split('\x1e')) {
+      const packet = parseSocketPacket(raw);
+      if (packet?.event === 'board:join') attempts.push(packet.payload);
+    }
+  };
+  page.on('request', (request) => {
+    if (new URL(request.url()).pathname.startsWith('/socket.io/'))
+      record(request.postData());
+  });
+  page.on('websocket', (socket) =>
+    socket.on('framesent', (frame) => record(frame.payload)),
+  );
+  return attempts;
+}
+
 test('R4 logout ends shared-cookie tabs once, preserves drafts and another browser session', async ({
   page,
   context,
@@ -44,6 +63,7 @@ test('R4 logout ends shared-cookie tabs once, preserves drafts and another brows
   await startBoard(page, boardId);
   await composer(page).fill('Saved only for original actor');
   const second = await context.newPage();
+  const passiveJoins = recordBoardJoins(second);
   second.on('pageerror', (error) => errors.push(error.message));
   await joinBoard(second, boardId);
   const independent = await browser.newContext();
@@ -86,10 +106,37 @@ test('R4 logout ends shared-cookie tabs once, preserves drafts and another brows
       me.user.sub,
     );
     expect(stored).toContain('Saved only for original actor');
+    const joinsBeforeReplacement = passiveJoins.length;
+    expect(joinsBeforeReplacement).toBeGreaterThan(0);
     await page.getByPlaceholder('Ваше имя').fill('R4 replacement guest');
     await page.getByRole('button', { name: 'Продолжить как гость' }).click();
+    await expect(page.locator('.profile-link')).toContainText(
+      'R4 replacement guest',
+    );
     await joinBoard(page, boardId);
     await expect(composer(page)).toHaveValue('');
+    await expect(second.locator('.profile-link')).toContainText(
+      'R4 replacement guest',
+    );
+    await expect(second).toHaveURL(/\/myboards$/);
+    expect(passiveJoins).toHaveLength(joinsBeforeReplacement);
+    await expect(page.locator('.board-page')).toHaveAttribute(
+      'data-connection',
+      'connected',
+    );
+    await expect(observer.locator('.board-page')).toHaveAttribute(
+      'data-connection',
+      'connected',
+    );
+    expect(
+      await page.evaluate(
+        (sub) =>
+          Object.entries(localStorage)
+            .filter(([key]) => key.startsWith(`retro-card:${sub}:`))
+            .map(([, value]) => value),
+        me.user.sub,
+      ),
+    ).toContain('Saved only for original actor');
     expect(errors).toEqual([]);
   } finally {
     await independent.close();

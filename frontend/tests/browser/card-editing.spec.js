@@ -66,6 +66,17 @@ async function edit(page, id) {
     }),
   ).toBeFocused();
 }
+async function promoteObserver(owner, name) {
+  const toggle = owner.locator('.participants-toggle');
+  if ((await toggle.getAttribute('aria-expanded')) !== 'true')
+    await toggle.click();
+  const row = owner.locator('.participant-entry').filter({ hasText: name });
+  await row.locator('.participant-trigger').click();
+  await row
+    .getByRole('menuitemradio', { name: 'Модератор', exact: true })
+    .click();
+  await expect(row.locator('.participant-role')).toHaveText('Модератор');
+}
 async function rawSocket(page, boardId) {
   const cookies = await page.context().cookies();
   const headers = await sessionHeaders(page);
@@ -93,6 +104,8 @@ async function rawSocket(page, boardId) {
       boardId,
       joinRequestId,
       requestId: protocolUuid(),
+      admissionId: protocolUuid(),
+      admissionMode: 'enter',
     });
   });
   const send = (event, payload) =>
@@ -118,7 +131,7 @@ async function rawSocket(page, boardId) {
 
 test('card edits are explicit, exclusive to a tab, preserve comments and survive reload only after save', async ({
   page,
-  context,
+  browser,
 }) => {
   let heartbeatCount = 0;
   page.on('websocket', (socket) =>
@@ -138,7 +151,8 @@ test('card edits are explicit, exclusive to a tab, preserve comments and survive
     .fill('Keep this comment');
   await card.getByRole('button', { name: 'Отправить', exact: true }).click();
   await expect(card.locator('.comment-row')).toContainText('Keep this comment');
-  const observer = await context.newPage();
+  const observer = await browser.newPage();
+  await login(observer, 'Edit observer');
   await join(observer, page.url());
   await edit(page, id);
   await expect(byId(observer, id).locator('.card-edit-badge')).toContainText(
@@ -158,7 +172,10 @@ test('card edits are explicit, exclusive to a tab, preserve comments and survive
   await expect(byId(observer, id).locator('.card-text')).toHaveText(
     'Original card',
   );
-  const raw = await rawSocket(page, boardId);
+  await promoteObserver(page, 'Edit observer');
+  const boardUrl = page.url();
+  const raw = await rawSocket(observer, boardId);
+  await expect(observer).toHaveURL(/\/myboards$/);
   try {
     const lease = raw.snapshot.edits.find((edit) => edit.cardId === id);
     const fromColumn = await card
@@ -194,6 +211,7 @@ test('card edits are explicit, exclusive to a tab, preserve comments and survive
   } finally {
     raw.socket.disconnect();
   }
+  await join(observer, boardUrl);
   await input.fill('   ');
   await expect(
     card
@@ -316,7 +334,11 @@ test('editing a nested card locks its stack, and role/phase changes revoke edito
     ).toHaveCount(0);
     await participant.keyboard.press('Escape');
     const childId = await add(participant, 'Child original');
-    const raw = await rawSocket(page, boardId);
+    const probe = await browser.newPage();
+    await login(probe, 'Nested lease probe');
+    await join(probe, page.url());
+    await promoteObserver(page, 'Nested lease probe');
+    const raw = await rawSocket(probe, boardId);
     try {
       const column = await page
         .locator('.retro-column')
@@ -388,6 +410,7 @@ test('editing a nested card locks its stack, and role/phase changes revoke edito
       ).toHaveCount(0);
     } finally {
       raw.socket.disconnect();
+      await probe.close();
     }
   } finally {
     await participantContext.close();

@@ -3,6 +3,7 @@ import type { BoardsGateway } from '../src/boards/boards.gateway';
 import type { BoardClient } from '../src/boards/boards.types';
 import type { CardEditLocks } from '../src/boards/card-edit-locks';
 import type { BoardCoordinator } from '../src/boards/board-coordinator';
+import type { BoardCapacity } from '../src/boards/board-capacity';
 
 export type FixtureActor = AuthUser;
 export type FixtureBoard = { id: string; columns: string[] };
@@ -33,6 +34,7 @@ export function socketSpies(socket: FixtureSocket) {
 
 type GatewayDependencies = ConstructorParameters<typeof BoardsGateway>;
 export type GatewayInternals = {
+  capacity: BoardCapacity;
   socketToUser: Map<string, string>;
   sockets: Map<string, FixtureSocket>;
   boardClients: Map<string, BoardClient>;

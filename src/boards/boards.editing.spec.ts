@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { unitSessions, testSettings, testRates } from '../../test/auth-fixture';
 import type { FixtureSocket } from '../../test/test-types';
 import { gatewayInternals, socketSpies } from '../../test/test-types';
@@ -8,23 +9,37 @@ import { BoardsGateway } from './boards.gateway';
 import { PermissionService } from '../permissions/permissions.service';
 import { CARD_EDIT_TTL } from './card-edit-locks';
 
+const FIXTURE_IDS = {
+  board: '00000000-0000-4000-8000-000000000001',
+  card: '00000000-0000-4000-8000-000000000002',
+  child: '00000000-0000-4000-8000-000000000003',
+  user: '00000000-0000-4000-8000-000000000004',
+  other: '00000000-0000-4000-8000-000000000005',
+  a: '00000000-0000-4000-8000-000000000006',
+  b: '00000000-0000-4000-8000-000000000007',
+  target: '00000000-0000-4000-8000-000000000008',
+  x: '00000000-0000-4000-8000-000000000009',
+  joining: '00000000-0000-4000-8000-00000000000a',
+  snapshot: '00000000-0000-4000-8000-00000000000b',
+} as const;
+
 describe('Card editing authorization and structural locks', () => {
   let gateway: FixtureGateway;
   function makeCards() {
     return {
       getCardById: jest.fn<Promise<unknown>, unknown[]>().mockResolvedValue({
-        id: 'card',
-        author: 'user',
-        column: 'a',
+        id: FIXTURE_IDS.card,
+        author: FIXTURE_IDS.user,
+        column: FIXTURE_IDS.a,
         text: 'Original',
       }),
       getCardFamilyIds: jest
         .fn<Promise<unknown>, unknown[]>()
-        .mockResolvedValue(['card', 'child']),
+        .mockResolvedValue([FIXTURE_IDS.card, FIXTURE_IDS.child]),
       assertColumnsOnBoard: jest.fn<Promise<unknown>, unknown[]>(),
       editCard: jest
         .fn<Promise<unknown>, unknown[]>()
-        .mockResolvedValue({ id: 'card', text: 'Saved' }),
+        .mockResolvedValue({ id: FIXTURE_IDS.card, text: 'Saved' }),
       moveCard: jest.fn<Promise<unknown>, unknown[]>(),
       deleteCard: jest.fn<Promise<unknown>, unknown[]>(),
       regroupChildren: jest.fn<Promise<unknown>, unknown[]>(),
@@ -36,7 +51,12 @@ describe('Card editing authorization and structural locks', () => {
       id: 'tab',
       connected: true,
       data: {
-        user: { sub: 'user', name: 'User', avatarUrl: null, type: 'guest' },
+        user: {
+          sub: FIXTURE_IDS.user,
+          name: 'User',
+          avatarUrl: null,
+          type: 'guest',
+        },
       },
     });
   }
@@ -44,7 +64,7 @@ describe('Card editing authorization and structural locks', () => {
   let phase: import('./boards.policy').RetroPhase;
   let role: string;
   let permission: PermissionService;
-  const data = { boardId: 'board', cardId: 'card' };
+  const data = { boardId: FIXTURE_IDS.board, cardId: FIXTURE_IDS.card };
   beforeEach(() => {
     process.env.JWT_SECRET = 'r3-unit-only';
     jest.useFakeTimers();
@@ -77,7 +97,7 @@ describe('Card editing authorization and structural locks', () => {
       to: jest.fn().mockReturnValue({ emit: jest.fn() }),
     });
     client = makeClient();
-    bindUnitSocket(gateway, client, 'board');
+    bindUnitSocket(gateway, client, FIXTURE_IDS.board);
     gateway = installFixtureCommands(gateway);
   });
   afterEach(() => {
@@ -100,8 +120,8 @@ describe('Card editing authorization and structural locks', () => {
         gateway.handleEditSave({ ...data, editId, text: '  Saved  ' }, client),
       ).resolves.toMatchObject({ ok: true });
       expect(cards.editCard).toHaveBeenCalledWith(
-        'board',
-        'card',
+        FIXTURE_IDS.board,
+        FIXTURE_IDS.card,
         'Saved',
         expect.anything(),
       );
@@ -120,13 +140,13 @@ describe('Card editing authorization and structural locks', () => {
     },
   );
   it('denies foreign cards to participants and all cards to readonly users', async () => {
-    cards.getCardById.mockResolvedValue({ author: 'other' });
+    cards.getCardById.mockResolvedValue({ author: FIXTURE_IDS.other });
     await expect(gateway.handleEditStart(data, client)).resolves.toMatchObject({
       ok: false,
       message: 'CARD_EDIT_FORBIDDEN',
     });
     role = 'readonly';
-    cards.getCardById.mockResolvedValue({ author: 'user' });
+    cards.getCardById.mockResolvedValue({ author: FIXTURE_IDS.user });
     await expect(gateway.handleEditStart(data, client)).resolves.toMatchObject({
       ok: false,
       message: 'CARD_EDIT_FORBIDDEN',
@@ -136,14 +156,17 @@ describe('Card editing authorization and structural locks', () => {
     'allows %s to edit foreign cards',
     async (value) => {
       role = value;
-      cards.getCardById.mockResolvedValue({ author: 'other' });
+      cards.getCardById.mockResolvedValue({ author: FIXTURE_IDS.other });
       await begin();
     },
   );
   it('requires the exact tab and lease id when saving or cancelling', async () => {
     const editId = await begin();
     const another = stub<FixtureSocket>({ ...client, id: 'other-tab' });
-    gatewayInternals(gateway).socketToUser.set(another.id, 'board:user');
+    gatewayInternals(gateway).socketToUser.set(
+      another.id,
+      `${FIXTURE_IDS.board}:${FIXTURE_IDS.user}`,
+    );
     await expect(
       gateway.handleEditSave({ ...data, editId, text: 'Stolen' }, another),
     ).resolves.toMatchObject({ ok: false, message: 'CARD_EDIT_EXPIRED' });
@@ -156,10 +179,10 @@ describe('Card editing authorization and structural locks', () => {
   it('blocks movement, grouping and deleting the stack of an edited child on the server', async () => {
     await begin();
     const movement = {
-      boardId: 'board',
-      cardId: 'child',
-      fromColumn: 'a',
-      toColumn: 'b',
+      boardId: FIXTURE_IDS.board,
+      cardId: FIXTURE_IDS.child,
+      fromColumn: FIXTURE_IDS.a,
+      toColumn: FIXTURE_IDS.b,
       beforeCard: '',
     };
     await expect(gateway.handleMoveCard(movement, client)).rejects.toThrow(
@@ -167,17 +190,20 @@ describe('Card editing authorization and structural locks', () => {
     );
     role = 'owner';
     await expect(
-      gateway.handleDeleteCard({ ...data, cardId: 'child' }, client),
+      gateway.handleDeleteCard({ ...data, cardId: FIXTURE_IDS.child }, client),
     ).rejects.toThrow('CARD_EDIT_LOCKED');
     cards.getCardById.mockImplementation((_: string, id: string) =>
       Promise.resolve({
         id,
-        column: id === 'target' ? 'b' : 'a',
-        author: 'user',
+        column: id === FIXTURE_IDS.target ? FIXTURE_IDS.b : FIXTURE_IDS.a,
+        author: FIXTURE_IDS.user,
       }),
     );
     await expect(
-      gateway.handleGroupCard({ ...movement, toCard: 'target' }, client),
+      gateway.handleGroupCard(
+        { ...movement, toCard: FIXTURE_IDS.target },
+        client,
+      ),
     ).rejects.toThrow('CARD_EDIT_LOCKED');
     expect(cards.moveCard).not.toHaveBeenCalled();
     expect(cards.deleteCard).not.toHaveBeenCalled();
@@ -196,7 +222,7 @@ describe('Card editing authorization and structural locks', () => {
     client.connected = false;
     gateway.handleDisconnect(client);
     client.connected = true;
-    bindUnitSocket(gateway, client, 'board');
+    bindUnitSocket(gateway, client, FIXTURE_IDS.board);
     expect(
       (await gateway.handleEditSave({ ...data, editId, text: 'Stale' }, client))
         .ok,
@@ -230,7 +256,7 @@ describe('Card editing authorization and structural locks', () => {
       cards.getCardById.mockImplementationOnce(
         () =>
           new Promise<{ author: string }>((resolve) => {
-            proceed = () => resolve({ author: 'user' });
+            proceed = () => resolve({ author: FIXTURE_IDS.user });
           }),
       );
       const pending = gateway.handleEditStart(data, client);
@@ -239,10 +265,14 @@ describe('Card editing authorization and structural locks', () => {
       expect(proceed!).toBeDefined();
       if (reason === 'disconnect') client.connected = false;
       else
-        await gateway.notifyBoardPhase(stub({ id: 'board', phase: 'voting' }));
+        await gateway.notifyBoardPhase(
+          stub({ id: FIXTURE_IDS.board, phase: 'voting' }),
+        );
       proceed!();
       expect((await pending).ok).toBe(false);
-      expect(gatewayInternals(gateway).cardEdits.snapshot('board')).toEqual([]);
+      expect(
+        gatewayInternals(gateway).cardEdits.snapshot(FIXTURE_IDS.board),
+      ).toEqual([]);
     },
   );
   it('does not apply a queued movement after its socket disconnects', async () => {
@@ -254,18 +284,23 @@ describe('Card editing authorization and structural locks', () => {
         }),
     );
     const moving = gateway.handleMoveCard(
-      { ...data, fromColumn: 'a', toColumn: 'b', beforeCard: '' },
+      {
+        ...data,
+        fromColumn: FIXTURE_IDS.a,
+        toColumn: FIXTURE_IDS.b,
+        beforeCard: '',
+      },
       client,
     );
     for (
       let tick = 0;
-      tick < 12 && !cards.getCardFamilyIds.mock.calls.length;
+      tick < 100 && !cards.getCardFamilyIds.mock.calls.length;
       tick++
     )
       await Promise.resolve();
     expect(cards.getCardFamilyIds).toHaveBeenCalled();
     client.connected = false;
-    complete!(['card']);
+    complete!([FIXTURE_IDS.card]);
     await expect(moving).rejects.toThrow('AUTH_UNAUTHORIZED');
     expect(cards.moveCard).not.toHaveBeenCalled();
   });
@@ -293,7 +328,7 @@ describe('Card editing authorization and structural locks', () => {
       getOrCreate: () => Promise.resolve([]),
     });
     client.join = jest.fn();
-    client.to = () => stub(gateway.server.to('board'));
+    client.to = () => stub(gateway.server.to(FIXTURE_IDS.board));
     client.emit = jest.fn();
     gatewayInternals(gateway).assertRequest = () => {};
     const editor = stub<FixtureSocket>({
@@ -301,9 +336,15 @@ describe('Card editing authorization and structural locks', () => {
       id: 'other-editor',
       data: { ...client.data },
     });
-    bindUnitSocket(gateway, editor, 'board');
+    bindUnitSocket(gateway, editor, FIXTURE_IDS.board);
     const joining = gateway.handleJoinBoard(
-      { boardId: 'board', joinRequestId: 'joining', requestId: 'snapshot' },
+      {
+        boardId: FIXTURE_IDS.board,
+        admissionId: randomUUID(),
+        admissionMode: 'enter',
+        joinRequestId: FIXTURE_IDS.joining,
+        requestId: FIXTURE_IDS.snapshot,
+      },
       client,
     );
     for (let tick = 0; tick < 60 && !state.mock.calls.length; tick++)
@@ -314,7 +355,9 @@ describe('Card editing authorization and structural locks', () => {
     expect(cards.getCardById).not.toHaveBeenCalled();
     complete!({
       board: { phase: 'brainstorm' },
-      cards: [{ id: 'card', text: 'Original' }],
+      columns: [],
+      comments: [],
+      cards: [{ id: FIXTURE_IDS.card, text: 'Original' }],
     });
     await joining;
     expect(socketSpies(client).emit).toHaveBeenCalledWith(

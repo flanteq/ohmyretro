@@ -7,8 +7,38 @@ export const locale = ref(
 );
 const extra = {
   ru: {
+    capacity: {
+      label: 'Доступность досок',
+      summary: 'Сейчас открыто досок: {used} из {max} · свободно мест: {free}',
+      formSummary: 'Свободно мест для досок: {free} из {max}.',
+      full: 'Сейчас открыто досок: {used} из {max}. Все места заняты.',
+      hint: 'Создать доску можно заранее, даже если все места заняты.',
+      formHint: 'Доступность может измениться. Доску можно создать заранее.',
+      formFull:
+        'Доску можно создать сейчас и открыть позже, когда освободится место.',
+      fullHint:
+        'Вход в уже открытую доску может быть доступен. Новую доску можно создать заранее.',
+      loading: 'Проверяем, сколько досок можно открыть…',
+      unknown: 'Доступность сейчас неизвестна. Доску можно создать заранее.',
+      stale:
+        'По последним данным открыто досок: {used} из {max}. Данные могли измениться.',
+      refresh: 'Обновить',
+      refreshing: 'Обновляем…',
+      refreshFailed: 'Не удалось обновить доступность.',
+      details: 'Как это считается',
+      counting:
+        'Здесь учитываются доски, открытые у участников, и доски, ожидающие переподключения. В том числе завершённые.',
+      perBoard: 'Подключений на одну доску: до {perBoardMax}.',
+      asOf: 'Данные сервера на {time}.',
+      createdFull:
+        'Доска создана. Сейчас все места для досок заняты. Откройте её позже из «Моих досок».',
+      createdPerBoard:
+        'Доска создана. Сейчас нет мест для подключения к ней. Откройте её позже из «Моих досок».',
+    },
     loading: 'Загрузка…',
     retry: 'Повторить',
+    refresh: 'Обновить страницу',
+    dismissNotice: 'Закрыть уведомление',
     newBoard: 'Новая доска',
     close: 'Закрыть',
     delete: 'Удалить',
@@ -140,8 +170,39 @@ const extra = {
     account: 'Аккаунт',
   },
   en: {
+    capacity: {
+      label: 'Board availability',
+      summary: 'Boards open now: {used} of {max} · room for {free} more',
+      formSummary: 'Room for more boards: {free} of {max}.',
+      full: 'Boards open now: {used} of {max}. No room for another board.',
+      hint: 'You can create a board in advance, even when all places are taken.',
+      formHint: 'Availability may change. You can create a board in advance.',
+      formFull:
+        'You can create a board now and open it later, when there is room.',
+      fullHint:
+        'You may still be able to join a board that is already open. You can create a new board in advance.',
+      loading: 'Checking how many boards can be opened…',
+      unknown:
+        'Availability is currently unknown. You can create a board in advance.',
+      stale:
+        'Last known: {used} of {max} boards open. Availability may have changed.',
+      refresh: 'Refresh',
+      refreshing: 'Refreshing…',
+      refreshFailed: 'Could not refresh availability.',
+      details: 'How this is counted',
+      counting:
+        'This includes boards open for participants and boards waiting for reconnection, including finished boards.',
+      perBoard: 'Connections per board: up to {perBoardMax}.',
+      asOf: 'Server data as of {time}.',
+      createdFull:
+        'Board created. There is currently no room to open another board. Open it again later from My boards.',
+      createdPerBoard:
+        'Board created. There is currently no room to connect to it. Open it again later from My boards.',
+    },
     loading: 'Loading…',
     retry: 'Try again',
+    refresh: 'Refresh page',
+    dismissNotice: 'Dismiss notification',
     newBoard: 'New board',
     close: 'Close',
     delete: 'Delete',
@@ -274,6 +335,14 @@ const extra = {
 };
 const clientErrors = {
   ru: {
+    VALIDATION_ERROR: 'Проверьте введённые данные.',
+    USERNAME_EMPTY: 'Укажите допустимое имя пользователя.',
+    TIMER_INVALID_DURATION: 'Укажите целое число минут от 1 до 240.',
+    LIKES_INVALID_LIMIT:
+      'Укажите целое число голосов от 0 до 1000. Ноль — без лимита.',
+    COMMENT_TEXT_TOO_LONG: 'Комментарий не должен превышать 4000 символов.',
+    BOARD_PASSWORD_TOO_LONG: 'Пароль доски не должен превышать 72 байта UTF-8.',
+    SERVER_ERROR: 'Не удалось выполнить действие. Повторите позже.',
     AUTH_UNAUTHORIZED: 'Сессия завершена. Войдите снова.',
     AUTH_OAUTH_FAILED: 'Не удалось завершить вход. Попробуйте войти снова.',
     RATE_LIMITED:
@@ -295,9 +364,28 @@ const clientErrors = {
     COMMAND_BUSY: 'Дождитесь завершения текущего действия.',
     BOARD_NOT_JOINED:
       'Соединение с доской восстанавливается. Повторите после подключения.',
+    BOARD_CAPACITY:
+      'Сейчас нет мест для подключения к этой доске. Повторите вход позже.',
+    BOARD_CONCURRENT_CAPACITY:
+      'Сейчас нет места открыть ещё одну доску. Повторите вход позже.',
+    BOARD_CONNECTION_REPLACED:
+      'Эта доска открыта в другой вкладке или окне. Чтобы продолжить здесь, откройте её снова.',
+    BOARD_CONNECTION_REPLACED_NAMED:
+      'Доска „{boardName}“ открыта в другой вкладке или окне. Чтобы продолжить здесь, откройте её снова.',
+    BOARD_CONNECTION_EXPIRED:
+      'Подключение к доске завершено. Откройте доску снова, чтобы продолжить.',
     PROTOCOL_MISMATCH: 'Версия соединения изменилась. Обновите страницу.',
   },
   en: {
+    VALIDATION_ERROR: 'Check the entered values.',
+    USERNAME_EMPTY: 'Enter a valid username.',
+    TIMER_INVALID_DURATION: 'Enter a whole number of minutes from 1 to 240.',
+    LIKES_INVALID_LIMIT:
+      'Enter a whole number of votes from 0 to 1000. Zero means unlimited.',
+    COMMENT_TEXT_TOO_LONG: 'Comment text must not exceed 4000 characters.',
+    BOARD_PASSWORD_TOO_LONG:
+      'The board password must not exceed 72 UTF-8 bytes.',
+    SERVER_ERROR: 'Could not complete the action. Please try again later.',
     AUTH_UNAUTHORIZED: 'Your session has ended. Please sign in again.',
     AUTH_OAUTH_FAILED:
       'Could not complete sign-in. Please try signing in again.',
@@ -317,6 +405,16 @@ const clientErrors = {
     COMMAND_CAPACITY: 'Too many actions. Please try again later.',
     COMMAND_BUSY: 'Wait for the current action to finish.',
     BOARD_NOT_JOINED: 'Reconnecting to the board. Try again once connected.',
+    BOARD_CAPACITY:
+      'There is currently no room to connect to this board. Try again later.',
+    BOARD_CONCURRENT_CAPACITY:
+      'There is currently no room to open another board. Try again later.',
+    BOARD_CONNECTION_REPLACED:
+      'This board was opened in another tab or window. Open it again to continue here.',
+    BOARD_CONNECTION_REPLACED_NAMED:
+      'Board “{boardName}” was opened in another tab or window. Open it again to continue here.',
+    BOARD_CONNECTION_EXPIRED:
+      'Your board connection has ended. Open the board again to continue.',
     PROTOCOL_MISMATCH: 'The connection version has changed. Refresh the page.',
   },
 };

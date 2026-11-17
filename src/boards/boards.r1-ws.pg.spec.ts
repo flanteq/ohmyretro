@@ -95,6 +95,8 @@ r1Describe('R1 real Socket.IO and HTTP serialization', () => {
     const joinRequestId = randomUUID();
     bindings.set(socket, joinRequestId);
     socket.emit('board:join', {
+      admissionId: randomUUID(),
+      admissionMode: 'enter',
       boardId: id,
       joinRequestId,
       requestId: randomUUID(),
@@ -275,6 +277,185 @@ r1Describe('R1 real Socket.IO and HTTP serialization', () => {
     );
   });
 
+  it.each(['upper-first', 'lower-first'])(
+    'keeps one SQL-card lease across UUID aliases: %s',
+    async (direction) => {
+      const card = await f.cards.createCard(owner, board.columns[0], 'before');
+      const lower = 'abcdefab-cdef-4abc-8def-abcdefabcdef';
+      await f.pool.query('UPDATE column_cards SET id=$1 WHERE id=$2', [
+        lower,
+        card.id,
+      ]);
+      const upper = lower.toUpperCase();
+      const first = direction === 'upper-first' ? upper : lower;
+      const alias = direction === 'upper-first' ? lower : upper;
+      const mod = await f.user();
+      await f.boards.roleSet(board.id, mod.sub, 'moderator', 'public');
+      const editor = await connect(owner),
+        other = await connect(mod);
+      const start = await command(editor, 'card:edit:start', { cardId: first });
+      expect(start.edit).toMatchObject({ cardId: lower });
+      await expect(
+        command(other, 'card:edit:start', { cardId: alias }),
+      ).rejects.toThrow('CARD_EDIT_LOCKED');
+      const snapshot = event(editor, 'board:state');
+      await command(editor, 'board:sync', { requestId: randomUUID() });
+      expect(await snapshot).toMatchObject({
+        edits: [{ cardId: lower, editId: start.edit!.editId }],
+      });
+      expect(app.get(BoardCoordinator).edits.snapshot(board.id)).toHaveLength(
+        1,
+      );
+      await expect(
+        command(editor, 'card:edit:heartbeat', {
+          cardId: alias,
+          editId: start.edit!.editId,
+        }),
+      ).resolves.toMatchObject({ ok: true });
+      const save = {
+        ...commandIntent(),
+        cardId: alias,
+        editId: start.edit!.editId,
+        text: 'saved through alias',
+      };
+      expect(await command(editor, 'card:edit:save', save)).toMatchObject({
+        ok: true,
+      });
+      expect(await command(editor, 'card:edit:save', save)).toMatchObject({
+        ok: true,
+        replayed: true,
+      });
+      await expect(
+        command(editor, 'card:edit:save', { ...save, cardId: first }),
+      ).rejects.toThrow('COMMAND_ID_REUSED');
+      expect((await f.cards.getCardById(board.id, lower)).text).toBe(
+        'saved through alias',
+      );
+      expect(app.get(BoardCoordinator).edits.snapshot(board.id)).toEqual([]);
+      const next = await command(editor, 'card:edit:start', { cardId: alias });
+      const leases = app.get(BoardCoordinator).edits;
+      const current = leases.assertOwner(
+        board.id,
+        first,
+        next.edit!.editId,
+        editor.id!,
+      );
+      const expiry = current.expiresAt;
+      await command(other, 'card:edit:cancel', {
+        cardId: first,
+        editId: next.edit!.editId,
+      });
+      await command(editor, 'card:edit:cancel', {
+        cardId: first,
+        editId: start.edit!.editId,
+      });
+      expect(
+        leases.assertOwner(board.id, alias, next.edit!.editId, editor.id!)
+          .expiresAt,
+      ).toBe(expiry);
+      await command(editor, 'card:edit:cancel', {
+        cardId: first,
+        editId: next.edit!.editId,
+      });
+      expect(leases.snapshot(board.id)).toEqual([]);
+    },
+  );
+
+  it('enforces parent/child family locks for both card UUID spellings', async () => {
+    const parent = await f.cards.createCard(owner, board.columns[0], 'parent');
+    const child = await f.cards.createCard(owner, board.columns[0], 'child');
+    const mod = await f.user();
+    await f.boards.roleSet(board.id, mod.sub, 'moderator', 'public');
+    const editor = await connect(owner),
+      other = await connect(mod);
+    await command(editor, 'card:group', {
+      cardId: child.id,
+      toCard: parent.id,
+      fromColumn: board.columns[0],
+      toColumn: board.columns[0],
+    });
+    const editing = await command(editor, 'card:edit:start', {
+      cardId: child.id.toUpperCase(),
+    });
+    await expect(
+      command(other, 'card:edit:start', { cardId: parent.id }),
+    ).rejects.toThrow('CARD_EDIT_LOCKED');
+    await expect(
+      command(other, 'card:delete', { cardId: parent.id.toUpperCase() }),
+    ).rejects.toThrow('CARD_EDIT_LOCKED');
+    await command(editor, 'card:edit:cancel', {
+      cardId: child.id,
+      editId: editing.edit!.editId,
+    });
+    const editingParent = await command(other, 'card:edit:start', {
+      cardId: parent.id.toUpperCase(),
+    });
+    await expect(
+      command(editor, 'card:edit:start', { cardId: child.id }),
+    ).rejects.toThrow('CARD_EDIT_LOCKED');
+    expect(app.get(BoardCoordinator).edits.snapshot(board.id)).toEqual([
+      expect.objectContaining({
+        cardId: parent.id,
+        editId: editingParent.edit!.editId,
+      }),
+    ]);
+    await command(other, 'card:edit:cancel', {
+      cardId: parent.id,
+      editId: editingParent.edit!.editId,
+    });
+    expect(app.get(BoardCoordinator).edits.snapshot(board.id)).toEqual([]);
+  });
+
+  it('rolls back an aliased SAVE without mutation events and retains its exact socket/edit lease', async () => {
+    const card = await f.cards.createCard(owner, board.columns[0], 'before');
+    const observer = await connect(await f.user()),
+      editor = await connect(owner);
+    const editing = await command(editor, 'card:edit:start', {
+      cardId: card.id.toUpperCase(),
+    });
+    const changes: TestFrame['changes'] = [];
+    observer.on('board:event', (frame: TestFrame) =>
+      changes.push(...frame.changes),
+    );
+    await f.pool.query(
+      `CREATE FUNCTION r51_alias_save_failure() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'R51_ALIAS_SAVE_FAILURE'; END $$; CREATE TRIGGER r51_alias_save_failure BEFORE UPDATE ON column_cards FOR EACH ROW EXECUTE FUNCTION r51_alias_save_failure()`,
+    );
+    try {
+      await expect(
+        command(editor, 'card:edit:save', {
+          cardId: card.id,
+          editId: editing.edit!.editId,
+          text: 'must roll back',
+        }),
+      ).rejects.toThrow('SERVER_ERROR');
+      expect((await f.cards.getCardById(board.id, card.id)).text).toBe(
+        'before',
+      );
+      expect(changes).toEqual([]);
+      const leases = app.get(BoardCoordinator).edits;
+      expect(
+        leases.assertOwner(
+          board.id,
+          card.id.toUpperCase(),
+          editing.edit!.editId,
+          editor.id!,
+        ),
+      ).toMatchObject({
+        cardId: card.id,
+        editId: editing.edit!.editId,
+        socketId: editor.id,
+      });
+      expect(leases.snapshot(board.id)).toHaveLength(1);
+      await command(editor, 'card:edit:cancel', {
+        cardId: card.id.toUpperCase(),
+        editId: editing.edit!.editId,
+      });
+      expect(leases.snapshot(board.id)).toEqual([]);
+    } finally {
+      await f.pool.query('DROP FUNCTION r51_alias_save_failure() CASCADE');
+    }
+  });
+
   it.each(['write-first', 'close-first'])(
     'orders HTTP close against a WS write: %s',
     async (order) => {
@@ -412,8 +593,15 @@ r1Describe('R1 real Socket.IO and HTTP serialization', () => {
     );
     const socket = await connect(mod);
     const editor = await command(socket, 'card:edit:start', {
-      cardId: own.id,
+      cardId: own.id.toUpperCase(),
     });
+    const locks = app.get(BoardCoordinator).edits;
+    const ownExpiry = locks.assertOwner(
+      board.id,
+      own.id,
+      editor.edit!.editId,
+      socket.id!,
+    ).expiresAt;
     const demotion = event(socket, 'event:role:set');
     expect(
       (
@@ -424,6 +612,18 @@ r1Describe('R1 real Socket.IO and HTTP serialization', () => {
       ).status,
     ).toBe(201);
     await demotion;
+    expect(
+      locks.assertOwner(
+        board.id,
+        own.id.toUpperCase(),
+        editor.edit!.editId,
+        socket.id!,
+      ),
+    ).toMatchObject({
+      editId: editor.edit!.editId,
+      socketId: socket.id,
+      expiresAt: ownExpiry,
+    });
     await expect(
       command(socket, 'card:edit:save', {
         cardId: own.id,
@@ -437,8 +637,15 @@ r1Describe('R1 real Socket.IO and HTTP serialization', () => {
       role: 'moderator',
     });
     const editing = await command(socket, 'card:edit:start', {
-      cardId: foreign.id,
+      cardId: foreign.id.toUpperCase(),
     });
+    const foreignLease = locks.assertOwner(
+      board.id,
+      foreign.id,
+      editing.edit!.editId,
+      socket.id!,
+    );
+    const foreignExpiry = foreignLease.expiresAt;
     const release = event(socket, 'event:card:editing');
     expect(
       (
@@ -453,6 +660,15 @@ r1Describe('R1 real Socket.IO and HTTP serialization', () => {
       editId: editing.edit!.editId,
       released: true,
     });
+    expect(foreignLease.expiresAt).toBe(foreignExpiry);
+    expect(() =>
+      locks.assertOwner(
+        board.id,
+        foreign.id.toUpperCase(),
+        editing.edit!.editId,
+        socket.id!,
+      ),
+    ).toThrow('CARD_EDIT_EXPIRED');
     await expect(
       command(socket, 'card:edit:save', {
         cardId: foreign.id,

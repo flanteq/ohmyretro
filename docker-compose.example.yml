@@ -8,5 +8,6 @@ services:
       - .env
     volumes:
       - type: bind
-        source: /data/ohmyretro/avatars
+        # Replace this placeholder with an absolute directory outside the checkout.
+        source: /absolute/path/to/avatars
         target: /app/static/avatars

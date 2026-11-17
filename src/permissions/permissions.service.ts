@@ -28,6 +28,7 @@ export class PermissionService {
       boardId,
       user.sub,
       context?.client,
+      context?.board,
     );
     return this.assertContext(user, board, role, action, subject);
   }

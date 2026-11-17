@@ -1,6 +1,7 @@
 import { boardPost } from './board-api';
 import { test, expect } from '@playwright/test';
 import { issuePhotoAccountBrowserSession } from './r4-session-fixture';
+import { interceptBoard, parseSocketPacket } from './r3-helpers';
 
 async function login(page, name = 'Browser tester') {
   await page.goto('/');
@@ -36,6 +37,21 @@ test('guest board, drafts, cards, comments, voting, reconnect and direct routes'
   page,
   context,
 }) => {
+  const wire = await interceptBoard(page);
+  const pollingAdmissions = [];
+  page.on('request', (request) => {
+    if (!new URL(request.url()).pathname.startsWith('/socket.io/')) return;
+    for (const raw of (request.postData() || '').split('\x1e')) {
+      const packet = parseSocketPacket(raw);
+      if (packet?.event === 'board:join')
+        pollingAdmissions.push({ ...packet, time: Date.now() });
+    }
+  });
+  const admissions = () =>
+    [
+      ...pollingAdmissions,
+      ...wire.commands.filter((entry) => entry.event === 'board:join'),
+    ].sort((left, right) => left.time - right.time);
   const errors = [];
   page.on('pageerror', (error) => errors.push(error.message));
   await login(page);
@@ -87,7 +103,14 @@ test('guest board, drafts, cards, comments, voting, reconnect and direct routes'
   await expect(
     card.getByRole('button', { name: 'Проголосовать за карточку' }),
   ).toHaveAttribute('aria-pressed', 'true');
+  await wire.wait();
+  const beforeOffline = admissions();
+  const admissionId = beforeOffline.at(-1).payload.admissionId;
+  expect(admissionId).toEqual(expect.any(String));
   await context.setOffline(true);
+  // Network emulation can leave an existing WebSocket alive on localhost.
+  // Close the actual transport so this scenario exercises reconnect and resume.
+  wire.disconnect();
   await expect(page.locator('.board-page')).toHaveAttribute(
     'data-connection',
     'offline',
@@ -103,6 +126,21 @@ test('guest board, drafts, cards, comments, voting, reconnect and direct routes'
       timeout: 20000,
     },
   );
+  const resumed = admissions().slice(beforeOffline.length);
+  expect(resumed.length).toBeGreaterThan(0);
+  expect(
+    resumed.every(
+      (entry) =>
+        entry.payload.admissionId === admissionId &&
+        entry.payload.admissionMode === 'resume',
+    ),
+  ).toBe(true);
+  await expect(card.locator('.card-text')).toHaveText('A useful thought');
+  await expect(
+    card.getByRole('button', { name: 'Проголосовать за карточку' }),
+  ).toHaveAttribute('aria-pressed', 'true');
+  await card.getByRole('button', { name: 'Показать комментарии' }).click();
+  await expect(card.getByText('A useful comment')).toBeVisible();
   await page.goto('/profile');
   await expect(
     page.getByRole('heading', { name: 'Профиль', exact: true }),

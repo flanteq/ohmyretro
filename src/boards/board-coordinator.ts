@@ -1,3 +1,4 @@
+import { projectEvent, projectBoard } from './board-projections';
 import type { BoardPhaseState } from './boards.types';
 import { Injectable } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
@@ -105,10 +106,13 @@ export class BoardCoordinator {
   ): Omit<BoardSubscription, 'socketId' | 'needsSync'> | null {
     const sub = this.subscriptions.get(socketId);
     if (!sub) return null;
-    const cursor = { ...sub };
-    delete (cursor as Partial<BoardSubscription>).socketId;
-    delete (cursor as Partial<BoardSubscription>).needsSync;
-    return cursor;
+    return {
+      boardId: sub.boardId,
+      joinRequestId: sub.joinRequestId,
+      subscriptionId: sub.subscriptionId,
+      epoch: sub.epoch,
+      revision: sub.revision,
+    };
   }
   needsSync(socketId: string) {
     return this.subscriptions.get(socketId)?.needsSync ?? true;
@@ -124,7 +128,7 @@ export class BoardCoordinator {
     this.markers.set(boardId, String(revision));
   }
   emit(boardId: string, event: string, payload: unknown, socketId?: string) {
-    const change = { event, payload, socketId };
+    const change = { event, payload: projectEvent(event, payload), socketId };
     const pending = this.pending.get(boardId);
     if (pending) pending.push(change);
     else this.publish(boardId, [change]);
@@ -136,7 +140,7 @@ export class BoardCoordinator {
           this.streamPublisher?.(sub.socketId, 'board:signal', {
             ...this.cursor(sub.socketId),
             event,
-            payload,
+            payload: projectEvent(event, payload),
           });
         } catch {
           /* Best effort hints do not advance the reliable head. */
@@ -188,7 +192,7 @@ export class BoardCoordinator {
     if (commit_revision !== undefined)
       this.remember(board.id, String(commit_revision));
     if (cleanup) this.edits.invalidate(board.id);
-    this.emit(board.id, 'state:board:phase', visible);
+    this.emit(board.id, 'state:board:phase', projectBoard(visible));
     this.emit(board.id, 'state:timer', board.timers ?? null);
   }
   deleted(boardId: string) {

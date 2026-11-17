@@ -1,6 +1,7 @@
 import { reactive } from 'vue';
 import { api, setApiSessionHooks } from './api';
 import { t } from './i18n';
+import { requestErrorCode } from './request-error';
 
 export const session = reactive({
   user: null,
@@ -45,18 +46,19 @@ function hint(sessionId) {
     // Cross-tab hints are optional; server checks and foreground refresh remain.
   }
 }
-function navigateSession() {
+function navigateSession(returnTo) {
   if (navigating) return;
   navigating = true;
   session.suspended = true;
   session.generation++;
   loadSequence++;
   const redirect = safeRedirect(
-    window.location.pathname === '/'
-      ? new URLSearchParams(window.location.search).get('redirect')
-      : window.location.pathname +
+    returnTo ??
+      (window.location.pathname === '/'
+        ? new URLSearchParams(window.location.search).get('redirect')
+        : window.location.pathname +
           window.location.search +
-          window.location.hash,
+          window.location.hash),
   );
   window.location.assign(`/?redirect=${encodeURIComponent(redirect)}`);
 }
@@ -109,7 +111,11 @@ export async function loadSession(force = false, acceptLogin = false) {
           (session.sessionId !== auth.sessionId ||
             session.user?.id !== auth.user?.sub)
         ) {
-          navigateSession();
+          navigateSession(
+            auth.user?.sub && auth.user.sub !== session.user?.id
+              ? '/myboards'
+              : undefined,
+          );
           return;
         }
         session.user = auth.user ? { ...auth.user, id: auth.user.sub } : null;
@@ -154,7 +160,7 @@ export function notify(message, error = false) {
 }
 export function report(error) {
   if (error?.cancelled || session.suspended) return;
-  const code = error?.message || error;
+  const code = requestErrorCode(error, 'UNKNOWN_ERROR');
   if (['COMMAND_CANCELLED', 'SESSION_CHANGED'].includes(code)) return;
   const translated = t(`errors.${code}`);
   notify(

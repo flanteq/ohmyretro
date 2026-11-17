@@ -4,6 +4,7 @@ import { Global, Module } from '@nestjs/common';
 import { SecuritySettings } from './security.settings';
 import { SessionService } from './session.service';
 import { RateLimiter } from './rate-limiter';
+import { AvatarMetadataService } from './avatar-metadata.service';
 
 @Global()
 @Module({
@@ -12,7 +13,13 @@ import { RateLimiter } from './rate-limiter';
     SecuritySettings,
     SessionService,
     RateLimiter,
+    AvatarMetadataService,
   ],
-  exports: [SecuritySettings, SessionService, RateLimiter],
+  exports: [
+    SecuritySettings,
+    SessionService,
+    RateLimiter,
+    AvatarMetadataService,
+  ],
 })
 export class SecurityModule {}

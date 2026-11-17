@@ -6,6 +6,7 @@ const harness = vi.hoisted(() => ({
   logout: vi.fn(),
   refresh: vi.fn(),
   router: vi.fn(),
+  boardNotice: vi.fn(),
   session: {
     user: { id: 'me' },
     sessionId: 'session-one',
@@ -66,6 +67,9 @@ vi.mock('../src/lib/session', async () => {
   };
 });
 vi.mock('../src/lib/i18n', () => ({ t: (key) => key }));
+vi.mock('../src/lib/board-notice', () => ({
+  setBoardNotice: harness.boardNotice,
+}));
 import { effectScope, nextTick } from 'vue';
 import { useBoard } from '../src/lib/useBoard';
 import { observeBoardServerTime } from '../src/lib/board-command';
@@ -145,7 +149,7 @@ function sync(fixture, patch = {}) {
   });
   request.reply({ ok: true, ...cursor, requestId: request.data.requestId });
 }
-function mount() {
+function mount({ snapshot = true } = {}) {
   const scope = effectScope();
   const board = scope.run(() => useBoard('board'));
   const callback = harness.unmounts.at(-1);
@@ -165,7 +169,7 @@ function mount() {
     unmount,
     sequence: 0,
   };
-  sync(fixture);
+  if (snapshot) sync(fixture);
   return fixture;
 }
 const commands = (fixture) =>
@@ -202,6 +206,8 @@ const flush = async () => {
   await Promise.resolve();
   await nextTick();
 };
+const latestJoin = (fixture) =>
+  fixture.socket.calls.filter((call) => call.event === 'board:join').at(-1);
 beforeEach(() => {
   vi.useFakeTimers();
   vi.setSystemTime(new Date('2026-11-13T10:00:00Z'));
@@ -232,6 +238,621 @@ afterEach(() => {
   vi.clearAllTimers();
   vi.useRealTimers();
   vi.unstubAllGlobals();
+});
+
+describe('bounded read recovery', () => {
+  beforeEach(() => vi.spyOn(Math, 'random').mockReturnValue(0));
+  afterEach(() => vi.restoreAllMocks());
+  const reads = (f, event) =>
+    f.socket.calls.filter((call) => call.event === event);
+  const last = (f, event) => reads(f, event).at(-1);
+  const focus = () =>
+    window.addEventListener.mock.calls.find(([name]) => name === 'focus')[1]();
+  const limited = (call, extra = {}, scoped = true) =>
+    call.reply({
+      ok: false,
+      status: 'rejected',
+      code: 'RATE_LIMITED',
+      retryable: false,
+      retryAfterMs: 1000,
+      correlationId: 'read-limit',
+      serverTime: Date.now(),
+      ...(scoped
+        ? {
+            requestId: call.data.requestId,
+            boardId: call.data.boardId,
+            joinRequestId: call.data.joinRequestId,
+          }
+        : {}),
+      ...extra,
+    });
+  const exhaustSync = (f) => {
+    f.board.retry();
+    limited(last(f, 'board:sync'));
+    vi.advanceTimersByTime(1000);
+    limited(last(f, 'board:sync'));
+    vi.advanceTimersByTime(2000);
+    limited(last(f, 'board:sync'));
+  };
+
+  it.each([true, false])(
+    'bounds progress RATE_LIMITED without sync, including scoped=%s ACKs',
+    async (scoped) => {
+      const f = mount();
+      const claim = latestJoin(f).data.admissionId;
+      focus();
+      limited(last(f, 'board:progress'), {}, scoped);
+      focus();
+      vi.advanceTimersByTime(999);
+      expect(reads(f, 'board:progress')).toHaveLength(1);
+      vi.advanceTimersByTime(1);
+      limited(last(f, 'board:progress'), {}, scoped);
+      vi.advanceTimersByTime(2000);
+      limited(last(f, 'board:progress'), {}, scoped);
+      expect(f.board.readFailure.value?.code).toBe('RATE_LIMITED');
+      const count = f.socket.calls.length;
+      focus();
+      vi.advanceTimersByTime(30000);
+      expect(f.socket.calls).toHaveLength(count);
+      expect(reads(f, 'board:sync')).toHaveLength(0);
+      const changed = like(f);
+      ack(f, commands(f).at(-1));
+      expect((await changed).status).toBe('applied');
+      expect(f.board.readFailure.value?.code).toBe('RATE_LIMITED');
+      f.board.retry();
+      f.board.retry();
+      expect(reads(f, 'board:progress')).toHaveLength(4);
+      const retry = last(f, 'board:progress');
+      retry.reply({
+        ok: true,
+        ...f.cursor,
+        requestId: retry.data.requestId,
+        serverTime: Date.now(),
+      });
+      expect(f.board.readFailure.value).toBeNull();
+      expect(latestJoin(f).data.admissionId).toBe(claim);
+      expect(reads(f, 'board:join')).toHaveLength(1);
+    },
+  );
+
+  it.each([true, false])(
+    'keeps the quiet editor and rejects queued work only at sync exhaustion (scoped=%s)',
+    async (scoped) => {
+      const f = mount();
+      const start = f.board.beginEdit({ id: 'one', text: 'Original' });
+      const edit = { cardId: 'one', editId: 'lease', userId: 'me', name: 'Me' };
+      batch(f, [{ event: 'event:card:editing', payload: edit }]);
+      ack(f, commands(f)[0], { edit });
+      await start;
+      const editor = f.board.activeEdit.value;
+      editor.text = 'Unsent draft';
+      const binding = latestJoin(f).data.joinRequestId;
+      f.board.retry();
+      limited(last(f, 'board:sync'), {}, scoped);
+      const queued = like(f);
+      let settled = false;
+      queued.then(() => (settled = true));
+      await flush();
+      expect(settled).toBe(false);
+      expect(commands(f)).toHaveLength(1);
+      vi.advanceTimersByTime(1000);
+      limited(last(f, 'board:sync'), {}, scoped);
+      expect(f.board.readFailure.value).toBeNull();
+      vi.advanceTimersByTime(2000);
+      const oldRead = last(f, 'board:sync');
+      limited(oldRead, {}, scoped);
+      expect((await queued).code).toBe('RATE_LIMITED');
+      expect(f.board.busy.value).toBe(false);
+      expect(f.board.ready.value).toBe(true);
+      expect(f.board.activeEdit.value).toBe(editor);
+      expect(editor.text).toBe('Unsent draft');
+      expect((await like(f, false)).code).toBe('RATE_LIMITED');
+      vi.advanceTimersByTime(7000);
+      expect(last(f, 'card:edit:heartbeat').data.editId).toBe('lease');
+      f.board.retry();
+      f.board.retry();
+      expect(reads(f, 'board:sync')).toHaveLength(4);
+      // The prior snapshot cannot complete the explicit manual attempt.
+      f.socket.server('board:state', {
+        ...state(),
+        board: { ...state().board, name: 'Stale attempt' },
+        ...f.cursor,
+        requestId: oldRead.data.requestId,
+        ownEdit: { cardId: 'one', editId: 'lease' },
+        edits: [edit],
+      });
+      oldRead.reply({ ok: false, code: 'RATE_LIMITED' });
+      expect(f.board.state.board.name).not.toBe('Stale attempt');
+      expect(f.board.busy.value).toBe(false);
+      sync(f, { ownEdit: { cardId: 'one', editId: 'lease' }, edits: [edit] });
+      expect(f.board.readFailure.value).toBeNull();
+      expect(f.board.activeEdit.value).toBe(editor);
+      expect(latestJoin(f).data.joinRequestId).toBe(binding);
+      expect(reads(f, 'board:join')).toHaveLength(1);
+    },
+  );
+
+  it('releases the existing queue after automatic quiet recovery without losing the editor', async () => {
+    const f = mount();
+    const start = f.board.beginEdit({ id: 'one', text: 'Original' });
+    const edit = { cardId: 'one', editId: 'lease', userId: 'me', name: 'Me' };
+    batch(f, [{ event: 'event:card:editing', payload: edit }]);
+    ack(f, commands(f)[0], { edit });
+    await start;
+    const editor = f.board.activeEdit.value;
+    editor.text = 'Local draft';
+    f.board.retry();
+    limited(last(f, 'board:sync'));
+    const pending = like(f);
+    await flush();
+    expect(commands(f)).toHaveLength(1);
+    vi.advanceTimersByTime(1000);
+    sync(f, { ownEdit: { cardId: 'one', editId: 'lease' }, edits: [edit] });
+    ack(f, commands(f)[1]);
+    expect((await pending).status).toBe('applied');
+    expect(f.board.activeEdit.value).toBe(editor);
+    expect(editor.text).toBe('Local draft');
+    expect(f.board.readFailure.value).toBeNull();
+    expect(reads(f, 'board:sync')).toHaveLength(2);
+    vi.advanceTimersByTime(2000);
+    expect(reads(f, 'board:sync')).toHaveLength(2);
+  });
+
+  it('retains prior sent uncertainty when its manual retry is still queued at a second exhaustion', async () => {
+    const f = mount();
+    const first = like(f);
+    const original = commands(f)[0];
+    exhaustSync(f);
+    expect((await first).code).toBe('COMMIT_UNKNOWN');
+    f.board.retry();
+    const queuedRetry = like(f);
+    vi.advanceTimersByTime(1000);
+    limited(last(f, 'board:sync'));
+    vi.advanceTimersByTime(1000);
+    limited(last(f, 'board:sync'));
+    vi.advanceTimersByTime(2000);
+    limited(last(f, 'board:sync'));
+    expect((await queuedRetry).code).toBe('COMMIT_UNKNOWN');
+    expect(commands(f)).toHaveLength(1);
+    f.board.retry();
+    vi.advanceTimersByTime(1000);
+    sync(f);
+    const retry = like(f);
+    const resent = commands(f).at(-1);
+    expect(resent.data.commandId).toBe(original.data.commandId);
+    expect(resent.data.issuedAt).toBe(original.data.issuedAt);
+    ack(f, resent);
+    expect((await retry).status).toBe('applied');
+  });
+
+  it('uses the remaining progress budget for a real gap and cannot refill it with events or focus', async () => {
+    const f = mount();
+    focus();
+    limited(last(f, 'board:progress'));
+    batch(
+      f,
+      [{ event: 'event:card:update', payload: { id: 'one', text: 'Gap' } }],
+      2,
+    );
+    focus();
+    vi.advanceTimersByTime(1000);
+    expect(reads(f, 'board:progress')).toHaveLength(1);
+    expect(reads(f, 'board:sync')).toHaveLength(1);
+    limited(last(f, 'board:sync'));
+    vi.advanceTimersByTime(2000);
+    limited(last(f, 'board:sync'));
+    expect(f.board.readFailure.value?.code).toBe('RATE_LIMITED');
+    const count = f.socket.calls.length;
+    batch(f, [
+      { event: 'event:card:update', payload: { id: 'one', text: 'Later' } },
+    ]);
+    focus();
+    vi.advanceTimersByTime(30000);
+    expect(f.socket.calls).toHaveLength(count);
+    expect((await like(f)).code).toBe('RATE_LIMITED');
+  });
+
+  it('gates a later authoritative gap after progress-only exhaustion without a new offer', async () => {
+    const f = mount();
+    focus();
+    limited(last(f, 'board:progress'), { retryAfterMs: 6000 });
+    expect(f.board.readFailure.value?.code).toBe('RATE_LIMITED');
+    const pending = like(f);
+    const call = commands(f).at(-1);
+    batch(
+      f,
+      [{ event: 'event:card:update', payload: { id: 'one', text: 'Gap' } }],
+      2,
+    );
+    expect((await pending).code).toBe('COMMIT_UNKNOWN');
+    ack(f, call);
+    expect(reads(f, 'board:sync')).toHaveLength(0);
+    expect((await like(f)).code).toBe('RATE_LIMITED');
+  });
+
+  it('honors retryAfter and a 20s deadline even when later read ACKs time out', () => {
+    const f = mount();
+    focus();
+    limited(last(f, 'board:progress'), { retryAfterMs: 4000 });
+    vi.advanceTimersByTime(3999);
+    expect(reads(f, 'board:progress')).toHaveLength(1);
+    vi.advanceTimersByTime(1);
+    expect(reads(f, 'board:progress')).toHaveLength(2);
+    // Both remaining attempts lose their ACK; the deadline still stops recovery.
+    vi.advanceTimersByTime(16000);
+    expect(reads(f, 'board:progress')).toHaveLength(3);
+    expect(f.board.readFailure.value?.code).toBe('RATE_LIMITED');
+    const count = f.socket.calls.length;
+    vi.advanceTimersByTime(60000);
+    expect(f.socket.calls).toHaveLength(count);
+  });
+
+  it('does not refill the budget when a snapshot still has an unresolved buffered gap', () => {
+    const f = mount();
+    f.board.retry();
+    limited(last(f, 'board:sync'));
+    vi.advanceTimersByTime(1000);
+    const read = last(f, 'board:sync');
+    f.socket.server('board:event', {
+      ...f.cursor,
+      revision: 2,
+      changes: [
+        { event: 'event:card:update', payload: { id: 'one', text: 'Gap' } },
+      ],
+    });
+    f.socket.server('board:state', {
+      ...state(),
+      ...f.cursor,
+      requestId: read.data.requestId,
+      serverTime: Date.now(),
+    });
+    read.reply({ ok: true, ...f.cursor, requestId: read.data.requestId });
+    expect(reads(f, 'board:sync')).toHaveLength(2);
+    vi.advanceTimersByTime(2000);
+    limited(last(f, 'board:sync'));
+    expect(reads(f, 'board:sync')).toHaveLength(3);
+    expect(f.board.readFailure.value?.code).toBe('RATE_LIMITED');
+    vi.advanceTimersByTime(30000);
+    expect(reads(f, 'board:sync')).toHaveLength(3);
+  });
+
+  it.each(['board:progress', 'board:sync'])(
+    'does not shorten a server cooldown when explicit retry follows %s exhaustion',
+    (kind) => {
+      const f = mount();
+      if (kind === 'board:sync') f.board.retry();
+      else focus();
+      limited(last(f, kind), { retryAfterMs: 6000 });
+      expect(f.board.readFailure.value?.code).toBe('RATE_LIMITED');
+      vi.advanceTimersByTime(2000);
+      f.board.retry();
+      f.board.retry();
+      expect(reads(f, kind)).toHaveLength(1);
+      vi.advanceTimersByTime(3999);
+      expect(reads(f, kind)).toHaveLength(1);
+      focus();
+      vi.advanceTimersByTime(1);
+      expect(reads(f, kind)).toHaveLength(2);
+      expect(reads(f, 'board:join')).toHaveLength(1);
+    },
+  );
+
+  it('preserves an immutable sent intent and a proven applied ACK at exhaustion', async () => {
+    const f = mount();
+    const uncertain = like(f);
+    const call = commands(f)[0];
+    exhaustSync(f);
+    expect((await uncertain).code).toBe('COMMIT_UNKNOWN');
+    ack(f, call);
+    f.board.retry();
+    vi.advanceTimersByTime(1000);
+    sync(f);
+    const retry = like(f);
+    const same = commands(f).at(-1);
+    expect(same.data.commandId).toBe(call.data.commandId);
+    expect(same.data.issuedAt).toBe(call.data.issuedAt);
+    ack(f, same, { needsSync: true });
+    limited(last(f, 'board:sync'));
+    vi.advanceTimersByTime(1000);
+    limited(last(f, 'board:sync'));
+    vi.advanceTimersByTime(2000);
+    limited(last(f, 'board:sync'));
+    expect((await retry).status).toBe('applied');
+    expect(f.board.state.cards[0].likes).toEqual([]);
+    expect(f.board.busy.value).toBe(false);
+  });
+
+  it('completes already-running REST with its actual late confirmed outcome after exhaustion', async () => {
+    const f = mount();
+    let finish;
+    const rest = f.board.runExclusive(
+      () => new Promise((resolve) => (finish = resolve)),
+    );
+    await flush();
+    exhaustSync(f);
+    expect(f.board.busy.value).toBe(true);
+    finish({
+      ok: true,
+      status: 'applied',
+      needsSync: true,
+      result: { retained: true },
+    });
+    expect(await rest).toMatchObject({
+      status: 'applied',
+      result: { retained: true },
+    });
+    expect(f.board.busy.value).toBe(false);
+    expect(f.board.readFailure.value?.code).toBe('RATE_LIMITED');
+    expect(reads(f, 'board:sync')).toHaveLength(3);
+  });
+
+  it.each(['disconnect', 'actor', 'session', 'terminal', 'unmount'])(
+    'cancels delayed recovery and ignores the prior ACK after %s',
+    async (boundary) => {
+      const f = mount();
+      focus();
+      const old = last(f, 'board:progress');
+      limited(old);
+      if (boundary === 'disconnect') f.socket.server('disconnect');
+      if (boundary === 'actor') harness.session.user = { id: 'other' };
+      if (boundary === 'session') harness.session.sessionId = 'other-session';
+      if (boundary === 'unmount') f.unmount();
+      if (boundary === 'terminal') {
+        f.socket.server('exception', { code: 'BOARD_CONNECTION_EXPIRED' });
+      }
+      await flush();
+      old.reply({ ok: false, code: 'RATE_LIMITED', retryAfterMs: 1000 });
+      const count = f.socket.calls.length;
+      vi.advanceTimersByTime(30000);
+      expect(f.socket.calls).toHaveLength(count);
+      expect(f.board.readFailure.value).toBeNull();
+    },
+  );
+
+  it('cancels recovery across a logical binding change while retaining the admission claim', () => {
+    const f = mount();
+    const claim = latestJoin(f).data.admissionId;
+    const binding = latestJoin(f).data.joinRequestId;
+    focus();
+    const old = last(f, 'board:progress');
+    limited(old);
+    vi.advanceTimersByTime(1000);
+    const current = last(f, 'board:progress');
+    current.reply({
+      ok: false,
+      boardId: 'board',
+      joinRequestId: current.data.joinRequestId,
+      requestId: current.data.requestId,
+      code: 'BOARD_NOT_JOINED',
+    });
+    expect(latestJoin(f).data.joinRequestId).not.toBe(binding);
+    expect(latestJoin(f).data.admissionId).toBe(claim);
+    expect(latestJoin(f).data.admissionMode).toBe('resume');
+    sync(f);
+    old.reply({ ok: false, code: 'RATE_LIMITED' });
+    vi.advanceTimersByTime(1000);
+    expect(reads(f, 'board:progress')).toHaveLength(2);
+    expect(f.board.readFailure.value).toBeNull();
+  });
+
+  it('does not apply legacy RATE_LIMITED metadata from a mismatched or old connection ACK', () => {
+    const f = mount();
+    focus();
+    const old = last(f, 'board:progress');
+    limited(old, { boardId: 'foreign' });
+    vi.advanceTimersByTime(1000);
+    expect(f.board.readFailure.value).toBeNull();
+    expect(reads(f, 'board:progress')).toHaveLength(1);
+    f.socket.server('disconnect');
+    f.socket.server('connect');
+    sync(f);
+    old.reply({ ok: false, code: 'RATE_LIMITED' });
+    vi.advanceTimersByTime(1000);
+    expect(reads(f, 'board:sync')).toHaveLength(0);
+    expect(f.board.readFailure.value).toBeNull();
+    expect(latestJoin(f).data.admissionMode).toBe('resume');
+  });
+});
+
+describe('board admission', () => {
+  it('resumes an accepted first entry whose snapshot and ACK were lost', () => {
+    const f = mount({ snapshot: false });
+    const first = latestJoin(f);
+    f.socket.server('disconnect');
+    f.socket.server('connect');
+    expect(latestJoin(f).data).toMatchObject({
+      admissionId: first.data.admissionId,
+      admissionMode: 'resume',
+    });
+    sync(f);
+    expect(f.board.ready.value).toBe(true);
+    expect(harness.router).not.toHaveBeenCalled();
+  });
+
+  it.each(['BOARD_CONNECTION_EXPIRED', 'BOARD_CONNECTION_REPLACED'])(
+    'never turns a first enter without snapshot or ACK into fresh takeover after %s',
+    (code) => {
+      const f = mount({ snapshot: false });
+      const first = latestJoin(f);
+      f.socket.server('disconnect');
+      f.socket.server('connect');
+      const resume = latestJoin(f);
+      expect(resume.data.admissionId).toBe(first.data.admissionId);
+      expect(resume.data.admissionMode).toBe('resume');
+      resume.reply({ ok: false, ...resume.data, code });
+      expect(harness.boardNotice).toHaveBeenLastCalledWith(
+        'me',
+        'board',
+        code,
+        undefined,
+      );
+      // The first transport can deliver its snapshot and ACK after replacement.
+      sync(f, { cards: [{ id: 'late', text: 'Must not return' }] });
+      first.reply({ ok: true, ...first.data });
+      f.board.retry();
+      vi.advanceTimersByTime(30000);
+      expect(f.board.state.cards).toEqual([]);
+      expect(harness.router).toHaveBeenLastCalledWith('/myboards');
+      expect(
+        f.socket.calls.filter((call) => call.event === 'board:join'),
+      ).toHaveLength(2);
+    },
+  );
+
+  it('enters once and resumes the same claim after reconnect or logical rejoin', () => {
+    const f = mount();
+    const first = latestJoin(f);
+    expect(first.data.admissionMode).toBe('enter');
+    expect(first.data.admissionId).toMatch(/^[0-9a-f-]{36}$/);
+    f.socket.server('disconnect');
+    f.socket.server('connect');
+    const resumed = latestJoin(f);
+    expect(resumed.data.admissionMode).toBe('resume');
+    expect(resumed.data.admissionId).toBe(first.data.admissionId);
+    sync(f);
+    vi.advanceTimersByTime(5000);
+    const probe = f.socket.calls
+      .filter((call) => call.event === 'board:progress')
+      .at(-1);
+    probe.reply({
+      ok: false,
+      ...f.cursor,
+      requestId: probe.data.requestId,
+      code: 'BOARD_NOT_JOINED',
+    });
+    expect(latestJoin(f).data.admissionMode).toBe('resume');
+    expect(latestJoin(f).data.admissionId).toBe(first.data.admissionId);
+  });
+
+  it.each(['BOARD_CONNECTION_REPLACED', 'BOARD_CONNECTION_EXPIRED'])(
+    'ends a missed control from the resume ACK %s without stealing again',
+    async (code) => {
+      const f = mount();
+      const pending = like(f);
+      const old = commands(f)[0];
+      f.socket.server('disconnect');
+      f.socket.server('connect');
+      const resume = latestJoin(f);
+      resume.reply({ ok: false, ...resume.data, code });
+      expect((await pending).status).toBe('cancelled');
+      expect(harness.boardNotice).toHaveBeenLastCalledWith(
+        'me',
+        'board',
+        code,
+        'Stream test',
+      );
+      expect(harness.router).toHaveBeenLastCalledWith('/myboards');
+      expect(harness.logout).not.toHaveBeenCalled();
+      const count = f.socket.calls.length;
+      ack(f, old);
+      f.board.retry();
+      f.socket.server('connect');
+      vi.advanceTimersByTime(30000);
+      expect(f.socket.calls).toHaveLength(count);
+      expect(f.board.state.cards).toEqual([]);
+    },
+  );
+
+  it('accepts admission control during quiet sync and ignores foreign scope or duplicate controls', async () => {
+    const f = mount();
+    const first = latestJoin(f);
+    const edit = { cardId: 'one', editId: 'lease', userId: 'me', name: 'Me' };
+    const start = f.board.beginEdit({ id: 'one', text: 'Original' });
+    batch(f, [{ event: 'event:card:editing', payload: edit }]);
+    ack(f, commands(f)[0], { edit });
+    await start;
+    f.board.activeEdit.value.text = 'Allowed to discard';
+    const signal = {
+      ...f.cursor,
+      event: 'event:board:connection:replaced',
+      payload: {
+        code: 'BOARD_CONNECTION_REPLACED',
+        admissionId: first.data.admissionId,
+      },
+    };
+    f.socket.server('board:signal', { ...signal, boardId: 'another-board' });
+    f.socket.server('board:signal', {
+      ...signal,
+      joinRequestId: 'another-binding',
+    });
+    f.socket.server('board:signal', {
+      ...signal,
+      payload: { ...signal.payload, admissionId: 'another-claim' },
+    });
+    expect(f.board.ready.value).toBe(true);
+    f.board.retry();
+    sync(f, { edits: [edit], ownEdit: { cardId: 'one', editId: 'lease' } });
+    expect(f.cursor.subscriptionId).not.toBe(signal.subscriptionId);
+    f.socket.server('board:signal', signal);
+    f.socket.server('board:signal', signal);
+    expect(f.board.activeEdit.value).toBeNull();
+    expect(harness.boardNotice).toHaveBeenLastCalledWith(
+      'me',
+      'board',
+      'BOARD_CONNECTION_REPLACED',
+      'Stream test',
+    );
+    expect(f.board.state.board).toEqual({});
+    expect(f.board.isCurrent()).toBe(false);
+    expect(harness.router).toHaveBeenCalledTimes(1);
+  });
+
+  it('recovers a missed control through progress and cancels sent work from a terminal command ACK', async () => {
+    const f = mount();
+    const pending = like(f);
+    const command = commands(f)[0];
+    ack(f, command, {
+      ok: false,
+      status: 'rejected',
+      code: 'BOARD_CONNECTION_REPLACED',
+    });
+    expect((await pending).status).toBe('cancelled');
+    expect(f.board.isCurrent()).toBe(false);
+    const other = mount();
+    vi.advanceTimersByTime(5000);
+    const probe = other.socket.calls
+      .filter((call) => call.event === 'board:progress')
+      .at(-1);
+    probe.reply({
+      ok: false,
+      ...other.cursor,
+      requestId: probe.data.requestId,
+      code: 'BOARD_CONNECTION_REPLACED',
+    });
+    expect(other.board.isCurrent()).toBe(false);
+  });
+
+  it('pauses full admission until a manual fresh entry and never upgrades a protocol error automatically', () => {
+    const f = mount();
+    f.socket.server('disconnect');
+    f.socket.server('connect');
+    const full = latestJoin(f);
+    full.reply({
+      ok: false,
+      ...full.data,
+      code: 'BOARD_CAPACITY',
+      capacityScope: 'concurrent-boards',
+    });
+    expect(f.board.failure.value).toMatchObject({
+      message: 'BOARD_CAPACITY',
+      capacityScope: 'concurrent-boards',
+    });
+    expect(f.board.status.value).toBe('paused');
+    const count = f.socket.calls.length;
+    vi.advanceTimersByTime(30000);
+    f.socket.server('connect');
+    expect(f.socket.calls).toHaveLength(count);
+    f.board.retry();
+    const manual = latestJoin(f);
+    expect(manual.data.admissionId).not.toBe(full.data.admissionId);
+    expect(manual.data.admissionMode).toBe('enter');
+    manual.reply({ ok: false, ...manual.data, code: 'PROTOCOL_MISMATCH' });
+    const reload = vi.fn();
+    window.location = { reload };
+    f.board.retry();
+    expect(reload).toHaveBeenCalledTimes(1);
+    expect(latestJoin(f)).toBe(manual);
+  });
 });
 
 describe('persistent request ordering', () => {
@@ -436,6 +1057,42 @@ describe('persistent request ordering', () => {
 });
 
 describe('snapshot recovery and leases', () => {
+  it('keeps the editor and lease for local validation failure and a structured server rejection', async () => {
+    const f = mount();
+    const start = f.board.beginEdit({ id: 'one', text: 'Original' });
+    const edit = { cardId: 'one', editId: 'lease', userId: 'me', name: 'Me' };
+    batch(f, [{ event: 'event:card:editing', payload: edit }]);
+    ack(f, commands(f)[0], { edit });
+    await start;
+    const editor = f.board.activeEdit.value;
+    editor.text = 'я'.repeat(8001);
+    expect(await f.board.saveEdit()).toBe(false);
+    expect(commands(f)).toHaveLength(1);
+    expect(f.board.activeEdit.value).toBe(editor);
+    expect(editor.editId).toBe('lease');
+    expect(editor.text).toHaveLength(8001);
+    editor.text = 'Unsent valid draft';
+    const saved = f.board.saveEdit();
+    ack(f, commands(f)[1], {
+      ok: false,
+      status: 'rejected',
+      code: 'VALIDATION_ERROR',
+      message: 'unsafe server detail',
+      retryable: false,
+      correlationId: 'diagnostic',
+      details: { issues: [{ field: 'text', code: 'INVALID_VALUE' }] },
+    });
+    expect((await saved).status).toBe('rejected');
+    expect(f.board.activeEdit.value).toBe(editor);
+    expect(editor.text).toBe('Unsent valid draft');
+    expect(harness.report).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        message: 'VALIDATION_ERROR',
+        correlationId: 'diagnostic',
+        details: { issues: [{ field: 'text', code: 'INVALID_VALUE' }] },
+      }),
+    );
+  });
   it('recovers a last lost event from progress without pulsing busy or losing a same-socket editor draft', async () => {
     const f = mount();
     const start = f.board.beginEdit({ id: 'one', text: 'Original' });
@@ -454,8 +1111,12 @@ describe('snapshot recovery and leases', () => {
       ...f.cursor,
       requestId: probe.data.requestId,
       revision: f.cursor.revision + 1,
+      needsSync: false,
       serverTime: Date.now(),
     });
+    expect(
+      f.socket.calls.filter((call) => call.event === 'board:sync'),
+    ).toHaveLength(1);
     expect(f.board.busy.value).toBe(false);
     expect(f.board.ready.value).toBe(true);
     sync(f, {
@@ -540,6 +1201,119 @@ describe('snapshot recovery and leases', () => {
     expect(f.socket.calls).toHaveLength(count);
     expect(window.removeEventListener).toHaveBeenCalledWith('focus', focus);
   });
+});
+
+describe('progress compares its ACK with the currently applied stream', () => {
+  const probes = (f) =>
+    f.socket.calls.filter((call) => call.event === 'board:progress');
+  const snapshots = (f) =>
+    f.socket.calls.filter((call) => call.event === 'board:sync');
+  const probe = (f) => {
+    window.addEventListener.mock.calls.find(([name]) => name === 'focus')[1]();
+    return probes(f).at(-1);
+  };
+  const reply = (f, call, extra = {}) =>
+    call.reply({
+      ok: true,
+      ...f.cursor,
+      requestId: call.data.requestId,
+      needsSync: false,
+      serverTime: Date.now(),
+      ...extra,
+    });
+
+  it.each([0, 1])(
+    'keeps a draft and mutation receipt when applied deltas catch up with or pass a delayed ACK (ahead=%s)',
+    async (ahead) => {
+      const f = mount();
+      const started = f.board.beginEdit({ id: 'one', text: 'Original' });
+      const edit = { cardId: 'one', editId: 'lease', userId: 'me', name: 'Me' };
+      batch(f, [{ event: 'event:card:editing', payload: edit }]);
+      ack(f, commands(f)[0], { edit });
+      expect(await started).toBe(true);
+      const editor = f.board.activeEdit.value;
+      editor.text = 'Unsent draft';
+      const pending = probe(f);
+      const sent = like(f);
+      batch(f, [
+        { event: 'event:card:like', payload: { id: 'one', likes: ['me'] } },
+      ]);
+      const responseHead = { ...f.cursor };
+      if (ahead)
+        batch(f, [
+          {
+            event: 'event:card:update',
+            payload: { id: 'one', text: 'Newer committed text' },
+          },
+        ]);
+      ack(f, commands(f)[1]);
+      expect((await sent).status).toBe('applied');
+      expect(pending.data.known.revision).toBeLessThan(responseHead.revision);
+      reply(f, pending, responseHead);
+      await flush();
+      expect(snapshots(f)).toHaveLength(0);
+      expect(f.board.activeEdit.value).toBe(editor);
+      expect(editor.text).toBe('Unsent draft');
+      expect(f.board.state.cards[0].likes).toEqual(['me']);
+      if (ahead)
+        expect(f.board.state.cards[0].text).toBe('Newer committed text');
+      expect(f.board.ready.value).toBe(true);
+      expect(f.board.busy.value).toBe(false);
+      expect(commands(f)).toHaveLength(2);
+      expect(
+        f.socket.calls.filter((call) => call.event === 'card:edit:cancel'),
+      ).toHaveLength(0);
+    },
+  );
+
+  it.each([
+    ['forced repair', { needsSync: true }],
+    ['another epoch', { epoch: 'replacement-process' }],
+    ['another subscription', { subscriptionId: 'replacement-subscription' }],
+  ])('repairs %s even when the revision has caught up', (_, extra) => {
+    const f = mount();
+    const pending = probe(f);
+    batch(f, [
+      { event: 'event:card:update', payload: { id: 'one', text: 'Latest' } },
+    ]);
+    reply(f, pending, extra);
+    expect(snapshots(f)).toHaveLength(1);
+    expect(f.board.ready.value).toBe(true);
+    expect(f.board.busy.value).toBe(false);
+  });
+
+  it.each(['requestId', 'boardId', 'joinRequestId'])(
+    'ignores a forced repair ACK with a foreign %s',
+    (field) => {
+      const f = mount();
+      const pending = probe(f);
+      reply(f, pending, { needsSync: true, [field]: 'foreign' });
+      expect(snapshots(f)).toHaveLength(0);
+      expect(f.board.ready.value).toBe(true);
+    },
+  );
+
+  it.each(['resnapshot', 'reconnect'])(
+    'does not let an old progress ACK repair or clear the newer recovery after %s',
+    (boundary) => {
+      const f = mount();
+      const old = probe(f);
+      const oldCursor = { ...f.cursor };
+      if (boundary === 'reconnect') {
+        f.socket.server('disconnect');
+        f.socket.server('connect');
+      } else f.board.retry();
+      sync(f);
+      const current = probe(f);
+      const before = snapshots(f).length;
+      reply(f, old, { ...oldCursor, needsSync: true });
+      expect(snapshots(f)).toHaveLength(before);
+      reply(f, current, { revision: f.cursor.revision + 1 });
+      expect(snapshots(f)).toHaveLength(before + 1);
+      expect(f.board.ready.value).toBe(true);
+      expect(f.board.busy.value).toBe(false);
+    },
+  );
 });
 
 it.each([true, false])(

@@ -5,6 +5,13 @@ import { unitBoardRepository, bindUnitSocket } from '../../test/r3-fixture';
 import { installFixtureCommands, FixtureGateway } from '../../test/r1-fixture';
 import { BoardsGateway } from './boards.gateway';
 
+const FIXTURE_IDS = {
+  own: '00000000-0000-4000-8000-000000000001',
+  foreign: '00000000-0000-4000-8000-000000000002',
+  actor: '00000000-0000-4000-8000-000000000003',
+  other: '00000000-0000-4000-8000-000000000004',
+} as const;
+
 describe('BoardsGateway authorization boundaries', () => {
   let gateway: FixtureGateway;
   function makeCards() {
@@ -35,7 +42,12 @@ describe('BoardsGateway authorization boundaries', () => {
   function makeClient() {
     return stub<FixtureSocket>({
       data: {
-        user: { sub: 'actor', name: 'Actor', avatarUrl: null, type: 'guest' },
+        user: {
+          sub: FIXTURE_IDS.actor,
+          name: 'Actor',
+          avatarUrl: null,
+          type: 'guest',
+        },
       },
       emit: jest.fn<Promise<unknown>, unknown[]>(),
     });
@@ -66,14 +78,18 @@ describe('BoardsGateway authorization boundaries', () => {
     gateway.server = stub({
       to: jest.fn().mockReturnValue({ emit: jest.fn() }),
     });
-    bindUnitSocket(gateway, client, 'own');
+    bindUnitSocket(gateway, client, FIXTURE_IDS.own);
     gateway = installFixtureCommands(gateway);
   });
   it('does not create a card in a column belonging to a different board', async () => {
     cards.assertColumnsOnBoard.mockRejectedValue(new Error('ACCESS_DENIED'));
     await expect(
       gateway.handleNewCard(
-        { boardId: 'own', columnId: 'foreign', text: 'hello' },
+        {
+          boardId: FIXTURE_IDS.own,
+          columnId: FIXTURE_IDS.foreign,
+          text: 'hello',
+        },
         client,
       ),
     ).rejects.toThrow('ACCESS_DENIED');
@@ -84,10 +100,10 @@ describe('BoardsGateway authorization boundaries', () => {
     await expect(
       gateway.handleMoveCard(
         {
-          boardId: 'own',
-          fromColumn: 'foreign',
-          toColumn: 'own',
-          cardId: 'foreign',
+          boardId: FIXTURE_IDS.own,
+          fromColumn: FIXTURE_IDS.foreign,
+          toColumn: FIXTURE_IDS.own,
+          cardId: FIXTURE_IDS.foreign,
           beforeCard: '',
         },
         client,
@@ -99,7 +115,11 @@ describe('BoardsGateway authorization boundaries', () => {
     cards.getCardById.mockRejectedValue(new Error('CARD_NOT_FOUND'));
     await expect(
       gateway.handleDeleteCardComment(
-        { boardId: 'own', cardId: 'foreign', commentId: 'foreign' },
+        {
+          boardId: FIXTURE_IDS.own,
+          cardId: FIXTURE_IDS.foreign,
+          commentId: FIXTURE_IDS.foreign,
+        },
         client,
       ),
     ).rejects.toThrow('CARD_NOT_FOUND');
@@ -109,11 +129,11 @@ describe('BoardsGateway authorization boundaries', () => {
     'does not let a moderator assign %s',
     async (role) => {
       boards.roleGet.mockImplementation((_board, id) =>
-        Promise.resolve(id === 'actor' ? 'moderator' : 'participant'),
+        Promise.resolve(id === FIXTURE_IDS.actor ? 'moderator' : 'participant'),
       );
       await expect(
         gateway.handleUserToggleModerator(
-          { boardId: 'own', userId: 'other', role },
+          { boardId: FIXTURE_IDS.own, userId: FIXTURE_IDS.other, role },
           client,
         ),
       ).rejects.toThrow('ROLE_SET_MODERATOR_DENIED');
@@ -124,7 +144,7 @@ describe('BoardsGateway authorization boundaries', () => {
     boards.roleGet.mockResolvedValue('moderator');
     await expect(
       gateway.handleUserToggleModerator(
-        { boardId: 'own', userId: 'actor', role: 'owner' },
+        { boardId: FIXTURE_IDS.own, userId: FIXTURE_IDS.actor, role: 'owner' },
         client,
       ),
     ).rejects.toThrow('ROLE_SET_MODERATOR_DENIED');
@@ -134,13 +154,13 @@ describe('BoardsGateway authorization boundaries', () => {
     cards.createCard.mockResolvedValue({ id: 'created' });
     await expect(
       gateway.handleNewCard(
-        { boardId: 'own', columnId: 'own', text: 'hello' },
+        { boardId: FIXTURE_IDS.own, columnId: FIXTURE_IDS.own, text: 'hello' },
         client,
       ),
     ).resolves.toMatchObject({ ok: true });
     expect(cards.assertColumnsOnBoard).toHaveBeenCalledWith(
-      'own',
-      ['own'],
+      FIXTURE_IDS.own,
+      [FIXTURE_IDS.own],
       expect.anything(),
     );
   });

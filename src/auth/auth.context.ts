@@ -4,6 +4,7 @@ export interface AuthUser {
   sub: string;
   name: string;
   type: AuthUserType;
+  avatarVersion?: string | null;
   session?: import('./session.service').SessionHandle;
 }
 

@@ -1997,6 +1997,10 @@ svg {
   background: var(--tone-5);
   border-radius: 9px;
   font-size: 12px;
+  flex-wrap: wrap;
+}
+.board-exit-notice {
+  margin-bottom: 24px;
 }
 .access-page {
   padding: 70px 20px;

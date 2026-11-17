@@ -1,5 +1,5 @@
 <script setup>
-import { ref, onMounted, onBeforeUnmount } from 'vue';
+import { ref, computed, onMounted, onBeforeUnmount, watch } from 'vue';
 import { api, createBoardApiScope } from '../lib/api';
 import { boardCommandApplied, boardCommandError } from '../lib/board-command';
 import {
@@ -11,8 +11,15 @@ import {
 import { t, formatDate } from '../lib/i18n';
 import Icon from '../components/Icon.vue';
 import CreateBoard from '../components/CreateBoard.vue';
+import BoardCapacity from '../components/BoardCapacity.vue';
+import { createBoardCapacity } from '../lib/board-capacity';
+import {
+  createdBoardNotice,
+  dismissCreatedBoardNotice,
+} from '../lib/board-creation';
 import Dropdown from '../components/Dropdown.vue';
 import { confirmAction } from '../lib/confirmation';
+import { boardNotice, dismissBoardNotice } from '../lib/board-notice';
 const groups = ref([]),
   loading = ref(true),
   failed = ref(false),
@@ -20,29 +27,62 @@ const groups = ref([]),
   actionId = ref(null);
 const pages = { owner: 1, participant: 1 };
 const actorId = session.user.id;
+const boardNoticeText = computed(() => {
+  const notice = boardNotice.value;
+  if (notice?.actorId !== actorId) return '';
+  if (notice.code === 'BOARD_CONNECTION_REPLACED' && notice.boardName)
+    return t('errors.BOARD_CONNECTION_REPLACED_NAMED').replace(
+      '{boardName}',
+      () => notice.boardName,
+    );
+  return t(`errors.${notice.code}`);
+});
 const actorSession = captureSession();
 let disposed = false;
 const isCurrent = () => !disposed && isSessionCurrent(actorSession);
 const mutate = createBoardApiScope(actorId, isCurrent);
+const capacity = createBoardCapacity({ request: api, isCurrent });
+const boardsPath = () =>
+  `/api/boards/my?ownerPage=${pages.owner}&participantPage=${pages.participant}`;
+let loadSequence = 0;
+async function refreshCapacity() {
+  try {
+    await capacity.read(boardsPath());
+  } catch {
+    /* The summary owns its error state. */
+  }
+}
+watch(
+  () => [
+    session.user?.id,
+    session.sessionId,
+    session.generation,
+    session.suspended,
+  ],
+  () => {
+    if (!isSessionCurrent(actorSession)) capacity.dispose();
+  },
+  { flush: 'sync' },
+);
+onBeforeUnmount(() => capacity.dispose());
 onBeforeUnmount(() => mutate.dispose());
 onBeforeUnmount(() => {
   disposed = true;
 });
 async function load(group, page) {
   if (group) pages[group] = page;
+  const sequence = ++loadSequence;
   loading.value = true;
   failed.value = false;
   try {
-    const result = await api(
-      `/api/boards/my?ownerPage=${pages.owner}&participantPage=${pages.participant}`,
-    );
-    if (isCurrent()) groups.value = result.columns;
+    const result = await capacity.read(boardsPath());
+    if (isCurrent() && sequence === loadSequence) groups.value = result.columns;
   } catch (error) {
-    if (!isCurrent()) return;
+    if (!isCurrent() || sequence !== loadSequence) return;
     failed.value = true;
     report(error);
   } finally {
-    loading.value = false;
+    if (isCurrent() && sequence === loadSequence) loading.value = false;
   }
 }
 async function action(board, kind) {
@@ -96,6 +136,44 @@ onMounted(() => {
 </script>
 <template>
   <div class="workspace-page">
+    <div
+      v-if="boardNotice?.actorId === actorId"
+      class="connection-banner board-exit-notice"
+      role="status"
+      aria-live="polite"
+    >
+      <span style="min-width: 0; overflow-wrap: anywhere">{{
+        boardNoticeText
+      }}</span>
+      <button
+        class="text-button"
+        :aria-label="t('app.dismissNotice')"
+        @click="dismissBoardNotice(actorId)"
+      >
+        {{ t('app.close') }}
+      </button>
+    </div>
+    <div
+      v-if="createdBoardNotice"
+      class="connection-banner board-exit-notice"
+      role="status"
+      aria-live="polite"
+    >
+      <span>{{
+        t(
+          createdBoardNotice.capacityScope === 'concurrent-boards'
+            ? 'app.capacity.createdFull'
+            : 'app.capacity.createdPerBoard',
+        )
+      }}</span>
+      <button
+        class="text-button"
+        :aria-label="t('app.dismissNotice')"
+        @click="dismissCreatedBoardNotice"
+      >
+        {{ t('app.close') }}
+      </button>
+    </div>
     <div class="page-heading">
       <div>
         <span class="eyebrow">YOUR TEAM, YOUR SPACE</span>
@@ -106,6 +184,7 @@ onMounted(() => {
         <Icon name="plus" />{{ t('app.newBoard') }}
       </button>
     </div>
+    <BoardCapacity :state="capacity.state" @refresh="refreshCapacity" />
     <div v-if="loading" class="loading-state" role="status">
       {{ t('app.loading') }}
     </div>
@@ -229,6 +308,11 @@ onMounted(() => {
             <Icon name="next" />
           </button>
         </div></section></template
-    ><CreateBoard v-if="creating" @close="creating = false" />
+    ><CreateBoard
+      v-if="creating"
+      :capacity="capacity.state"
+      @refresh-capacity="refreshCapacity"
+      @close="creating = false"
+    />
   </div>
 </template>

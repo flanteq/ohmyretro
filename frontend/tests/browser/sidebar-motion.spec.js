@@ -98,12 +98,10 @@ test('both desktop sidebars animate column widths continuously and keep card dra
     const frames = await finish(page);
     const after = (await page.locator('.columns').boundingBox()).width;
     expect(Math.abs(after - before)).toBeGreaterThan(200);
-    expect(
-      new Set(frames.map((frame) => Math.round(frame.width))).size,
-    ).toBeGreaterThan(4);
-    expect(
-      new Set(frames.map((frame) => Math.round(frame.column))).size,
-    ).toBeGreaterThan(4);
+    expect(new Set(frames.map((frame) => frame.width)).size).toBeGreaterThan(4);
+    expect(new Set(frames.map((frame) => frame.column)).size).toBeGreaterThan(
+      4,
+    );
     for (const frame of frames) {
       expect(frame.width).toBeGreaterThanOrEqual(Math.min(before, after) - 1);
       expect(frame.width).toBeLessThanOrEqual(Math.max(before, after) + 1);

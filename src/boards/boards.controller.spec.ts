@@ -2,7 +2,7 @@ import { unitSessions, testRates } from '../../test/auth-fixture';
 import { stub } from '../../test/test-types';
 import { commandIntent } from '../../test/r3-fixture';
 import { BoardsController } from './boards.controller';
-import { BadRequestException, UnauthorizedException } from '@nestjs/common';
+import { UnauthorizedException } from '@nestjs/common';
 
 describe('BoardsController', () => {
   const body = {
@@ -32,27 +32,6 @@ describe('BoardsController', () => {
       ),
     };
   }
-  it.each([
-    { colors: ['blue'] },
-    { colors: ['blue', 'coral', 'custom'] },
-    { colors: 'blue' },
-    { colors: null },
-  ])(
-    'rejects incomplete or unknown color presets: $colors',
-    async ({ colors }) => {
-      const { service, controller } = setup();
-      await expect(
-        controller.createBoard(
-          stub(request),
-          stub({
-            ...body,
-            column_colors: colors,
-          }),
-        ),
-      ).rejects.toBeInstanceOf(BadRequestException);
-      expect(service.createBoard).not.toHaveBeenCalled();
-    },
-  );
   it('keeps requests without colors compatible and passes selected presets by column slot', async () => {
     const { service, controller } = setup();
     await controller.createBoard(stub(request), body);
@@ -87,5 +66,43 @@ describe('BoardsController', () => {
       controller.createBoard(stub({}), stub({})),
     ).rejects.toBeInstanceOf(UnauthorizedException);
     expect(service.createBoard).not.toHaveBeenCalled();
+  });
+  it('adds a capacity snapshot only after the authorized paginated list read', async () => {
+    const columns = [{ role: 'owner', boards: [] }];
+    const service = {
+      getBoardsByUser: jest.fn().mockResolvedValue({ columns }),
+    };
+    const capacity = {
+      used: 1,
+      max: 30,
+      free: 29,
+      perBoardMax: 50,
+      asOf: 1000,
+    };
+    const gateway = { capacitySnapshot: jest.fn(() => capacity) };
+    const controller = new BoardsController(
+      stub(service),
+      stub(gateway),
+      stub({}),
+      stub({}),
+      stub({}),
+      unitSessions(),
+      testRates(),
+    );
+    expect(await controller.getMyBoards(stub(request), '2', '3')).toEqual({
+      columns,
+      capacity,
+    });
+    expect(service.getBoardsByUser).toHaveBeenCalledWith(
+      request.auth.user,
+      '2',
+      '3',
+      expect.anything(),
+    );
+    expect(gateway.capacitySnapshot).toHaveBeenCalledTimes(1);
+    await expect(controller.getMyBoards(stub({}))).rejects.toBeInstanceOf(
+      UnauthorizedException,
+    );
+    expect(gateway.capacitySnapshot).toHaveBeenCalledTimes(1);
   });
 });

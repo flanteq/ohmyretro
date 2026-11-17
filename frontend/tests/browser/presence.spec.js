@@ -54,6 +54,7 @@ test('explicit logout immediately ends all tabs of that session while another de
     await join(firstTab, urls[0]);
     const secondTab = await sharedSession.newPage();
     await join(secondTab, urls[0]);
+    await expect(firstTab).toHaveURL(/\/myboards$/);
     const thirdTab = await sharedSession.newPage();
     await join(thirdTab, urls[1]);
     const anotherSession = await issueExistingUserBrowserSession(
@@ -65,6 +66,11 @@ test('explicit logout immediately ends all tabs of that session while another de
     expect(anotherSession.sessionId).not.toBe(sessionId);
     const devicePage = await otherDevice.newPage();
     await join(devicePage, urls[0]);
+    await expect(secondTab).toHaveURL(/\/myboards$/);
+    await expect(thirdTab.locator('.board-page')).toHaveAttribute(
+      'data-connection',
+      'connected',
+    );
     await expect(presence(page)).toHaveAttribute('aria-label', 'В сети');
     await expect(presence(otherOwnerTab)).toHaveAttribute(
       'aria-label',

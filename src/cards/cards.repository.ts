@@ -3,6 +3,21 @@ import { Inject, Injectable } from '@nestjs/common';
 import { Pool, PoolClient } from 'pg';
 import { AuthUser } from 'src/auth/auth.context';
 
+// Indexed aggregates run independently for each selected card: no likes ×
+// comments intermediate rows and no all-board children aggregation.
+export const CARD_DETAILS_SQL = `SELECT c.*,u.name AS author_name,
+  COALESCE(l.likes,'{}'::uuid[]) AS likes,
+  com.comments_count,children.children_count
+  FROM column_cards c
+  JOIN board_columns col ON c.column_id=col.id
+  JOIN users u ON u.id=c.author_id
+  LEFT JOIN LATERAL (SELECT ARRAY_AGG(author_id ORDER BY author_id) AS likes
+    FROM card_likes WHERE card_id=c.id) l ON true
+  LEFT JOIN LATERAL (SELECT COUNT(*) AS comments_count
+    FROM card_comments WHERE card_id=c.id) com ON true
+  LEFT JOIN LATERAL (SELECT COUNT(*) AS children_count
+    FROM column_cards WHERE parent_id=c.id) children ON true`;
+
 @Injectable()
 export class CardsRepository {
   constructor(@Inject('PG_POOL') private pool: Pool) {}
@@ -125,84 +140,18 @@ export class CardsRepository {
 
   async getCardsByBoard(boardId: string, client?: PoolClient) {
     const { rows } = await (client ?? this.pool).query<CardDetailsRow>(
-      `
-      SELECT
-        c.*,
-        u.name AS author_name,
-        COALESCE(
-          ARRAY_AGG(DISTINCT l.author_id) FILTER (WHERE l.author_id IS NOT NULL),
-          '{}'
-        ) AS likes,
-        COUNT(DISTINCT cc.id) AS comments_count,
-        COALESCE(child_counts.children_count, 0) AS children_count
-      FROM column_cards c
-      JOIN board_columns col ON c.column_id = col.id
-      JOIN users u ON u.id = c.author_id
-      LEFT JOIN card_likes l ON l.card_id = c.id
-      LEFT JOIN card_comments cc ON cc.card_id = c.id
-      LEFT JOIN (
-        SELECT parent_id, COUNT(*) AS children_count
-        FROM column_cards
-        WHERE parent_id IS NOT NULL
-        GROUP BY parent_id
-      ) child_counts ON child_counts.parent_id = c.id
-      WHERE col.board_id = $1
-      GROUP BY
-        c.id,
-        u.name,
-        col.position,
-        child_counts.children_count
-      ORDER BY
-        COALESCE(child_counts.children_count, 0) DESC,
-        col.position,
-        CARDINALITY(
-          COALESCE(
-            ARRAY_AGG(DISTINCT l.author_id) FILTER (WHERE l.author_id IS NOT NULL),
-            '{}'
-          )
-        ) DESC,
-        c.created_at;
-      `,
+      `${CARD_DETAILS_SQL} WHERE col.board_id=$1
+       ORDER BY children_count DESC,col.position,CARDINALITY(COALESCE(l.likes,'{}'::uuid[])) DESC,c.created_at`,
       [boardId],
     );
-
     return rows;
   }
 
   async getCardById(boardId: string, cardId: string, client?: PoolClient) {
     const { rows } = await (client ?? this.pool).query<CardDetailsRow>(
-      `
-      SELECT
-        c.*,
-        u.name AS author_name,
-        COALESCE(
-          ARRAY_AGG(DISTINCT l.author_id) FILTER (WHERE l.author_id IS NOT NULL),
-          '{}'
-        ) AS likes,
-        COUNT(DISTINCT cc.id) AS comments_count,
-        COALESCE(child_counts.children_count, 0) AS children_count
-      FROM column_cards c
-      JOIN board_columns col ON c.column_id = col.id
-      JOIN users u ON u.id = c.author_id
-      LEFT JOIN card_likes l ON l.card_id = c.id
-      LEFT JOIN card_comments cc ON cc.card_id = c.id
-      LEFT JOIN (
-        SELECT parent_id, COUNT(*) AS children_count
-        FROM column_cards
-        WHERE parent_id IS NOT NULL
-        GROUP BY parent_id
-      ) child_counts ON child_counts.parent_id = c.id
-      WHERE col.board_id = $1
-        AND c.id = $2
-      GROUP BY
-        c.id,
-        u.name,
-        col.position,
-        child_counts.children_count;
-      `,
+      `${CARD_DETAILS_SQL} WHERE col.board_id=$1 AND c.id=$2`,
       [boardId, cardId],
     );
-
     return rows[0];
   }
 

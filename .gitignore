@@ -73,5 +73,5 @@ report.[0-9]*.[0-9]*.[0-9]*.[0-9]*.json
 # Local agent instructions and project planning
 /AGENTS.md
 /.codex/
-/docs/
+/docs-internal/
 /.agents/

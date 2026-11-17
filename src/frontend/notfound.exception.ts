@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import {
   Catch,
   ArgumentsHost,
@@ -23,6 +24,8 @@ export class NotFoundExceptionFilter implements ExceptionFilter {
         .sendFile(join(process.cwd(), 'client-dist', 'index.html'));
       return;
     }
-    res.status(404).json({ statusCode: 404, message: exception.message });
+    const code =
+      exception.message === 'BOARD_NOT_FOUND' ? 'BOARD_NOT_FOUND' : 'HTTP_404';
+    res.status(404).json({ code, message: code, correlationId: randomUUID() });
   }
 }

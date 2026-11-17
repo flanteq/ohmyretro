@@ -140,3 +140,38 @@ it('does not blanket-retry auth calls and never treats a rejected board outcome 
   expect(outcome.ok).toBe(false);
   expect(fetch).toHaveBeenCalledTimes(2);
 });
+
+it('keeps structured validation rejection separate from an unknown commit', async () => {
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (_path, options) =>
+      reply(
+        {
+          ok: false,
+          status: 'rejected',
+          code: 'VALIDATION_ERROR',
+          message: 'VALIDATION_ERROR',
+          commandId: JSON.parse(options.body).commandId,
+          correlationId: 'diagnostic',
+          details: {
+            issues: [{ field: 'board_name', code: 'TEXT_TOO_LONG', max: 150 }],
+          },
+          retryable: false,
+        },
+        400,
+      ),
+    ),
+  );
+  const outcome = await boardApi('/api/boards', {
+    actorId: 'actor',
+    operation: 'board:create',
+    body: { board_name: 'x'.repeat(151) },
+  });
+  expect(outcome).toMatchObject({
+    status: 'rejected',
+    code: 'VALIDATION_ERROR',
+    correlationId: 'diagnostic',
+    details: { issues: [{ field: 'board_name', max: 150 }] },
+  });
+  expect(fetch).toHaveBeenCalledTimes(1);
+});

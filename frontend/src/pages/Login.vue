@@ -11,6 +11,11 @@ import {
   isSessionCurrent,
 } from '../lib/session';
 import { t } from '../lib/i18n';
+import {
+  INPUT_LIMITS,
+  validateText,
+  validateLdapPassword,
+} from '../lib/input-validation';
 import Icon from '../components/Icon.vue';
 const route = useRoute(),
   router = useRouter();
@@ -31,7 +36,23 @@ onMounted(() => {
   }
 });
 async function login() {
-  if (!name.value.trim() || busy.value) return;
+  if (busy.value) return;
+  const invalid =
+    validateText(name.value, {
+      field: 'username',
+      max:
+        mode.value === 'guest'
+          ? INPUT_LIMITS.guestName
+          : INPUT_LIMITS.ldapUsername,
+      name: true,
+      emptyCode: 'USERNAME_EMPTY',
+      longCode: 'USERNAME_EMPTY',
+    }) ||
+    (mode.value === 'ldap' && validateLdapPassword(password.value));
+  if (invalid) {
+    report(invalid);
+    return;
+  }
   busy.value = true;
   const captured = captureSession();
   try {
@@ -92,7 +113,11 @@ function oauth(provider) {
             v-model="name"
             :autocomplete="mode === 'guest' ? 'nickname' : 'username'"
             :placeholder="t('ui.placeholders.name')"
-            maxlength="100"
+            :maxlength="
+              mode === 'guest'
+                ? INPUT_LIMITS.guestName
+                : INPUT_LIMITS.ldapUsername
+            "
             required /></label
         ><label v-if="mode === 'ldap'"
           >{{ t('app.password')

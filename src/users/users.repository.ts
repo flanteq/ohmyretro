@@ -3,6 +3,7 @@ import { Pool, PoolClient } from 'pg';
 import type { LdapIdentity, OAuthIdentity } from '../auth/identity.types';
 import type { AuthUser } from '../auth/auth.context';
 import { randomUUID } from 'node:crypto';
+import { avatarVersionUrl } from '../auth/avatar.util';
 
 @Injectable()
 export class UsersRepository {
@@ -48,23 +49,38 @@ export class UsersRepository {
     )
       throw new UnauthorizedException('AUTH_IDENTITY_INVALID');
     const db = client ?? this.pool;
-    const { rows } = await db.query<{ id: string; name: string }>(
+    const { rows } = await db.query<{
+      id: string;
+      name: string;
+      avatar_version: string | null;
+    }>(
       `INSERT INTO users(id,name,type,external_id) VALUES($1,$2,$3,$4)
-      ON CONFLICT(type,external_id) WHERE type IN ('google','github','ldap') DO UPDATE SET external_id=EXCLUDED.external_id RETURNING id,name`,
+      ON CONFLICT(type,external_id) WHERE type IN ('google','github','ldap') DO UPDATE SET external_id=EXCLUDED.external_id RETURNING id,name,avatar_version`,
       [randomUUID(), name.trim().slice(0, 200), type, externalId],
     );
-    return { sub: rows[0].id, name: rows[0].name, type };
+    return {
+      sub: rows[0].id,
+      name: rows[0].name,
+      type,
+      avatarVersion: rows[0].avatar_version,
+    };
   }
 
-  async getUsersByBoard(boardId: string, client?: PoolClient) {
+  async getUsersByBoard(
+    boardId: string,
+    client?: PoolClient,
+    onlineIds: string[] = [],
+  ) {
     const { rows } = await (client ?? this.pool).query<{
       id: string;
       name: string;
+      avatar_version: string | null;
     }>(
       `
       SELECT DISTINCT
         u.id,
-        u.name
+        u.name,
+        u.avatar_version
       FROM users u
       WHERE u.id IN (
         SELECT author_id FROM column_cards WHERE column_id IN (
@@ -86,12 +102,16 @@ export class UsersRepository {
         )
         UNION
         SELECT user_id FROM board_members WHERE board_id = $1
-      );
+      ) OR u.id = ANY($2::uuid[]);
       `,
-      [boardId],
+      [boardId, onlineIds],
     );
     if (!rows) return [];
-    return rows;
+    return rows.map(({ id, name, avatar_version }) => ({
+      id,
+      name,
+      avatarUrl: avatarVersionUrl(id, avatar_version),
+    }));
   }
 
   async findOrCreateOAuthUser(

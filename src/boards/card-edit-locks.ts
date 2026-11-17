@@ -44,7 +44,7 @@ export class CardEditLocks {
     return result;
   }
   private key(boardId: string, cardId: string) {
-    return `${boardId}:${cardId}`;
+    return `${boardId}:${cardId.toLowerCase()}`;
   }
   private public(lease: Lease): CardEdit {
     return {
@@ -86,6 +86,7 @@ export class CardEditLocks {
     userId: string,
     name: string,
   ) {
+    cardId = cardId.toLowerCase();
     if (this.leases.has(this.key(boardId, cardId)))
       throw new Error('CARD_EDIT_LOCKED');
     if ([...this.leases.values()].some((lease) => lease.socketId === socketId))
@@ -163,11 +164,12 @@ export class CardEditLocks {
         this.release(lease);
   }
   invalidateExcept(boardId: string, userId: string, keep: Set<string>) {
+    const canonicalKeep = new Set([...keep].map((id) => id.toLowerCase()));
     for (const lease of this.leases.values())
       if (
         lease.boardId === boardId &&
         lease.userId === userId &&
-        !keep.has(lease.cardId)
+        !canonicalKeep.has(lease.cardId)
       )
         this.release(lease);
   }

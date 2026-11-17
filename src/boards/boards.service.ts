@@ -1,3 +1,5 @@
+import { boardCreate, page } from '../common/runtime-validation';
+import { projectBoard } from './board-projections';
 import { SessionService } from '../auth/session.service';
 import type { BoardRow, CommandReceipt } from './boards.types';
 import type { BoardRole } from './boards.policy';
@@ -14,7 +16,6 @@ import { AuthUser } from '../auth/auth.context';
 import { BoardsRepository } from './boards.repository';
 import { CardsService } from '../cards/cards.service';
 import { ColumnsRepository } from '../columns/columns.repository';
-import { getAvatarUrl } from '../auth/avatar.util';
 import { Injectable } from '@nestjs/common';
 import { UsersRepository } from '../users/users.repository';
 import { Cron } from '@nestjs/schedule';
@@ -64,10 +65,6 @@ export class BoardsService {
       : '';
     const receiptState: { replay: CommandReceipt | null } = { replay: null };
     let passwordHash: string | null = null;
-    if (board_data.password && board_data.password.trim() !== '') {
-      const saltRounds = 10;
-      passwordHash = await bcrypt.hash(board_data.password.trim(), saltRounds);
-    }
     const isGuest = user.type === 'guest';
     const expires_at = isGuest
       ? new Date(Date.now() + 7 * 24 * 60 * 60 * 1000)
@@ -98,6 +95,9 @@ export class BoardsService {
           return current;
         }
       }
+      boardCreate(board_data);
+      if (board_data.password)
+        passwordHash = await bcrypt.hash(board_data.password, 10);
       const created = await this.boardsRepo.createBoard(
         board_data.name,
         isGuest,
@@ -188,22 +188,13 @@ export class BoardsService {
     return this.mapBoard(board);
   }
 
-  private mapBoard<T extends BoardRow>(
-    board: T | null,
-  ):
-    | (Omit<T, 'password_hash' | 'commit_revision' | 'last_activity_at'> & {
-        board_type: 'protected' | 'public';
-      })
-    | null {
+  private mapBoard<T extends BoardRow>(board: T | null) {
     if (!board) return null;
-    const { password_hash, ...rest } = board;
-    delete (rest as Partial<BoardRow>).commit_revision;
-    delete (rest as Partial<BoardRow>).last_activity_at;
     return {
-      ...rest,
-      board_type: password_hash ? 'protected' : 'public',
-    } as Omit<T, 'password_hash' | 'commit_revision' | 'last_activity_at'> & {
-      board_type: 'protected' | 'public';
+      ...projectBoard(board),
+      board_type: board.password_hash
+        ? ('protected' as const)
+        : ('public' as const),
     };
   }
 
@@ -213,8 +204,8 @@ export class BoardsService {
     participantPage?: string,
     client?: PoolClient,
   ) {
-    const ownerRequested = Math.max(Number(ownerPage) || 1, 1);
-    const participantRequested = Math.max(Number(participantPage) || 1, 1);
+    const ownerRequested = page(ownerPage, 'ownerPage');
+    const participantRequested = page(participantPage, 'participantPage');
     const totals = await this.boardsRepo.countBoardsByUser(user, client);
 
     const normalize = (total: number, requested: number) => {
@@ -268,16 +259,12 @@ export class BoardsService {
     };
   }
 
-  async getUsersByBoard(boardId: string, client?: PoolClient) {
-    const users = await this.usersRepo.getUsersByBoard(boardId, client);
-    if (!users) return [];
-    return Promise.all(
-      users.map(async (row) => ({
-        id: row.id,
-        name: row.name,
-        avatarUrl: await getAvatarUrl(row.id),
-      })),
-    );
+  async getUsersByBoard(
+    boardId: string,
+    client?: PoolClient,
+    onlineIds: string[] = [],
+  ) {
+    return this.usersRepo.getUsersByBoard(boardId, client, onlineIds);
   }
 
   async getUserLikesCount(
@@ -293,12 +280,20 @@ export class BoardsService {
     return likes.count;
   }
 
-  async roleGet(boardId: string, userId: string, client?: PoolClient) {
-    const board = await this.getBoardById(boardId, client);
+  async roleGet(
+    boardId: string,
+    userId: string,
+    client?: PoolClient,
+    knownBoard?: Pick<BoardRow, 'password_hash'>,
+  ) {
+    const board = knownBoard ?? (await this.getBoardById(boardId, client));
     if (!board) throw new Error('BOARD_NOT_FOUND');
     const member = await this.boardsRepo.roleGet(boardId, userId, client);
 
-    const isProtected = board.board_type === 'protected';
+    const isProtected =
+      'password_hash' in board
+        ? !!board.password_hash
+        : board.board_type === 'protected';
     if (isProtected) return member?.role ?? null;
     if (member?.role) return member.role;
     return 'participant';

@@ -36,7 +36,16 @@ export function unitSessions(): SessionService {
     read: async <T>(
       _user: AuthUser,
       operation: (client: import('pg').PoolClient) => Promise<T>,
-    ) => operation(stub({})),
+    ) =>
+      operation(
+        stub({
+          query: (sql: string) =>
+            Promise.resolve({
+              rows: sql.includes('count(*)') ? [{ count: 0 }] : [],
+              rowCount: 0,
+            }),
+        }),
+      ),
   });
 }
 export const testRates = () => new RateLimiter();

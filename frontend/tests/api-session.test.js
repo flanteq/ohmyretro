@@ -22,6 +22,30 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 describe('HTTP session boundary', () => {
+  it('uses the structured code and preserves error metadata without retrying', async () => {
+    const outcome = {
+      code: 'VALIDATION_ERROR',
+      message: 'unsafe server detail',
+      correlationId: 'separate-from-command',
+      retryAfterMs: 2000,
+      retryable: false,
+      commandId: 'original-command',
+      details: {
+        issues: [{ field: 'text', code: 'TEXT_TOO_LONG', max: 8000 }],
+      },
+    };
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(response(400, outcome)));
+    await expect(
+      api('/api/boards', { method: 'POST', body: {} }),
+    ).rejects.toMatchObject({
+      ...outcome,
+      message: 'VALIDATION_ERROR',
+      status: 400,
+      outcome,
+    });
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(hooks.unauthorized).not.toHaveBeenCalled();
+  });
   it('sends expected sid on protected calls, leaving bootstrap/login public', async () => {
     const fetch = vi.fn().mockResolvedValue(response(200, {}));
     vi.stubGlobal('fetch', fetch);

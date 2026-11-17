@@ -122,16 +122,16 @@ export class BoardsRepository {
     const { rows } = await (client ?? this.pool).query<BoardListRow>(
       `
       WITH participant_boards AS (
-        SELECT DISTINCT b.id
-        FROM boards b
-        JOIN board_columns bc ON bc.board_id = b.id
-        JOIN column_cards cc ON cc.column_id = bc.id
-        LEFT JOIN card_comments com ON com.card_id = cc.id
-        LEFT JOIN card_likes cl ON cl.card_id = cc.id
-        WHERE
-          cc.author_id = $1
-          OR com.author_id = $1
-          OR cl.author_id = $1
+        SELECT bc.board_id AS id FROM board_columns bc
+        JOIN column_cards cc ON cc.column_id=bc.id WHERE cc.author_id=$1
+        UNION
+        SELECT bc.board_id AS id FROM card_comments com
+        JOIN column_cards cc ON cc.id=com.card_id
+        JOIN board_columns bc ON bc.id=cc.column_id WHERE com.author_id=$1
+        UNION
+        SELECT bc.board_id AS id FROM card_likes cl
+        JOIN column_cards cc ON cc.id=cl.card_id
+        JOIN board_columns bc ON bc.id=cc.column_id WHERE cl.author_id=$1
       ),
       member_boards AS (
         SELECT
@@ -188,16 +188,16 @@ export class BoardsRepository {
     }>(
       `
       WITH participant_boards AS (
-        SELECT DISTINCT b.id
-        FROM boards b
-        JOIN board_columns bc ON bc.board_id = b.id
-        JOIN column_cards cc ON cc.column_id = bc.id
-        LEFT JOIN card_comments com ON com.card_id = cc.id
-        LEFT JOIN card_likes cl ON cl.card_id = cc.id
-        WHERE
-          cc.author_id = $1
-          OR com.author_id = $1
-          OR cl.author_id = $1
+        SELECT bc.board_id AS id FROM board_columns bc
+        JOIN column_cards cc ON cc.column_id=bc.id WHERE cc.author_id=$1
+        UNION
+        SELECT bc.board_id AS id FROM card_comments com
+        JOIN column_cards cc ON cc.id=com.card_id
+        JOIN board_columns bc ON bc.id=cc.column_id WHERE com.author_id=$1
+        UNION
+        SELECT bc.board_id AS id FROM card_likes cl
+        JOIN column_cards cc ON cc.id=cl.card_id
+        JOIN board_columns bc ON bc.id=cc.column_id WHERE cl.author_id=$1
       ),
       member_boards AS (
         SELECT
@@ -234,21 +234,18 @@ export class BoardsRepository {
   async getAllUserBoards(user: AuthUser, client?: PoolClient) {
     const { rows } = await (client ?? this.pool).query<{ id: string }>(
       `
-      SELECT DISTINCT b.id
-      FROM boards b
-      LEFT JOIN board_members bm
-        ON bm.board_id = b.id
-        AND bm.user_id = $1
-        AND bm.role = 'owner'
-      LEFT JOIN board_columns col ON col.board_id = b.id
-      LEFT JOIN column_cards c ON c.column_id = col.id
-      LEFT JOIN card_comments cc ON cc.card_id = c.id
-      LEFT JOIN card_likes cl ON cl.card_id = c.id
-      WHERE
-        bm.user_id IS NOT NULL
-        OR c.author_id = $1
-        OR cc.author_id = $1
-        OR cl.author_id = $1
+      SELECT board_id AS id FROM board_members WHERE user_id=$1 AND role='owner'
+      UNION
+      SELECT col.board_id AS id FROM column_cards c
+      JOIN board_columns col ON col.id=c.column_id WHERE c.author_id=$1
+      UNION
+      SELECT col.board_id AS id FROM card_comments cc
+      JOIN column_cards c ON c.id=cc.card_id
+      JOIN board_columns col ON col.id=c.column_id WHERE cc.author_id=$1
+      UNION
+      SELECT col.board_id AS id FROM card_likes cl
+      JOIN column_cards c ON c.id=cl.card_id
+      JOIN board_columns col ON col.id=c.column_id WHERE cl.author_id=$1
       `,
       [user.sub],
     );
@@ -514,7 +511,14 @@ export class BoardsRepository {
     return rows.map((row) => row.id);
   }
 
-  async advanceExpiredTimers(boardId?: string) {
+  async getRunningTimerIds(): Promise<string[]> {
+    const { rows } = await this.pool.query<{ id: string }>(
+      'SELECT board_id AS id FROM board_timer WHERE is_running ORDER BY board_id',
+    );
+    return rows.map((row) => row.id);
+  }
+
+  async advanceExpiredTimers(boardId?: string, shouldAdvance?: () => boolean) {
     return this.transaction(async (client) => {
       // All phase changes and timer starts lock boards before timers. Other workers
       // skip these boards; the next statement rechecks timers after any concurrent stop.
@@ -530,6 +534,8 @@ export class BoardsRepository {
         [boardId ?? null],
       );
       if (!candidates.length) return [];
+      // Runtime grace may expire while the SQL board lock is waiting.
+      if (shouldAdvance && !shouldAdvance()) return [];
       const { rows: timers } = await client.query<BoardTimerRow>(
         `UPDATE board_timer SET is_running = false, started_at = NULL
          WHERE board_id = ANY($1::uuid[]) AND is_running AND started_at IS NOT NULL

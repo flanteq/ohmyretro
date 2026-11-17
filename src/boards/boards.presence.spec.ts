@@ -11,6 +11,14 @@ import { unitBoardRepository } from '../../test/r3-fixture';
 import { randomUUID } from 'node:crypto';
 import { BoardsGateway } from './boards.gateway';
 import * as jwt from 'jsonwebtoken';
+import { EventEmitter } from 'node:events';
+
+const FIXTURE_IDS = {
+  board: '00000000-0000-4000-8000-000000000001',
+  one: '00000000-0000-4000-8000-000000000002',
+  two: '00000000-0000-4000-8000-000000000003',
+  user: '00000000-0000-4000-8000-000000000004',
+} as const;
 
 describe('Board presence during logout and connection loss', () => {
   let gateway: BoardsGateway;
@@ -26,6 +34,7 @@ describe('Board presence during logout and connection loss', () => {
   let token: string;
   let secret: string | undefined;
   let nextId: number;
+  let nativeBySocket: Map<string, EventEmitter>;
   const left = () =>
     events.filter((event) => event.event === 'event:client:left');
 
@@ -34,25 +43,32 @@ describe('Board presence during logout and connection loss', () => {
     secret = process.env.JWT_SECRET;
     process.env.JWT_SECRET = 'presence-test-only';
     token = jwt.sign(
-      { sub: 'user', name: 'User', type: 'guest' },
+      { sub: FIXTURE_IDS.user, name: 'User', type: 'guest' },
       process.env.JWT_SECRET,
       { jwtid: 'session-a' },
     );
     sockets = new Map();
     events = [];
     nextId = 0;
+    nativeBySocket = new Map();
     icebreakers = makeIcebreakers1();
     gateway = new BoardsGateway(
       stub({
-        getBoardById: () => Promise.resolve({ id: 'board' }),
+        getBoardById: () => Promise.resolve({ id: FIXTURE_IDS.board }),
         roleGet: () => Promise.resolve('participant'),
-        getBoardState: () => Promise.resolve({ board: { phase: 'created' } }),
+        getBoardState: () =>
+          Promise.resolve({
+            board: { phase: 'created' },
+            columns: [],
+            cards: [],
+            comments: [],
+          }),
         getUsersByBoard: () => Promise.resolve([]),
         getUserLikesCount: () => Promise.resolve(0),
       }),
       stub({}),
       stub({}),
-      stub({}),
+      stub({ get: () => Promise.resolve(null) }),
       stub(unitBoardRepository(() => ({ phase: 'created' }))),
       stub({}),
       stub(icebreakers),
@@ -89,8 +105,11 @@ describe('Board presence during logout and connection loss', () => {
     else process.env.JWT_SECRET = secret;
   });
   function socket(authToken = token) {
+    const nativeEvents = new EventEmitter();
     const client = stub<FixtureSocket>({
       id: `socket-${++nextId}`,
+      once: (event: string, listener: (...args: unknown[]) => void) =>
+        nativeEvents.once(event, listener),
       connected: true,
       data: {
         user: {
@@ -101,7 +120,7 @@ describe('Board presence during logout and connection loss', () => {
           }),
           avatarUrl: null,
           session: {
-            ...unitHandle('user'),
+            ...unitHandle(FIXTURE_IDS.user),
             id: (jwt.decode(authToken) as { jti: string }).jti,
           },
         },
@@ -114,21 +133,29 @@ describe('Board presence during logout and connection loss', () => {
       to: (boardId: string) => gateway.server.to(boardId),
     });
     client.disconnect = jest.fn(() => {
+      nativeEvents.emit('disconnecting', 'transport close');
       client.connected = false;
       sockets.delete(client.id);
       gateway.handleDisconnect(client);
       return client;
     });
     sockets.set(client.id, client);
+    nativeBySocket.set(client.id, nativeEvents);
     gateway.handleConnection(client);
     return client;
   }
-  async function join(boardId = 'one', authToken = token) {
+  async function join(boardId: string = FIXTURE_IDS.one, authToken = token) {
     const client = socket(authToken);
     expect(
       (
         await gateway.handleJoinBoard(
-          { boardId, joinRequestId: randomUUID(), requestId: randomUUID() },
+          {
+            boardId,
+            joinRequestId: randomUUID(),
+            requestId: randomUUID(),
+            admissionId: randomUUID(),
+            admissionMode: 'enter',
+          },
           client,
         )
       ).ok,
@@ -143,8 +170,33 @@ describe('Board presence during logout and connection loss', () => {
     expect(left()).toEqual([]);
     await jest.advanceTimersByTimeAsync(1);
     expect(left()).toEqual([
-      { boardId: 'one', event: 'event:client:left', payload: { id: 'user' } },
+      {
+        boardId: FIXTURE_IDS.one,
+        event: 'event:client:left',
+        payload: { id: FIXTURE_IDS.user },
+      },
     ]);
+  });
+  it('recognizes native client namespace leave and releases capacity immediately', async () => {
+    const client = await join();
+    expect(gateway.capacitySnapshot().used).toBe(1);
+    nativeBySocket
+      .get(client.id)!
+      .emit('disconnecting', 'client namespace disconnect');
+    client.disconnect();
+    expect(gateway.capacitySnapshot().used).toBe(0);
+    expect(left()).toHaveLength(1);
+  });
+  it('clears presence grace timers and never schedules new ones during shutdown', async () => {
+    const client = await join();
+    client.disconnect();
+    expect(jest.getTimerCount()).toBe(1);
+    gateway.onModuleDestroy();
+    expect(jest.getTimerCount()).toBe(0);
+    gateway.handleDisconnect(client);
+    await jest.advanceTimersByTimeAsync(9000);
+    expect(jest.getTimerCount()).toBe(0);
+    expect(left()).toEqual([]);
   });
   it('keeps presence while another tab is connected or a connection recovers', async () => {
     const first = await join();
@@ -157,11 +209,18 @@ describe('Board presence during logout and connection loss', () => {
     await join();
     await jest.advanceTimersByTimeAsync(9000);
     expect(left()).toEqual([]);
-    expect(gateway.getOnlineBoardsForUser('user')).toEqual(['one']);
+    expect(gateway.getOnlineBoardsForUser(FIXTURE_IDS.user)).toEqual([
+      FIXTURE_IDS.one,
+    ]);
   });
   it('disconnects every board and tab of the logged-out session immediately and only once', async () => {
-    const clients = [await join(), await join(), await join('two'), socket()];
-    gateway.disconnectSession('user', 'session-a');
+    const clients = [
+      await join(),
+      await join(),
+      await join(FIXTURE_IDS.two),
+      socket(),
+    ];
+    gateway.disconnectSession(FIXTURE_IDS.user, 'session-a');
     for (const client of clients) {
       expect(socketSpies(client).disconnect).toHaveBeenCalledWith(true);
       expect(socketSpies(client).emit).toHaveBeenCalledWith('auth:logout', {
@@ -174,34 +233,39 @@ describe('Board presence during logout and connection loss', () => {
       left()
         .map((event) => event.boardId)
         .sort(),
-    ).toEqual(['one', 'two']);
-    expect(gateway.getOnlineBoardsForUser('user')).toEqual([]);
-    gateway.disconnectSession('user', 'session-a');
+    ).toEqual([FIXTURE_IDS.one, FIXTURE_IDS.two]);
+    expect(gateway.getOnlineBoardsForUser(FIXTURE_IDS.user)).toEqual([]);
+    gateway.disconnectSession(FIXTURE_IDS.user, 'session-a');
     await jest.advanceTimersByTimeAsync(9000);
     expect(left()).toHaveLength(2);
   });
   it('preserves presence and connections of another session of the same account', async () => {
     const otherToken = jwt.sign(
-      { sub: 'user', name: 'User', type: 'guest' },
+      { sub: FIXTURE_IDS.user, name: 'User', type: 'guest' },
       process.env.JWT_SECRET!,
       { jwtid: 'session-b' },
     );
     const first = await join();
-    const other = await join('one', otherToken);
-    await join('two');
-    gateway.disconnectSession('user', 'session-a');
+    const other = await join(FIXTURE_IDS.one, otherToken);
+    await join(FIXTURE_IDS.two);
+    gateway.disconnectSession(FIXTURE_IDS.user, 'session-a');
     expect(socketSpies(first).disconnect).toHaveBeenCalledWith(true);
     expect(socketSpies(other).disconnect).not.toHaveBeenCalled();
-    expect(left().map((event) => event.boardId)).toEqual(['two']);
+    expect(left().map((event) => event.boardId)).toEqual([FIXTURE_IDS.two]);
     await jest.advanceTimersByTimeAsync(9000);
-    expect(gateway.getOnlineBoardsForUser('user')).toEqual(['one']);
-    gateway.disconnectSession('user', 'session-b');
-    expect(left().map((event) => event.boardId)).toEqual(['two', 'one']);
+    expect(gateway.getOnlineBoardsForUser(FIXTURE_IDS.user)).toEqual([
+      FIXTURE_IDS.one,
+    ]);
+    gateway.disconnectSession(FIXTURE_IDS.user, 'session-b');
+    expect(left().map((event) => event.boardId)).toEqual([
+      FIXTURE_IDS.two,
+      FIXTURE_IDS.one,
+    ]);
   });
   it('ends an already pending grace period when the session explicitly logs out', async () => {
     (await join()).disconnect();
     await jest.advanceTimersByTimeAsync(1000);
-    gateway.disconnectSession('user', 'session-a');
+    gateway.disconnectSession(FIXTURE_IDS.user, 'session-a');
     expect(left()).toHaveLength(1);
     await jest.advanceTimersByTimeAsync(9000);
     expect(left()).toHaveLength(1);
@@ -209,13 +273,19 @@ describe('Board presence during logout and connection loss', () => {
   it('does not re-add a logged-out socket whose board join was awaiting data', async () => {
     const client = socket();
     const joining = gateway.handleJoinBoard(
-      { boardId: 'one', joinRequestId: randomUUID(), requestId: randomUUID() },
+      {
+        boardId: FIXTURE_IDS.one,
+        admissionId: randomUUID(),
+        admissionMode: 'enter',
+        joinRequestId: randomUUID(),
+        requestId: randomUUID(),
+      },
       client,
     );
-    gateway.disconnectSession('user', 'session-a');
+    gateway.disconnectSession(FIXTURE_IDS.user, 'session-a');
     await joining;
     expect(socketSpies(client).join).not.toHaveBeenCalled();
-    expect(gateway.getOnlineBoardsForUser('user')).toEqual([]);
+    expect(gateway.getOnlineBoardsForUser(FIXTURE_IDS.user)).toEqual([]);
     expect(events).toEqual([]);
   });
 });

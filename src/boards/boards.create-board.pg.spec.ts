@@ -134,6 +134,8 @@ postgresDescribe('CreateBoard with isolated PostgreSQL', () => {
       '003_reset_inactive_timers.sql',
       '006_auth_identity.sql',
       '007_auth_sessions.sql',
+      '008_avatar_metadata.sql',
+      '009_board_admissions.sql',
     ]) {
       await pool.query(
         readFileSync(join(__dirname, '../../migrations', migration), 'utf8'),
@@ -315,7 +317,7 @@ postgresDescribe('CreateBoard with isolated PostgreSQL', () => {
     expect(members).toEqual([{ user_id: owner.sub, role: 'owner' }]);
   });
 
-  it('preserves permanent boards, a trimmed bcrypt password and explicit colors', async () => {
+  it('preserves permanent boards, a raw bcrypt password and explicit colors', async () => {
     const permanent = { ...owner, type: 'google' as const };
     await observer.query<Record<string, unknown>>(
       "UPDATE users SET type = 'google',external_id=id::text WHERE id = $1",
@@ -334,7 +336,7 @@ postgresDescribe('CreateBoard with isolated PostgreSQL', () => {
     }>('SELECT * FROM boards WHERE id = $1', [result.boardId]);
     expect(boards[0]).toMatchObject({ is_guest: false, expires_at: null });
     expect(
-      await bcrypt.compare('test-only-password', boards[0].password_hash),
+      await bcrypt.compare(' test-only-password ', boards[0].password_hash),
     ).toBe(true);
     const { rows: columns } = await observer.query<Record<string, unknown>>(
       'SELECT style FROM board_columns WHERE board_id = $1 ORDER BY position',

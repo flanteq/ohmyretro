@@ -90,8 +90,8 @@ export async function r2Board(db: DbService) {
   );
   const made = await service.createBoard(actor, {
     name: 'R2 timeout fixture',
-    columns: ['0'],
-    column_names: ['R2'],
+    columns: ['0', '1'],
+    column_names: ['R2', 'R2 secondary'],
   });
   if (!made.boardId) throw new Error('Fixture board was not created');
   await boards.changePhase(made.boardId, 'brainstorm');

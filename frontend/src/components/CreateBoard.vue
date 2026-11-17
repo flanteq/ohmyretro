@@ -2,6 +2,8 @@
 import { ref, computed, onBeforeUnmount } from 'vue';
 import { useRouter } from 'vue-router';
 import Modal from './Modal.vue';
+import BoardCapacity from './BoardCapacity.vue';
+import { rememberCreatedBoard } from '../lib/board-creation';
 import Icon from './Icon.vue';
 import SelectMenu from './SelectMenu.vue';
 import { createBoardApiScope } from '../lib/api';
@@ -14,10 +16,16 @@ import {
 } from '../lib/session';
 import { t } from '../lib/i18n';
 import {
+  INPUT_LIMITS,
+  validateText,
+  validateBoardPassword,
+} from '../lib/input-validation';
+import {
   COLUMN_COLORS,
   DEFAULT_COLUMN_COLORS,
 } from '../../../src/columns/column-colors';
-const emit = defineEmits(['close']);
+defineProps({ capacity: { type: Object, required: true } });
+const emit = defineEmits(['close', 'refresh-capacity']);
 const router = useRouter();
 const actorId = session.user.id;
 const actorSession = captureSession();
@@ -48,6 +56,30 @@ async function create() {
     report({ message: 'BOARD_TOO_LESS_COLUMNS' });
     return;
   }
+  const invalid =
+    validateText(name.value, {
+      field: 'board_name',
+      max: INPUT_LIMITS.boardName,
+      name: true,
+      emptyCode: 'BOARD_EMPTY_NAME',
+    }) ||
+    columns.value
+      .map((column, index) =>
+        column.enabled
+          ? validateText(column.name, {
+              field: `column_names.${index}`,
+              max: INPUT_LIMITS.columnName,
+              name: true,
+              emptyCode: 'BOARD_NOT_ALL_COLUMN_NAMES',
+            })
+          : null,
+      )
+      .find(Boolean) ||
+    validateBoardPassword(password.value);
+  if (invalid) {
+    report(invalid);
+    return;
+  }
   busy.value = true;
   try {
     const board = await mutate('/api/boards', {
@@ -65,6 +97,9 @@ async function create() {
       if (board.status !== 'cancelled') report(boardCommandError(board));
       return;
     }
+    if (!isSessionCurrent(actorSession)) return;
+    if (board.boardId && !board.result?.resourceGone && !board.resourceGone)
+      rememberCreatedBoard(board.boardId, actorSession);
     emit('close');
     await router.push(
       board.result?.resourceGone || board.resourceGone || !board.boardId
@@ -81,12 +116,17 @@ async function create() {
 <template>
   <Modal :title="t('app.newBoard')" @close="emit('close')"
     ><form class="form-stack" @submit.prevent="create">
+      <BoardCapacity
+        :state="capacity"
+        compact
+        @refresh="emit('refresh-capacity')"
+      />
       <label
         >{{ t('ui.placeholders.boardName')
         }}<input
           v-model="name"
           :placeholder="t('app.boardName')"
-          maxlength="150"
+          :maxlength="INPUT_LIMITS.boardName"
           autofocus
           required
       /></label>
@@ -122,7 +162,7 @@ async function create() {
             :disabled="!column.enabled"
             :aria-label="`${t('ui.placeholders.columnName')} ${index + 1}`"
             :placeholder="t('ui.placeholders.columnName')"
-            maxlength="100"
+            :maxlength="INPUT_LIMITS.columnName"
           /><SelectMenu
             v-model="column.color"
             class="column-color-select"
@@ -144,7 +184,6 @@ async function create() {
           v-model="password"
           type="password"
           :placeholder="t('app.optionalPassword')"
-          maxlength="200"
           autocomplete="new-password"
       /></label>
       <p class="hint">

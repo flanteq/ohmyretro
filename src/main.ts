@@ -6,6 +6,7 @@ import { SecuritySettings } from './auth/security.settings';
 import { AppModule } from './app.module';
 import { NotFoundExceptionFilter } from './frontend/notfound.exception';
 import { validatePolicies } from './boards/boards.policy';
+import { avatarAssets } from './auth/avatar-assets';
 
 async function bootstrap() {
   validatePolicies();
@@ -18,7 +19,7 @@ async function bootstrap() {
       maxAge: '1y',
     }),
   );
-  app.use('/avatars', serveStatic(join(process.cwd(), 'static', 'avatars')));
+  app.use('/avatars', ...avatarAssets());
   app.useGlobalFilters(new NotFoundExceptionFilter());
   app.enableShutdownHooks();
   await app.listen(Number(process.env.APP_PORT) || 3000);

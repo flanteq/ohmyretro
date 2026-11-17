@@ -1,4 +1,5 @@
 import { SecuritySettings } from './security.settings';
+import { Logger } from '@nestjs/common';
 import { RateLimiter } from './rate-limiter';
 import { safeAuthRedirect } from './oauth-state.store';
 import { testSettings } from '../../test/auth-fixture';
@@ -6,6 +7,72 @@ import { stub } from '../../test/test-types';
 import type { IncomingMessage } from 'node:http';
 
 describe('R4 Origin, proxy and bounded request budgets', () => {
+  it('uses 30 boards and 50 connections by default and accepts trimmed decimal integers', () => {
+    const beforeBoards = process.env.MAX_CONCURRENT_BOARDS;
+    const beforeUsers = process.env.MAX_USERS_PER_BOARD;
+    try {
+      delete process.env.MAX_CONCURRENT_BOARDS;
+      delete process.env.MAX_USERS_PER_BOARD;
+      expect(testSettings().limits).toMatchObject({
+        maxConcurrentBoards: 30,
+        maxUsersPerBoard: 50,
+      });
+      process.env.MAX_CONCURRENT_BOARDS = ' 2 ';
+      process.env.MAX_USERS_PER_BOARD = '003';
+      expect(testSettings().limits).toMatchObject({
+        maxConcurrentBoards: 2,
+        maxUsersPerBoard: 3,
+        sockets: 5000,
+        socketsPerSession: 16,
+      });
+    } finally {
+      if (beforeBoards === undefined) delete process.env.MAX_CONCURRENT_BOARDS;
+      else process.env.MAX_CONCURRENT_BOARDS = beforeBoards;
+      if (beforeUsers === undefined) delete process.env.MAX_USERS_PER_BOARD;
+      else process.env.MAX_USERS_PER_BOARD = beforeUsers;
+    }
+  });
+  it.each([
+    '',
+    ' ',
+    '0',
+    '-1',
+    '1.5',
+    '1e2',
+    '0x10',
+    'Infinity',
+    'NaN',
+    '4junk',
+    '9007199254740992',
+  ])(
+    'falls back for invalid capacity %p without logging the supplied value',
+    (value) => {
+      const beforeBoards = process.env.MAX_CONCURRENT_BOARDS;
+      const beforeUsers = process.env.MAX_USERS_PER_BOARD;
+      const warning = jest
+        .spyOn(Logger.prototype, 'warn')
+        .mockImplementation(() => {});
+      try {
+        process.env.MAX_CONCURRENT_BOARDS = value;
+        process.env.MAX_USERS_PER_BOARD = value;
+        expect(testSettings().limits).toMatchObject({
+          maxConcurrentBoards: 30,
+          maxUsersPerBoard: 50,
+        });
+        expect(warning.mock.calls).toEqual([
+          ['MAX_CONCURRENT_BOARDS invalid; using 30'],
+          ['MAX_USERS_PER_BOARD invalid; using 50'],
+        ]);
+      } finally {
+        warning.mockRestore();
+        if (beforeBoards === undefined)
+          delete process.env.MAX_CONCURRENT_BOARDS;
+        else process.env.MAX_CONCURRENT_BOARDS = beforeBoards;
+        if (beforeUsers === undefined) delete process.env.MAX_USERS_PER_BOARD;
+        else process.env.MAX_USERS_PER_BOARD = beforeUsers;
+      }
+    },
+  );
   it('permits only same-origin polling GET metadata without Origin', () => {
     const settings = testSettings();
     const request = (

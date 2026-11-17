@@ -1,4 +1,11 @@
-import { open, mkdir, writeFile, rename, unlink } from 'node:fs/promises';
+import {
+  open,
+  mkdir,
+  writeFile,
+  rename,
+  unlink,
+  readdir,
+} from 'node:fs/promises';
 import { join } from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import sharp from 'sharp';
@@ -12,7 +19,7 @@ type CacheEntry = {
   pending?: Promise<string | null>;
 };
 export class AvatarStore {
-  readonly directory = join(process.cwd(), 'static', 'avatars');
+  constructor(readonly directory = join(process.cwd(), 'static', 'avatars')) {}
   private cache = new Map<string, CacheEntry>();
   private generations = new Map<string, object>();
   private queues = new Map<string, Promise<void>>();
@@ -117,6 +124,105 @@ export class AvatarStore {
   private contentUrl(id: string, buffer: Buffer) {
     return `/avatars/${id}.png?t=${createHash('sha256').update(buffer).digest('hex')}`;
   }
+  async publishVersion(id: string, buffer: Buffer) {
+    const version = createHash('sha256').update(buffer).digest('hex');
+    const directory = join(this.directory, id);
+    await mkdir(directory, { recursive: true });
+    const root = await open(this.directory, 'r');
+    try {
+      await root.sync();
+    } finally {
+      await root.close();
+    }
+    const temporary = join(directory, `.${randomUUID()}.tmp`);
+    try {
+      const file = await open(temporary, 'wx', 0o600);
+      try {
+        await file.writeFile(buffer);
+        await file.sync();
+      } finally {
+        await file.close();
+      }
+      await rename(temporary, join(directory, `${version}.png`));
+      const parent = await open(directory, 'r');
+      try {
+        await parent.sync();
+      } finally {
+        await parent.close();
+      }
+    } finally {
+      await unlink(temporary).catch((error: NodeJS.ErrnoException) => {
+        if (error.code !== 'ENOENT') throw error;
+      });
+    }
+    return version;
+  }
+  async legacyBytes(id: string) {
+    try {
+      const file = await open(join(this.directory, `${id}.png`), 'r');
+      try {
+        const stat = await file.stat();
+        if (!stat.isFile() || stat.size > MAX_BYTES)
+          throw new Error('AVATAR_LEGACY_INVALID');
+        return await file.readFile();
+      } finally {
+        await file.close();
+      }
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+        await readdir(this.directory); // Missing mount is not a known-absent avatar.
+        return null;
+      }
+      throw error;
+    }
+  }
+  async verifyVersion(id: string, version: string) {
+    const file = await open(join(this.directory, id, `${version}.png`), 'r');
+    try {
+      const stat = await file.stat();
+      if (!stat.isFile() || stat.size > MAX_BYTES)
+        throw new Error('AVATAR_VERSION_CORRUPT');
+      const bytes = Buffer.alloc(MAX_BYTES + 1);
+      let length = 0;
+      while (length < bytes.length) {
+        const { bytesRead } = await file.read(
+          bytes,
+          length,
+          bytes.length - length,
+          null,
+        );
+        if (!bytesRead) break;
+        length += bytesRead;
+      }
+      if (
+        length > MAX_BYTES ||
+        createHash('sha256').update(bytes.subarray(0, length)).digest('hex') !==
+          version
+      )
+        throw new Error('AVATAR_VERSION_CORRUPT');
+    } finally {
+      await file.close();
+    }
+  }
+  // Caller holds the user row lock and has confirmed the current SQL reference.
+  async cleanupVersions(id: string, keep: string | null) {
+    let names: string[];
+    try {
+      names = await readdir(join(this.directory, id));
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+      names = [];
+    }
+    for (const name of names) {
+      if (!/^[0-9a-f]{64}\.png$/.test(name) || name === `${keep}.png`) continue;
+      await unlink(join(this.directory, id, name)).catch(
+        (error: NodeJS.ErrnoException) => {
+          if (error.code !== 'ENOENT') throw error;
+        },
+      );
+    }
+    // Legacy import sources are deliberately retained for rollback and backup.
+  }
   async url(id: string): Promise<string | null> {
     const generation = this.generation(id);
     let file: Awaited<ReturnType<typeof open>>;
@@ -162,4 +268,10 @@ export class AvatarStore {
 export const avatarStore = new AvatarStore();
 export function getAvatarUrl(id: string) {
   return avatarStore.url(id);
+}
+export function avatarVersionUrl(
+  id: string,
+  version: string | null | undefined,
+) {
+  return version ? `/avatars/${id}/${version}.png?t=${version}` : null;
 }

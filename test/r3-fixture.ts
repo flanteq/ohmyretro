@@ -110,7 +110,12 @@ export async function r3Fixture(upgrade = true) {
           'utf8',
         ),
       );
-    for (const name of ['006_auth_identity.sql', '007_auth_sessions.sql'])
+    for (const name of [
+      '006_auth_identity.sql',
+      '007_auth_sessions.sql',
+      '008_avatar_metadata.sql',
+      '009_board_admissions.sql',
+    ])
       await pool.query(
         readFileSync(join(__dirname, '../migrations', name), 'utf8'),
       );
@@ -218,6 +223,16 @@ export async function r3Fixture(upgrade = true) {
     });
     const joinRequestId = randomUUID();
     client.data.boardBinding = { boardId, joinRequestId };
+    const capacityToken = gatewayInternals(gateway).capacity.reserve({
+      boardId,
+      userId: actor.sub,
+      socketId: client.id,
+      sessionId: actor.session!.id,
+      sessionExpiresAt: actor.session!.expiresAt,
+      admissionId: randomUUID(),
+      generation: 1,
+    });
+    gatewayInternals(gateway).capacity.promote(capacityToken);
     gatewayInternals(gateway).socketToUser.set(
       client.id,
       `${boardId}:${actor.sub}`,
@@ -319,9 +334,21 @@ export function installFixtureCommands(gateway: BoardsGateway) {
 export function unitBoardRepository(getBoard: () => Partial<BoardRow>) {
   let marker = 0;
   const receipts = new Map<string, Record<string, unknown>>();
+  const admissions = new Map<string, string>();
   const db = stub<PoolClient>({
     query: jest.fn((sql: string, args: unknown[] = []) => {
       const result = (() => {
+        if (sql.startsWith('SELECT admission_id FROM board_admissions'))
+          return {
+            rows: admissions.has(args.slice(0, 2).join(':'))
+              ? [{ admission_id: admissions.get(args.slice(0, 2).join(':')) }]
+              : [],
+            rowCount: 1,
+          };
+        if (sql.includes('INSERT INTO board_admissions')) {
+          admissions.set(args.slice(0, 2).join(':'), String(args[2]));
+          return { rows: [], rowCount: 1 };
+        }
         if (sql.startsWith('SELECT * FROM boards'))
           return {
             rows: [

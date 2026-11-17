@@ -107,7 +107,12 @@ export async function r1Fixture(upgrade = true) {
           'utf8',
         ),
       );
-    for (const name of ['006_auth_identity.sql', '007_auth_sessions.sql'])
+    for (const name of [
+      '006_auth_identity.sql',
+      '007_auth_sessions.sql',
+      '008_avatar_metadata.sql',
+      '009_board_admissions.sql',
+    ])
       await pool.query(
         readFileSync(join(__dirname, '../migrations', name), 'utf8'),
       );

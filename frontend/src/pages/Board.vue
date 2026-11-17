@@ -14,6 +14,15 @@ import { confirmAction } from '../lib/confirmation';
 import { useBoard } from '../lib/useBoard';
 import { session, notify, report } from '../lib/session';
 import { t } from '../lib/i18n';
+import {
+  claimCreatedBoard,
+  showCreatedBoardCapacity,
+} from '../lib/board-creation';
+import {
+  INPUT_LIMITS,
+  validateText,
+  isIntegerInRange,
+} from '../lib/input-validation';
 import { useCardDrag } from '../lib/useCardDrag';
 import { useCardMotion } from '../lib/useCardMotion';
 import { columnColor } from '../../../src/columns/column-colors';
@@ -25,7 +34,8 @@ import Icon from '../components/Icon.vue';
 import RetroCard from '../components/RetroCard.vue';
 const router = useRouter();
 const route = useRoute(),
-  boardId = route.params.id;
+  boardId = route.params.id.toLowerCase();
+let createdBoard = claimCreatedBoard(boardId);
 const board = useBoard(boardId);
 const draftActorId = session.user.id;
 const mutate = createBoardApiScope(session.user.id, board.isCurrent);
@@ -62,8 +72,42 @@ watch(
   },
   { flush: 'post' },
 );
-const { state, status, ready, busy, failure, myRole, usedLikes, can, command } =
-  board;
+const {
+  state,
+  status,
+  ready,
+  busy,
+  failure,
+  readFailure,
+  myRole,
+  usedLikes,
+  can,
+  command,
+} = board;
+const connectionFailure = computed(() => readFailure.value || failure.value);
+watch([ready, failure], ([connected, error]) => {
+  if (connected) createdBoard = null;
+  if (board.isCurrent() && showCreatedBoardCapacity(createdBoard, error)) {
+    createdBoard = null;
+    router.replace('/myboards');
+  }
+});
+const connectionFailureText = computed(() => {
+  const error = connectionFailure.value;
+  if (!error)
+    return t(
+      status.value === 'offline' ? 'app.serverOffline' : 'app.serverConnecting',
+    );
+  if (error.message === 'BOARD_CAPACITY')
+    return t(
+      error.capacityScope === 'concurrent-boards'
+        ? 'errors.BOARD_CONCURRENT_CAPACITY'
+        : 'errors.BOARD_CAPACITY',
+    );
+  return ['PROTOCOL_MISMATCH', 'RATE_LIMITED'].includes(error.message)
+    ? t(`errors.${error.message}`)
+    : t('app.unavailable');
+});
 const loading = ref(true),
   loadFailed = ref(false),
   needsAccess = ref(false),
@@ -204,8 +248,18 @@ async function join() {
   }
 }
 async function addCard(columnId) {
-  const text = drafts[columnId]?.trim();
   const submitted = drafts[columnId];
+  const invalid = validateText(submitted, {
+    field: 'text',
+    max: INPUT_LIMITS.cardText,
+    emptyCode: 'CARD_EMPTY_TEXT',
+    longCode: 'CARD_TEXT_TOO_LONG',
+  });
+  if (invalid) {
+    report(invalid);
+    return;
+  }
+  const text = submitted.trim();
   if (
     text &&
     boardCommandApplied(await command('card:create', { columnId, text })) &&
@@ -280,7 +334,7 @@ async function changeClosed() {
         /></RouterLink>
         <div class="board-title-line">
           <h1>{{ state.board.name || boardName }}</h1>
-          <span class="phase-label">{{
+          <span v-if="status !== 'paused'" class="phase-label">{{
             state.board.phase
               ? t(`ui.phase.${state.board.phase}`)
               : t('app.loading')
@@ -288,18 +342,16 @@ async function changeClosed() {
         </div>
       </div>
     </div>
-    <div v-if="!ready" class="connection-banner" role="status">
-      <span>{{
-        failure
-          ? t('app.unavailable')
-          : t(
-              status === 'offline'
-                ? 'app.serverOffline'
-                : 'app.serverConnecting',
-            )
-      }}</span
+    <div v-if="!ready || readFailure" class="connection-banner" role="status">
+      <span>{{ connectionFailureText }}</span
       ><button class="text-button" @click="board.retry">
-        {{ t('app.retry') }}
+        {{
+          t(
+            connectionFailure?.message === 'PROTOCOL_MISMATCH'
+              ? 'app.refresh'
+              : 'app.retry',
+          )
+        }}
       </button>
     </div>
     <section
@@ -496,7 +548,7 @@ async function changeClosed() {
               :placeholder="t('ui.placeholders.newCard')"
               :aria-label="`${t('app.addCard')} · ${column.name}`"
               rows="3"
-              maxlength="8000"
+              :maxlength="INPUT_LIMITS.cardText"
               required
               @keydown.ctrl.enter.prevent="addCard(column.id)"
               @keydown.meta.enter.prevent="addCard(column.id)"
@@ -545,12 +597,19 @@ async function changeClosed() {
                         v-model.number="minutes"
                         type="number"
                         min="1"
-                        max="240"
+                        :max="INPUT_LIMITS.timerMinutes"
                         :aria-label="t('app.minutes')"
                       />
                       <button
                         class="icon-button"
-                        :disabled="busy || minutes < 1 || minutes > 240"
+                        :disabled="
+                          busy ||
+                          !isIntegerInRange(
+                            minutes,
+                            1,
+                            INPUT_LIMITS.timerMinutes,
+                          )
+                        "
                         :aria-label="t('app.start')"
                         @click="command('timer:start', { minutes })"
                       >
@@ -591,12 +650,14 @@ async function changeClosed() {
                       v-model.number="limit"
                       type="number"
                       min="0"
-                      max="1000"
+                      :max="INPUT_LIMITS.likes"
                       :aria-label="t('ui.labels.likesLimit')"
                     />
                     <button
                       class="icon-button"
-                      :disabled="busy || limit < 0 || limit > 1000"
+                      :disabled="
+                        busy || !isIntegerInRange(limit, 0, INPUT_LIMITS.likes)
+                      "
                       :aria-label="t('app.save')"
                       @click="command('likes:limit', { limit })"
                     >

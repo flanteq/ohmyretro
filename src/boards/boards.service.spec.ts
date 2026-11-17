@@ -78,7 +78,7 @@ describe('BoardsService.createBoard', () => {
     name: 'Selected columns',
     columns: ['2', '0', '3'],
     column_names: ['First', 'Unused', 'Third', 'Fourth'],
-    column_colors: ['blue', 'amber', 'violet'],
+    column_colors: ['blue', 'amber', 'violet', DEFAULT_COLUMN_COLORS[3]],
   };
   let client: import('pg').PoolClient;
   function makeRepo() {
@@ -121,7 +121,7 @@ describe('BoardsService.createBoard', () => {
 
   afterEach(() => jest.restoreAllMocks());
 
-  it('hashes before the transaction and returns/logs success only after commit', async () => {
+  it('hashes the unseen raw password inside the transaction and returns/logs success only after commit', async () => {
     const now = Date.now();
     jest.spyOn(Date, 'now').mockReturnValue(now);
     let reachCommit!: () => void;
@@ -133,8 +133,9 @@ describe('BoardsService.createBoard', () => {
       finishCommit = resolve;
     });
     repo.transaction.mockImplementation(async (operation) => {
-      expect(bcrypt.hash).toHaveBeenCalledWith('password', 10);
+      expect(bcrypt.hash).not.toHaveBeenCalled();
       const result = await operation(client);
+      expect(bcrypt.hash).toHaveBeenCalledWith(' password ', 10);
       reachCommit();
       await commit;
       return result;
@@ -144,10 +145,15 @@ describe('BoardsService.createBoard', () => {
       ...input,
       password: ' password ',
     });
-    void pending.then(() => {
-      settled = true;
-    });
-    await atCommit;
+    void pending.then(
+      () => {
+        settled = true;
+      },
+      () => {
+        settled = true;
+      },
+    );
+    await Promise.race([atCommit, pending]);
 
     expect(repo.createBoard).toHaveBeenCalledWith(
       input.name,
@@ -180,7 +186,7 @@ describe('BoardsService.createBoard', () => {
       name: 'Permanent',
       columns: ['1', '0'],
       column_names: ['First', 'Second'],
-      password: '   ',
+      password: '',
     });
     expect(bcrypt.hash).not.toHaveBeenCalled();
     expect(repo.createBoard).toHaveBeenCalledWith(
@@ -197,14 +203,52 @@ describe('BoardsService.createBoard', () => {
     expect(repo.addOwner).toHaveBeenCalledWith('created', registered, client);
   });
 
-  it('does not start a transaction when password hashing fails', async () => {
+  it('does not write a board or columns when password hashing fails', async () => {
     (bcrypt.hash as jest.Mock).mockRejectedValueOnce(new Error('hash failed'));
     await expect(
       service.createBoard(user, { ...input, password: 'password' }),
     ).rejects.toThrow('hash failed');
-    expect(repo.transaction).not.toHaveBeenCalled();
+    expect(repo.transaction).toHaveBeenCalledTimes(1);
     expect(repo.createBoard).not.toHaveBeenCalled();
+    expect(columns.createColumn).not.toHaveBeenCalled();
+    expect(repo.addOwner).not.toHaveBeenCalled();
     expect(log).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { colors: ['blue'] },
+    { colors: ['blue', 'coral', 'custom'] },
+    { colors: 'blue' },
+    { colors: null },
+  ])(
+    'rejects incomplete or unknown color presets before writes: $colors',
+    async ({ colors }) => {
+      await expect(
+        service.createBoard(
+          user,
+          stub({
+            name: 'Retro',
+            columns: ['0', '2'],
+            column_names: ['Good', '', 'Next'],
+            column_colors: colors,
+          }),
+        ),
+      ).rejects.toMatchObject({ message: 'BOARD_INVALID_COLUMN_COLOR' });
+      expect(repo.createBoard).not.toHaveBeenCalled();
+      expect(columns.createColumn).not.toHaveBeenCalled();
+      expect(repo.addOwner).not.toHaveBeenCalled();
+      expect(log).not.toHaveBeenCalled();
+    },
+  );
+
+  it('rejects a new whitespace-only password without hashing or writing', async () => {
+    await expect(
+      service.createBoard(user, { ...input, password: '   ' }),
+    ).rejects.toMatchObject({ message: 'VALIDATION_ERROR' });
+    expect(bcrypt.hash).not.toHaveBeenCalled();
+    expect(repo.createBoard).not.toHaveBeenCalled();
+    expect(columns.createColumn).not.toHaveBeenCalled();
+    expect(repo.addOwner).not.toHaveBeenCalled();
   });
 
   it.each(['column', 'owner', 'commit'])(

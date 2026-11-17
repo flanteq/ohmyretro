@@ -44,6 +44,9 @@ r3Describe('R3 real subscription lifecycle and HTTP/WS', () => {
         name,
         {
           boardId: board.id,
+          ...(name === 'board:join'
+            ? { admissionId: randomUUID(), admissionMode: 'enter' }
+            : {}),
           joinRequestId: bindings.get(socket),
           ...commandIntent(),
           ...data,
@@ -163,7 +166,14 @@ r3Describe('R3 real subscription lifecycle and HTTP/WS', () => {
       subscriptionId: snapshot.subscriptionId,
       known: { epoch: snapshot.epoch, revision: 0 },
     });
-    expect(progress).toMatchObject({ ok: true, needsSync: true });
+    expect(progress).toMatchObject({ ok: true, needsSync: false });
+    if (!('revision' in progress) || typeof progress.revision !== 'number')
+      throw new Error('Progress ACK must contain its authoritative cursor');
+    expect(progress.revision).toBeGreaterThan(0);
+    const lastFrame = frames.at(-1);
+    if (!lastFrame || !('revision' in lastFrame))
+      throw new Error('Expected a delivered delta cursor');
+    expect(lastFrame.revision).toBe(progress.revision);
     const state = once(socket, 'board:state');
     const sync = await command(socket, 'board:sync', request(socket));
     const next = await state;
@@ -206,9 +216,10 @@ r3Describe('R3 real subscription lifecycle and HTTP/WS', () => {
         .expiresAt,
     ).toBe(before);
   });
-  it('detaches A before failed B; another tab on A survives', async () => {
+  it('detaches A before failed B; another participant on A survives', async () => {
     const first = await connect();
-    const second = await connect();
+    const secondActor = await f.user();
+    const second = await connect(secondActor);
     const missing = randomUUID();
     const binding = randomUUID();
     bindings.set(first.socket, binding);
@@ -223,7 +234,8 @@ r3Describe('R3 real subscription lifecycle and HTTP/WS', () => {
       boardId: missing,
       joinRequestId: binding,
     });
-    expect(gateway.getOnlineBoardsForUser(owner.sub)).toEqual([board.id]);
+    expect(gateway.getOnlineBoardsForUser(owner.sub)).toEqual([]);
+    expect(gateway.getOnlineBoardsForUser(secondActor.sub)).toEqual([board.id]);
     const created = await command(second.socket, 'card:create', {
       columnId: board.columns[0],
       text: 'other tab',
@@ -290,15 +302,16 @@ r3Describe('R3 real subscription lifecycle and HTTP/WS', () => {
           return state;
         },
       );
+    const reader = await f.user();
     const socket = io(base, {
       autoConnect: false,
       forceNew: true,
       reconnection: false,
       transports: ['websocket'],
-      auth: { sessionId: owner.session!.id },
+      auth: { sessionId: reader.session!.id },
       extraHeaders: {
-        Cookie: `token=${token(owner)}`,
-        'X-Session-Id': owner.session!.id,
+        Cookie: `token=${token(reader)}`,
+        'X-Session-Id': reader.session!.id,
         Origin: 'http://localhost:3000',
       },
     });

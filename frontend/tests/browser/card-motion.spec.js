@@ -1,4 +1,4 @@
-import { boardPost } from './board-api';
+import { boardPost, guestLoginRequest } from './board-api';
 import { test, expect } from '@playwright/test';
 
 async function openBoard(page) {
@@ -102,7 +102,7 @@ async function move(page, text, column) {
 
 test('sorting interpolates card positions, and cross-column moves animate for both connected tabs', async ({
   page,
-  context,
+  browser,
 }) => {
   const errors = [];
   page.on('pageerror', (error) => errors.push(error.message));
@@ -165,7 +165,8 @@ test('sorting interpolates card positions, and cross-column moves animate for bo
   await page.getByRole('menuitem', { name: 'Сбор идей', exact: true }).click();
   await expect(page.locator('.phase-label')).toHaveText('Сбор идей');
   await page.getByRole('button', { name: 'Управление', exact: true }).click();
-  const other = await context.newPage();
+  const other = await browser.newPage();
+  expect((await guestLoginRequest(other, 'Motion observer')).ok()).toBe(true);
   await other.setViewportSize({ width: 1600, height: 950 });
   await other.goto(page.url());
   await expect(other.locator('.board-page')).toHaveAttribute(
@@ -208,6 +209,7 @@ test('sorting interpolates card positions, and cross-column moves animate for bo
     ),
   ).toBe(true);
   expect(errors).toEqual([]);
+  await other.close();
 });
 
 test('reduced motion skips animations; scrolling and starting a drag cancel in-flight motion cleanly', async ({

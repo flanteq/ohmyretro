@@ -1,3 +1,5 @@
+import { InputError } from '../common/runtime-validation';
+import { randomUUID } from 'node:crypto';
 import { createHmac } from 'node:crypto';
 
 export type CommandInput = {
@@ -6,6 +8,11 @@ export type CommandInput = {
   joinRequestId?: string;
 };
 export type CleanupRef = { cardId: string; editId: string; socketId: string };
+export class BoardCapacityError extends Error {
+  constructor(readonly capacityScope: 'per-board' | 'concurrent-boards') {
+    super('BOARD_CAPACITY');
+  }
+}
 export const COMMAND_RETENTION = 24 * 60 * 60 * 1000;
 export const COMMAND_WINDOW = 10 * 60 * 1000;
 export const COMMAND_CAPACITY = 10000;
@@ -52,7 +59,31 @@ export function commandFingerprint(operation: string, business: unknown) {
     .update(JSON.stringify(canonical(business)))
     .digest('hex');
 }
-export function businessInput(input: object) {
+const rawBusinessInputs = new WeakMap<object, Record<string, unknown>>();
+export function canonicalBoardInput(input: unknown) {
+  if (!input || typeof input !== 'object') return input;
+  const source = input as Record<string, unknown>;
+  const boardId =
+    typeof source.boardId === 'string'
+      ? source.boardId.toLowerCase()
+      : source.boardId;
+  const admissionId =
+    typeof source.admissionId === 'string'
+      ? source.admissionId.toLowerCase()
+      : source.admissionId;
+  if (boardId === source.boardId && admissionId === source.admissionId)
+    return input;
+  const canonicalInput = {
+    ...source,
+    boardId,
+    ...(admissionId === undefined ? {} : { admissionId }),
+  };
+  rawBusinessInputs.set(canonicalInput, businessInput(source));
+  return canonicalInput;
+}
+export function businessInput(input: object): Record<string, unknown> {
+  const raw = rawBusinessInputs.get(input);
+  if (raw) return raw;
   const transport = new Set([
     'commandId',
     'issuedAt',
@@ -63,9 +94,22 @@ export function businessInput(input: object) {
   ]);
   return Object.fromEntries(
     Object.entries(input).filter(([key]) => !transport.has(key)),
-  ) as Record<string, unknown>;
+  );
 }
 const SAFE_CODES = new Set([
+  'VALIDATION_ERROR',
+  'COMMENT_TEXT_TOO_LONG',
+  'LIKES_INVALID_LIMIT',
+  'BOARD_PASSWORD_TOO_LONG',
+  'USERNAME_EMPTY',
+  'AUTH_IDENTITY_INVALID',
+  'ORIGIN_FORBIDDEN',
+  'GUESTS_FORBIDDEN',
+  'AVATAR_NO_FILE',
+  'AVATAR_TOO_LARGE',
+  'AVATAR_INVALID_IMAGE',
+  'AVATAR_DIMENSIONS',
+  'AVATAR_UPLOAD_ABORTED',
   'AUTH_UNAUTHORIZED',
   'AUTH_UNAVAILABLE',
   'SESSION_CHANGED',
@@ -74,6 +118,9 @@ const SAFE_CODES = new Set([
   'BOARD_NOT_FOUND',
   'BOARD_JOIN_FORBIDDEN',
   'BOARD_NOT_JOINED',
+  'BOARD_CONNECTION_REPLACED',
+  'BOARD_CONNECTION_EXPIRED',
+  'BOARD_CAPACITY',
   'BOARD_INVALID_PASSWORD',
   'BOARD_EMPTY_NAME',
   'BOARD_TOO_LESS_COLUMNS',
@@ -118,6 +165,9 @@ const SAFE_CODES = new Set([
   'COMMIT_UNKNOWN',
   'SERVER_ERROR',
 ]);
+export function isPublicErrorCode(code: string) {
+  return SAFE_CODES.has(code);
+}
 export function commandError(error: unknown, commandId?: string) {
   const failure = error as
     | { message?: unknown; commitUnknown?: unknown; retryAfterMs?: number }
@@ -129,16 +179,86 @@ export function commandError(error: unknown, commandId?: string) {
     : SAFE_CODES.has(raw)
       ? raw
       : 'SERVER_ERROR';
+  const correlationId = randomUUID();
+  if (code === 'SERVER_ERROR') {
+    const sqlstate = (error as { code?: unknown } | null)?.code;
+    console.error('[api]', {
+      correlationId,
+      code,
+      errorClass:
+        error instanceof TypeError
+          ? 'TypeError'
+          : error instanceof Error
+            ? 'Error'
+            : 'Unknown',
+      ...(typeof sqlstate === 'string' && /^[0-9A-Z]{5}$/.test(sqlstate)
+        ? { sqlstate }
+        : {}),
+    });
+  }
   return {
     ok: false as const,
+    correlationId,
+    ...(error instanceof InputError ? { details: error.details } : {}),
     status: failure?.commitUnknown ? 'unknown' : 'rejected',
-    commandId,
+    commandId:
+      typeof commandId === 'string' && COMMAND_ID.test(commandId)
+        ? commandId
+        : undefined,
     code,
     message: code,
     retryable: !!failure?.commitUnknown,
     serverTime: Date.now(),
+    ...(code === 'BOARD_CAPACITY' && error instanceof BoardCapacityError
+      ? { capacityScope: error.capacityScope }
+      : {}),
     ...(typeof failure?.retryAfterMs === 'number'
       ? { retryAfterMs: failure.retryAfterMs }
       : {}),
   };
+}
+
+export function errorStatus(code: string): number {
+  if (code === 'SERVER_ERROR') return 500;
+  if (['AUTH_UNAVAILABLE', 'COMMIT_UNKNOWN'].includes(code)) return 503;
+  if (['RATE_LIMITED', 'COMMAND_CAPACITY', 'BOARD_CAPACITY'].includes(code))
+    return 429;
+  if (['AUTH_UNAUTHORIZED', 'AUTH_IDENTITY_INVALID'].includes(code)) return 401;
+  if (['BOARD_NOT_FOUND', 'CARD_NOT_FOUND', 'COMMENT_NOT_FOUND'].includes(code))
+    return 404;
+  if (code === 'AVATAR_TOO_LARGE') return 413;
+  if (
+    code.endsWith('_FORBIDDEN') ||
+    [
+      'ACCESS_DENIED',
+      'BOARD_INVALID_PASSWORD',
+      'ROLE_OWNER_IMMUTABLE',
+      'ROLE_SET_MODERATOR_DENIED',
+      'GUESTS_FORBIDDEN',
+    ].includes(code)
+  )
+    return 403;
+  if (
+    [
+      'SESSION_CHANGED',
+      'BOARD_NOT_JOINED',
+      'BOARD_CONNECTION_REPLACED',
+      'BOARD_CONNECTION_EXPIRED',
+      'ACTION_NOT_ALLOWED_IN_PHASE',
+      'CARD_EDIT_LOCKED',
+      'CARD_EDIT_EXPIRED',
+      'CARD_EDIT_ALREADY_ACTIVE',
+      'COMMENT_CHILD_CARD',
+      'LIKE_CHILD_CARD',
+      'LIKE_LIMIT_REACHED',
+      'PHASE_BOARD_CLOSED',
+      'PHASE_INVALID_TRANSITION',
+      'PHASE_INVALID_TARGET',
+      'COMMAND_EXPIRED',
+      'COMMAND_ID_REUSED',
+      'COMMAND_BUSY',
+    ].includes(code)
+  )
+    return 409;
+  return 400;
 }

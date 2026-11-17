@@ -5,8 +5,9 @@ import Avatar from './Avatar.vue';
 import Dropdown from './Dropdown.vue';
 import { confirmAction } from '../lib/confirmation';
 import { t } from '../lib/i18n';
-import { session } from '../lib/session';
+import { session, report } from '../lib/session';
 import { boardCommandApplied } from '../lib/board-command';
+import { INPUT_LIMITS, validateText } from '../lib/input-validation';
 const props = defineProps({ card: Object, board: Object, nested: Boolean });
 const { state, can, command, busy } = props.board;
 const { activeEdit, savingEdit } = props.board;
@@ -117,6 +118,16 @@ watch(commentText, (value) =>
 );
 async function addComment() {
   const submitted = commentText.value;
+  const invalid = validateText(submitted, {
+    field: 'text',
+    max: INPUT_LIMITS.commentText,
+    emptyCode: 'COMMENT_EMPTY_TEXT',
+    longCode: 'COMMENT_TEXT_TOO_LONG',
+  });
+  if (invalid) {
+    report(invalid);
+    return;
+  }
   const text = submitted.trim();
   if (
     text &&
@@ -224,7 +235,7 @@ async function group(id) {
           ref="editInput"
           v-model="activeEdit.text"
           :aria-label="t('app.editCard')"
-          maxlength="8000"
+          :maxlength="INPUT_LIMITS.cardText"
           required
           rows="4"
           :disabled="savingEdit"
@@ -509,7 +520,7 @@ async function group(id) {
                 v-model="commentText"
                 :placeholder="t('ui.placeholders.newComment')"
                 :aria-label="t('ui.placeholders.newComment')"
-                maxlength="4000"
+                :maxlength="INPUT_LIMITS.commentText"
                 required
               /><button
                 class="icon-button"
