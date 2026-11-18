@@ -155,6 +155,39 @@ export class CardsRepository {
     return rows[0];
   }
 
+  async consolidateFamilyLikes(
+    boardId: string,
+    rootId: string,
+    client: PoolClient,
+  ) {
+    // The caller owns session, board and ordered family locks. Separate
+    // statements ensure the final read sees both insertion and deletion.
+    await client.query(
+      `INSERT INTO card_likes(card_id,author_id,created_at)
+       SELECT $2,l.author_id,min(l.created_at)
+       FROM card_likes l JOIN column_cards c ON c.id=l.card_id
+       JOIN board_columns col ON col.id=c.column_id
+       WHERE col.board_id=$1 AND c.parent_id=$2
+       GROUP BY l.author_id ON CONFLICT(card_id,author_id) DO NOTHING`,
+      [boardId, rootId],
+    );
+    await client.query(
+      `DELETE FROM card_likes l USING column_cards c,board_columns col
+       WHERE l.card_id=c.id AND c.column_id=col.id
+         AND col.board_id=$1 AND c.parent_id=$2`,
+      [boardId, rootId],
+    );
+  }
+
+  async getFamilyCards(boardId: string, rootId: string, client: PoolClient) {
+    return (
+      await client.query<CardDetailsRow>(
+        `${CARD_DETAILS_SQL} WHERE col.board_id=$1 AND (c.id=$2 OR c.parent_id=$2) ORDER BY c.id`,
+        [boardId, rootId],
+      )
+    ).rows;
+  }
+
   async setLike(
     user: AuthUser,
     cardId: string,

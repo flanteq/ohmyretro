@@ -1,0 +1,139 @@
+import { boardTime } from './board-command';
+
+export const ACTION_ITEM_STATUSES = [
+  'open',
+  'in_progress',
+  'done',
+  'cancelled',
+];
+export const actionItemActive = (item) =>
+  ['open', 'in_progress'].includes(item.status);
+export const actionItemMatchesFilter = (item, filter, todayUtc) =>
+  filter === 'overdue'
+    ? actionItemOverdue(item, todayUtc)
+    : filter === 'unfinished'
+      ? actionItemActive(item)
+      : true;
+export const sourceActionItems = (items, cardId) =>
+  items.filter((item) => item.sourceCardId === cardId);
+export const actionItemCounts = (items = []) => ({
+  done: items.filter((item) => item.status === 'done').length,
+  total: items.filter((item) => item.status !== 'cancelled').length,
+});
+export const actionItemSummaryCounts = (board) => {
+  const done = Number(board.actionItemsDone) || 0;
+  return { done, total: done + (Number(board.actionItemsOpen) || 0) };
+};
+export const actionItemRatio = (items) => {
+  const { done, total } = actionItemCounts(items);
+  return `${done}/${total}`;
+};
+export function actionItemToday(todayUtc, now = boardTime()) {
+  const observed = new Date(now).toISOString().slice(0, 10);
+  return validCalendarDate(todayUtc) && todayUtc > observed
+    ? todayUtc
+    : observed;
+}
+export function actionItemDueDateError(form, initial, todayUtc) {
+  return form.dueDate &&
+    form.dueDate !== initial?.dueDate &&
+    form.dueDate < todayUtc
+    ? 'dateInPast'
+    : '';
+}
+export const isUuid = (value) =>
+  typeof value === 'string' &&
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value);
+export function validCalendarDate(value) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  if (value.startsWith('0000-')) return false;
+  const date = new Date(`${value}T00:00:00Z`);
+  return (
+    !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === value
+  );
+}
+export function formatActionDate(value, locale) {
+  if (!value || !validCalendarDate(value)) return '';
+  return new Intl.DateTimeFormat(locale, {
+    dateStyle: 'medium',
+    timeZone: 'UTC',
+  }).format(new Date(`${value}T00:00:00Z`));
+}
+export const actionItemOverdue = (item, now = boardTime()) =>
+  Boolean(
+    item.dueDate &&
+    actionItemActive(item) &&
+    item.dueDate <
+      (typeof now === 'string'
+        ? now
+        : new Date(now).toISOString().slice(0, 10)),
+  );
+export function actionItemForm(item) {
+  return {
+    title: item?.title || '',
+    description: item?.description || '',
+    assigneeId: item?.assigneeId || '',
+    dueDate: item?.dueDate || '',
+  };
+}
+export function actionItemFormError(form, { initial, todayUtc } = {}) {
+  if (!form.title.trim()) return 'titleRequired';
+  if ([...form.title.trim()].length > 200) return 'titleLong';
+  if ([...form.description].length > 8000) return 'descriptionLong';
+  if (form.title.includes('\0') || form.description.includes('\0'))
+    return 'invalidText';
+  if (form.dueDate && !validCalendarDate(form.dueDate)) return 'invalidDate';
+  if (todayUtc) return actionItemDueDateError(form, initial, todayUtc);
+  return '';
+}
+export const actionItemPayload = (form) => ({
+  title: form.title.trim(),
+  description: form.description,
+  assigneeId: form.assigneeId || null,
+  dueDate: form.dueDate || null,
+});
+export function actionItemPatch(form, initial) {
+  const current = actionItemPayload(form),
+    before = actionItemPayload(initial);
+  return Object.fromEntries(
+    Object.entries(current).filter(([key, value]) => value !== before[key]),
+  );
+}
+// The draft's version belongs to the form's original values, never to a newer
+// read used to refresh capabilities. Only explicit reconciliation changes it.
+export const actionItemDraftConflicts = (baseVersion, item) =>
+  Boolean(baseVersion && item && baseVersion !== item.version);
+export function actionItemUpdateIntent(
+  id,
+  baseVersion,
+  form,
+  initial,
+  uncertain,
+) {
+  return (
+    uncertain || {
+      operation: 'action-item:update',
+      payload: {
+        actionItemId: id,
+        expectedVersion: baseVersion,
+        patch: actionItemPatch(form, initial),
+      },
+    }
+  );
+}
+export function reapplyActionItemDraft(form, initial, item, uncertain) {
+  if (uncertain) return null;
+  const latest = actionItemForm(item);
+  return {
+    baseVersion: item.version,
+    initial: latest,
+    form: actionItemForm({ ...item, ...actionItemPatch(form, initial) }),
+  };
+}
+export function assigneeLabel(assignee, people = []) {
+  if (!assignee) return '';
+  const same = people.filter((person) => person?.name === assignee.name);
+  return new Set(same.map((person) => person.id)).size > 1
+    ? `${assignee.name} · ${assignee.discriminator || assignee.id}`
+    : assignee.name;
+}

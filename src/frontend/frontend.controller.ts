@@ -78,7 +78,7 @@ export class FrontendController {
     return res.sendFile(join(process.cwd(), 'client-dist', 'icon.png'));
   }
 
-  @Get(['/', '/myboards', '/profile', '/board/:id'])
+  @Get(['/', '/myboards', '/my-action-items', '/profile', '/board/:id'])
   shell(@Res() res: Response) {
     res.setHeader('Cache-Control', 'no-cache');
     return res.sendFile(join(process.cwd(), 'client-dist', 'index.html'));

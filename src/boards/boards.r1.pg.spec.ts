@@ -578,13 +578,27 @@ r1Describe('R1 PostgreSQL operations and constraints', () => {
     );
   });
 
-  it('authorizes even a same-parent grouping no-op against current phase and role', async () => {
+  it('allows leader same-parent no-op in closed while denying an unrelated participant', async () => {
     const { parent, child } = await tree();
     await f.boards.changePhase(board.id, 'closed');
-    await expect(group(child.id, parent.id)).rejects.toThrow(
-      'ACTION_NOT_ALLOWED_IN_PHASE',
-    );
-    expect(f.events).toEqual([]);
+    await expect(group(child.id, parent.id)).resolves.toMatchObject({
+      ok: true,
+    });
+    const participant = await f.user(),
+      actor = f.socket(participant, board.id);
+    await expect(
+      f.gateway.handleGroupCard(
+        {
+          boardId: board.id,
+          cardId: child.id,
+          toCard: parent.id,
+          fromColumn: board.columns[0],
+          toColumn: board.columns[0],
+        },
+        actor,
+      ),
+    ).rejects.toThrow('CARD_MOVE_FORBIDDEN');
+    expect(f.events.some((e) => e.event === 'event:card:group')).toBe(false);
   });
 
   it('locks the subject before the own-author check until the permitted save commits', async () => {

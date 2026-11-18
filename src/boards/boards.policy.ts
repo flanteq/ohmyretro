@@ -17,6 +17,11 @@ export type BoardAction =
   | 'card:delete'
   | 'card:like'
   | 'card:move'
+  | 'card:group'
+  | 'card:ungroup'
+  | 'card:move:own'
+  | 'card:group:own'
+  | 'card:ungroup:own'
   | 'comment:create'
   | 'comment:delete:own'
   | 'comment:delete';
@@ -37,6 +42,9 @@ export const PHASE_TRANSITIONS: Record<RetroPhase, RetroPhase[]> = {
 };
 
 export const GLOBAL_POLICY: Partial<Record<BoardAction, BoardRole[]>> = {
+  'card:move': ['owner', 'moderator'],
+  'card:group': ['owner', 'moderator'],
+  'card:ungroup': ['owner', 'moderator'],
   'board:delete': ['owner'],
   'board:manage': ['owner', 'moderator'],
   'board:manage:icebreaker': ['owner', 'moderator'],
@@ -55,6 +63,8 @@ export const BOARD_POLICY: Partial<Record<BoardRole, BoardAction[]>> = {
     'card:delete',
     'card:like',
     'card:move',
+    'card:group',
+    'card:ungroup',
     'comment:create',
     'comment:delete',
   ],
@@ -65,6 +75,8 @@ export const BOARD_POLICY: Partial<Record<BoardRole, BoardAction[]>> = {
     'card:delete',
     'card:like',
     'card:move',
+    'card:group',
+    'card:ungroup',
     'comment:create',
     'comment:delete',
   ],
@@ -73,7 +85,9 @@ export const BOARD_POLICY: Partial<Record<BoardRole, BoardAction[]>> = {
     'card:create',
     'card:delete:own',
     'card:like',
-    'card:move',
+    'card:move:own',
+    'card:group:own',
+    'card:ungroup:own',
     'comment:create',
     'comment:delete:own',
   ],
@@ -92,7 +106,12 @@ export const PHASE_POLICY: Record<
     'card:create': ['owner', 'moderator', 'participant'],
     'card:delete': ['owner', 'moderator'],
     'card:delete:own': ['participant'],
-    'card:move': ['owner', 'moderator', 'participant'],
+    'card:move': ['owner', 'moderator'],
+    'card:move:own': ['participant'],
+    'card:group': ['owner', 'moderator'],
+    'card:group:own': ['participant'],
+    'card:ungroup': ['owner', 'moderator'],
+    'card:ungroup:own': ['participant'],
     'comment:create': ['owner', 'moderator', 'participant'],
     'comment:delete': ['owner', 'moderator'],
     'comment:delete:own': ['participant'],
@@ -106,6 +125,8 @@ export const PHASE_POLICY: Record<
     'comment:delete:own': ['participant'],
   },
   discussion: {
+    'card:group': ['owner', 'moderator'],
+    'card:ungroup': ['owner', 'moderator'],
     'card:edit': ['owner', 'moderator'],
     'card:edit:own': ['participant'],
     'board:manage:timer': ['owner', 'moderator'],
@@ -134,6 +155,11 @@ export const ACTION_ERROR_CODES: Record<BoardAction, string> = {
   'card:delete:own': 'CARD_DELETE_FORBIDDEN',
   'card:like': 'CARD_LIKE_FORBIDDEN',
   'card:move': 'CARD_MOVE_FORBIDDEN',
+  'card:move:own': 'CARD_MOVE_FORBIDDEN',
+  'card:group': 'CARD_MOVE_FORBIDDEN',
+  'card:group:own': 'CARD_MOVE_FORBIDDEN',
+  'card:ungroup': 'CARD_MOVE_FORBIDDEN',
+  'card:ungroup:own': 'CARD_MOVE_FORBIDDEN',
   'comment:create': 'COMMENT_CREATE_FORBIDDEN',
   'comment:delete': 'COMMENT_DELETE_FORBIDDEN',
   'comment:delete:own': 'COMMENT_DELETE_FORBIDDEN',

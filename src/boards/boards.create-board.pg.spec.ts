@@ -137,6 +137,9 @@ postgresDescribe('CreateBoard with isolated PostgreSQL', () => {
       '008_avatar_metadata.sql',
       '009_board_admissions.sql',
       '010_board_participation.sql',
+      '011_action_items.sql',
+      '012_board_member_qualification.sql',
+      '013_action_item_cancellation.sql',
     ]) {
       await pool.query(
         readFileSync(join(__dirname, '../../migrations', migration), 'utf8'),

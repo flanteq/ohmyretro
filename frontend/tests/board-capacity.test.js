@@ -159,3 +159,27 @@ it('retains old snapshot only as stale when the next successful list omits capac
     stale: true,
   });
 });
+it('invalidates old inflight reads without letting their finally erase a fresh shared request or metrics', async () => {
+  const old = deferred(),
+    fresh = deferred();
+  const request = vi
+    .fn()
+    .mockReturnValueOnce(old.promise)
+    .mockReturnValueOnce(fresh.promise);
+  const value = setup(request);
+  const first = value.read('/my');
+  await Promise.resolve();
+  value.invalidateReads();
+  const second = value.read('/my');
+  await Promise.resolve();
+  old.resolve({ columns: ['old private board'], capacity: snapshot(9999, 30) });
+  await first;
+  expect(value.read('/my')).toBe(second);
+  expect(value.state.snapshot).toBeNull();
+  expect(value.state.loading).toBe(true);
+  fresh.resolve({ columns: ['fresh board'], capacity: snapshot(2000, 10) });
+  await second;
+  expect(request).toHaveBeenCalledTimes(2);
+  expect(value.state.snapshot).toEqual(snapshot(2000, 10));
+  expect(value.state.loading).toBe(false);
+});

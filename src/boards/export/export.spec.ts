@@ -61,20 +61,53 @@ function cardWith(text: string): ReportCard {
 function reportWith(text: string): BoardReport {
   return { ...report, columns: [{ name: 'Column', cards: [cardWith(text)] }] };
 }
-function tableRows(value: string) {
-  return value.split('\n').filter((line) => line.startsWith('|'));
-}
 function literalText(value: string) {
   return value
-    .replace(/<br>/g, '\n')
-    .replace(/&#(\d+);/g, (_match: string, code: string) =>
-      String.fromCodePoint(Number(code)),
-    )
-    .replace(/&lt;/g, '<')
-    .replace(/&gt;/g, '>')
-    .replace(/&amp;/g, '&');
+    .replace(/\\(.)/gu, '$1')
+    .replace(/&#32;/g, ' ')
+    .replace(/&#9;/g, '\t')
+    .replace(/ {2}\n/g, '\n');
 }
 describe('R6 safe complete report contracts', () => {
+  it('renders independent action items after columns with explicit assignee when idea authors are off', () => {
+    const value: BoardReport = {
+      ...report,
+      actionItems: [
+        {
+          title: 'Manual <img>',
+          description: 'Line one\nLine two **unsafe**',
+          status: 'in_progress',
+          assignee: 'Исполнитель',
+          dueDate: '2026-11-18',
+        },
+        {
+          title: 'Detached',
+          description: '',
+          status: 'cancelled',
+          assignee: null,
+          dueDate: null,
+        },
+      ],
+    };
+    const result = renderMarkdown(value, {
+      ...markdownOptions,
+      includeAuthors: false,
+    }).toString('utf8');
+    expect(result.indexOf('## Решения')).toBeGreaterThan(
+      result.indexOf('## Колонка'),
+    );
+    expect(result).toContain(String.raw`### 1. Manual \<img\>`);
+    expect(result).toContain('Ответственный: Исполнитель');
+    expect(result).toContain('Статус: В работе');
+    expect(result).toContain('Срок: 2026-11-18');
+    expect(result).not.toContain('Автор карточки');
+    expect(result).not.toMatch(/^\|/m);
+    expect(
+      renderMarkdown(value, { ...markdownOptions, locale: 'en' }).toString(
+        'utf8',
+      ),
+    ).toContain('Status: In progress');
+  });
   it('defaults authors and locale and rejects unsupported/ambiguous options', () => {
     expect(exportOptions({ format: 'pdf' })).toEqual({
       format: 'pdf',
@@ -98,15 +131,13 @@ describe('R6 safe complete report contracts', () => {
     ])
       expect(() => exportOptions(value)).toThrow('VALIDATION_ERROR');
   });
-  it('renders one GFM table with complete groups, comments, authors and metadata', () => {
+  it('renders column sections with complete groups, comments, authors and metadata', () => {
     const text = markdown();
-    const rows = tableRows(text);
-    expect(rows).toHaveLength(3);
-    expect(rows[0]).toBe('| Пустая | Колонка |');
-    expect(rows[1]).toBe('| --- | --- |');
-    expect(rows[2]).toContain('| — | **Карточка 2.1**<br>');
-    expect(rows[2]).toContain('**Дочерняя карточка 2.1.1**');
-    expect(rows[2].match(/\*\*Комментарии\*\*/g)).toHaveLength(2);
+    expect(text).toContain('## Пустая\n\nНет карточек');
+    expect(text).toContain('## Колонка\n\n### Карточка 2.1');
+    expect(text).toContain('#### Дочерняя карточка 2.1.1');
+    expect(text.match(/\*\*Комментарии\*\*/g)).toHaveLength(2);
+    expect(text).toContain('> Комментарий');
     const decoded = literalText(text);
     expect(decoded).toContain(report.title);
     expect(decoded).toContain(`Доска создана: ${report.created}`);
@@ -120,14 +151,15 @@ describe('R6 safe complete report contracts', () => {
       expect(decoded).toContain(`Автор: ${item.author}`);
       expect(decoded).toContain(`Голоса: ${item.votes}`);
       for (const comment of item.comments) {
-        expect(decoded).toContain(comment.text);
+        expect(decoded).toContain(comment.text.split('\n').join('\n> '));
         expect(decoded).toContain(`Автор: ${comment.author}`);
       }
     }
-    expect(text).not.toContain('`');
-    expect(text).not.toMatch(/<\/?(?:script|img|a|code|pre)\b/i);
+    expect(text).not.toContain('<br>');
+    expect(text).not.toMatch(/^\|/m);
+    expect(text).not.toMatch(/(?<!\\)<\/?(?:script|img|a|code|pre)\b/i);
   });
-  it('keeps column order and aligns unequal top-level card counts without extra child rows', () => {
+  it('keeps column and card order, including empty columns and nested children', () => {
     const text = markdown({
       ...report,
       columns: [
@@ -136,26 +168,15 @@ describe('R6 safe complete report contracts', () => {
         report.columns[0],
       ],
     });
-    const rows = tableRows(text);
-    expect(rows).toHaveLength(4);
-    expect(rows[0]).toBe('| Second &#124; &lt;br&gt; | Колонка | Пустая |');
-    for (const row of rows) expect(row.split('|')).toHaveLength(5);
-    expect(rows[2]).toContain('**Карточка 1.1**<br>A<br>Голоса: 0');
-    expect(rows[3]).toBe('| **Карточка 1.2**<br>B<br>Голоса: 0 | — | — |');
-  });
-  it('retains headers and an empty label row when all columns have no cards', () => {
-    const text = markdown({
-      ...report,
-      columns: [
-        { name: 'A', cards: [] },
-        { name: 'B', cards: [] },
-      ],
-    });
-    expect(tableRows(text)).toEqual([
-      '| A | B |',
-      '| --- | --- |',
-      '| Нет карточек | Нет карточек |',
-    ]);
+    expect(text.indexOf('## Second')).toBeLessThan(text.indexOf('## Колонка'));
+    expect(text.indexOf('## Колонка')).toBeLessThan(text.indexOf('## Пустая'));
+    expect(text.indexOf('### Карточка 1.1')).toBeLessThan(
+      text.indexOf('### Карточка 1.2'),
+    );
+    expect(text).toContain(String.raw`## Second \| \<br\>`);
+    expect(text).toContain('#### Дочерняя карточка 2.1.1');
+    expect(text).toContain('## Пустая\n\nНет карточек');
+    expect(markdown({ ...report, columns: [] })).toContain('Нет карточек');
   });
   it('honors authors OFF for parents, children and comments while retaining authored text', () => {
     const text = renderMarkdown(report, {
@@ -175,57 +196,69 @@ describe('R6 safe complete report contracts', () => {
       ),
     ).toContain('Автор написал имя в тексте');
   });
-  it('escapes table delimiters, HTML, Markdown and extended autolinks as literal text', () => {
+  it('preserves ordinary punctuation and escapes user markup without numeric entities', () => {
+    const prose =
+      'План: исправить баги, проверить! Цена — 100; готово? (Да.) a/b = c + d. https://example.test';
+    const text = markdown(reportWith(prose));
+    expect(text).toContain(prose);
+    expect(text).not.toMatch(/&#\d+;/);
     const hostile =
-      '<img src=x onerror=alert(1)> &amp; \\| `code` **bold** _em_ ~~del~~ [link](javascript:x) ![img](x) <a@b.test> www.example.test https://example.test mail@example.test\r\n| fake | row |\rnext\nlast';
-    const text = markdown(reportWith(hostile));
-    const row = tableRows(text)[2];
-    expect(row.split('|')).toHaveLength(3);
-    expect(text).toContain('&lt;img');
-    expect(literalText(row)).toContain(' &amp; ');
-    expect(text).toContain('&#92;&#124;');
-    expect(text).toContain('&#96;code&#96;');
-    expect(text).toContain('www&#46;example&#46;test');
-    expect(text).toContain('https&#58;&#47;&#47;example&#46;test');
-    expect(text).toContain('mail&#64;example&#46;test');
-    expect(text).not.toContain('`');
-    expect(text).not.toContain('![img]');
-    expect(text).not.toContain('<img');
-    expect(literalText(row)).toContain(hostile.replace(/\r\n?|\n/g, '\n'));
-    expect(text.match(/<[^>]*>/g)?.every((tag) => tag === '<br>')).toBe(true);
+      '<img src=x onerror=alert(1)> &amp; \\| `code` **bold** _em_ ~~del~~ [link](javascript:x) ![img](x) <a@b.test>\r\n| fake | row |\rnext\nlast';
+    const escaped = markdown(reportWith(hostile));
+    expect(escaped).toContain(String.raw`\<img`);
+    expect(escaped).not.toContain('![img]');
+    expect(escaped).toContain(String.raw`\&amp;`);
+    expect(literalText(escaped).replace(/\s+/g, ' ')).toContain(
+      hostile.replace(/\s+/g, ' '),
+    );
   });
-  it('preserves long prose and every symbol of long tokens while adding safe line breaks', () => {
+  it('soft-wraps long prose but preserves continuous identifiers and Unicode intact', () => {
     const prose =
       'Обычные слова остаются вместе и переносятся при отображении. '.repeat(
         300,
       );
     const token = 'Д'.repeat(10017);
     const text = markdown(reportWith(prose + token));
-    expect(text).toContain(prose.replace(/\./g, '&#46;'));
-    expect(text).toContain('Д'.repeat(32) + '<br>' + 'Д'.repeat(32));
-    expect(text).not.toContain('Д'.repeat(33));
-    expect(literalText(text).replace(/\n/g, '')).toContain(prose + token);
+    expect(text).not.toContain('<br>');
+    expect(text.replace(/\n/g, ' ')).toContain(prose + token);
+    expect(text).toContain(token);
     expect(text).not.toContain('…');
+    const withoutToken = text.replace(token, '');
+    expect(
+      Math.max(...withoutToken.split('\n').map((entry) => entry.length)),
+    ).toBeLessThanOrEqual(96);
+    const composed = 'е\u0301'.repeat(65);
+    const family = '👩🏽‍💻'.repeat(65);
+    const unicode = markdown(reportWith(`${composed} ${family}`));
+    expect(unicode).toContain(composed);
+    expect(unicode).toContain(family);
+    expect(unicode).not.toContain('\ufffd');
   });
-  it('breaks only runs above 64 graphemes and keeps composed and ZWJ characters intact', () => {
-    const composed = 'е\u0301';
-    const family = '👩🏽‍💻';
+  it('protects block syntax on original and soft-wrapped lines and preserves indentation', () => {
     const text = markdown(
       reportWith(
-        `${'x'.repeat(64)} ${composed.repeat(64)} ${composed.repeat(65)} ${family.repeat(65)}`,
+        '1. not a list\n- not a list\n---\n===\n    indented\n\twith tab\n' +
+          'a '.repeat(48) +
+          '- soft wrap',
       ),
     );
-    expect(text).toContain('x'.repeat(64));
-    expect(text).toContain(composed.repeat(64) + ' ');
-    expect(text).toContain(
-      composed.repeat(32) + '<br>' + composed.repeat(32) + '<br>' + composed,
-    );
-    expect(text).toContain(
-      family.repeat(32) + '<br>' + family.repeat(32) + '<br>' + family,
-    );
-    expect(literalText(text).replace(/\n/g, '')).toContain(composed.repeat(65));
-    expect(literalText(text).replace(/\n/g, '')).toContain(family.repeat(65));
-    expect(text).not.toContain('\ufffd');
+    expect(text).toContain(String.raw`1\. not a list`);
+    expect(text).toContain(String.raw`\- not a list`);
+    expect(text).toContain(String.raw`\---`);
+    expect(text).toContain(String.raw`\===`);
+    expect(text).toContain('&#32;   indented');
+    expect(text).toContain('&#9;with tab');
+    expect(text).toContain('\n' + String.raw`\- soft wrap`);
+  });
+  it('localizes headings and comment labels in English', () => {
+    const text = renderMarkdown(report, {
+      ...markdownOptions,
+      locale: 'en',
+    }).toString('utf8');
+    expect(text).toContain('### Card 2.1');
+    expect(text).toContain('#### Child card 2.1.1');
+    expect(text).toContain('**Comments**');
+    expect(text).toContain('Votes: 2');
   });
   it('safely names UTF-8 attachments, strips controls and tolerates malformed unicode', () => {
     const header = disposition('../Ретро\r\n"X: bad/\u202e', 'pdf');

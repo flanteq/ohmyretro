@@ -1,4 +1,5 @@
 import { ref, watch } from 'vue';
+import { actionItemMessages, actionItemErrors } from './action-items-i18n';
 import en from '../../../src/i18n/lang/en.json';
 import ru from '../../../src/i18n/lang/ru.json';
 
@@ -455,6 +456,15 @@ const clientErrors = {
 };
 export function t(key) {
   const lang = locale.value;
+  if (key.startsWith('app.actionItems.'))
+    return (
+      key
+        .slice(16)
+        .split('.')
+        .reduce((value, part) => value?.[part], actionItemMessages[lang]) ?? key
+    );
+  if (key.startsWith('errors.') && actionItemErrors[lang]?.[key.slice(7)])
+    return actionItemErrors[lang][key.slice(7)];
   if (key.startsWith('errors.') && clientErrors[lang]?.[key.slice(7)])
     return clientErrors[lang][key.slice(7)];
   if (key.startsWith('app.')) {

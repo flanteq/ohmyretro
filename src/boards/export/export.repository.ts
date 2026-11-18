@@ -11,6 +11,7 @@ import {
   ExportOptions,
   FrozenReport,
   ReportCard,
+  ReportActionItem,
 } from './export.types';
 
 type ExportBoard = Pick<
@@ -100,7 +101,7 @@ export class ExportRepository {
       throw new Error('ACCESS_DENIED');
     const eligible = !!(
       await db.query(
-        'SELECT 1 FROM board_participation WHERE board_id=$1 AND user_id=$2',
+        'SELECT 1 FROM board_members WHERE board_id=$1 AND user_id=$2 AND qualified_at IS NOT NULL',
         [boardId, user.sub],
       )
     ).rowCount;
@@ -142,11 +143,18 @@ export class ExportRepository {
         SELECT (SELECT count(*) FROM cols) AS columns,
           (SELECT count(*) FROM cards) AS cards,
           (SELECT count(*) FROM card_comments c JOIN cards ON cards.id=c.card_id) AS comments,
-          (SELECT count(*) FROM card_likes l JOIN cards ON cards.id=l.card_id) AS votes`,
+          (SELECT count(*) FROM card_likes l JOIN cards ON cards.id=l.card_id) AS votes,
+          (SELECT count(*) FROM action_items WHERE source_board_id=$1) AS "actionItems"`,
           [boardId],
         )
       ).rows[0];
-      for (const key of ['columns', 'cards', 'comments', 'votes'] as const)
+      for (const key of [
+        'columns',
+        'cards',
+        'comments',
+        'votes',
+        'actionItems',
+      ] as const)
         if (BigInt(counts[key]) > BigInt(EXPORT_LIMITS[key]))
           throw new Error('EXPORT_TOO_LARGE');
       // Then bound all consumed text in SQL, including the title and repeated
@@ -159,7 +167,8 @@ export class ExportRepository {
            + octet_length($3::text) + 24
            + COALESCE((SELECT sum(octet_length(name)::bigint) FROM board_columns WHERE board_id=$1),0)
            + COALESCE((SELECT sum(octet_length(c.text)::bigint + octet_length(c.created_at::text) + CASE WHEN $2 THEN COALESCE(octet_length(u.name),0) ELSE 0 END) FROM column_cards c JOIN cols ON cols.id=c.column_id LEFT JOIN users u ON u.id=c.author_id),0)
-           + COALESCE((SELECT sum(octet_length(c.text)::bigint + octet_length(c.created_at::text) + CASE WHEN $2 THEN COALESCE(octet_length(u.name),0) ELSE 0 END) FROM card_comments c JOIN cards ON cards.id=c.card_id LEFT JOIN users u ON u.id=c.author_id),0) AS bytes`,
+           + COALESCE((SELECT sum(octet_length(c.text)::bigint + octet_length(c.created_at::text) + CASE WHEN $2 THEN COALESCE(octet_length(u.name),0) ELSE 0 END) FROM card_comments c JOIN cards ON cards.id=c.card_id LEFT JOIN users u ON u.id=c.author_id),0)
+           + COALESCE((SELECT sum(octet_length(a.title)::bigint+octet_length(a.description)+octet_length(a.status)+COALESCE(octet_length(a.due_date::text),0)+COALESCE(octet_length(u.name),0)) FROM action_items a LEFT JOIN users u ON u.id=a.assignee_id WHERE a.source_board_id=$1),0) AS bytes`,
           [boardId, options.includeAuthors, board.created_at.toISOString()],
         )
       ).rows[0];
@@ -232,7 +241,16 @@ export class ExportRepository {
           created: comment.created,
           ...(comment.author === null ? {} : { author: comment.author }),
         });
+      const actionItems = (
+        await db.query<ReportActionItem>(
+          `SELECT a.title,a.description,a.status,u.name AS assignee,a.due_date::text AS "dueDate" FROM action_items a LEFT JOIN users u ON u.id=a.assignee_id WHERE a.source_board_id=$1 ORDER BY a.created_at,a.id LIMIT $2`,
+          [boardId, EXPORT_LIMITS.actionItems + 1],
+        )
+      ).rows;
+      if (actionItems.length > EXPORT_LIMITS.actionItems)
+        throw new Error('EXPORT_TOO_LARGE');
       const report: BoardReport = {
+        actionItems,
         title,
         created: board.created_at.toISOString(),
         captured: new Date().toISOString(),

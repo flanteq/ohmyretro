@@ -1,0 +1,195 @@
+import { Inject, Injectable } from '@nestjs/common';
+import type { Pool, PoolClient } from 'pg';
+import {
+  ActionItemCore,
+  ActionItemSourceCard,
+  AssigneeLabel,
+  Metadata,
+  PersonalActionItemRow,
+  PersonalActionItemQuery,
+} from './types';
+
+const SELECT = `id,source_board_id AS "boardId",source_card_id AS "sourceCardId",title,description,
+assignee_id AS "assigneeId",due_date::text AS "dueDate",status,version::text,
+to_char(created_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS "createdAt",
+to_char(updated_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS "updatedAt"`;
+export const ACCESSIBLE = `(NULLIF(b.password_hash,'') IS NULL OR EXISTS(SELECT 1 FROM board_members acl WHERE acl.board_id=b.id AND acl.user_id=$1 AND acl.role IS NOT NULL))`;
+@Injectable()
+export class ActionItemsRepository {
+  constructor(@Inject('PG_POOL') private readonly pool: Pool) {}
+  async todayUtc(db: PoolClient) {
+    return (
+      await db.query<{ today: string }>(
+        "SELECT (clock_timestamp() AT TIME ZONE 'UTC')::date::text AS today",
+      )
+    ).rows[0].today;
+  }
+  async list(boardId: string, db?: PoolClient) {
+    const budget = await this.counts(boardId, db);
+    if (budget.total > 200 || BigInt(budget.bytes) > 524288n)
+      throw new Error('ACTION_ITEM_LIMIT');
+    return (
+      await (db ?? this.pool).query<ActionItemCore>(
+        `SELECT ${SELECT} FROM action_items WHERE source_board_id=$1 ORDER BY created_at,id`,
+        [boardId],
+      )
+    ).rows;
+  }
+  async get(boardId: string, id: string, db: PoolClient) {
+    return (
+      (
+        await db.query<ActionItemCore>(
+          `SELECT ${SELECT} FROM action_items WHERE source_board_id=$1 AND id=$2`,
+          [boardId, id],
+        )
+      ).rows[0] ?? null
+    );
+  }
+  async sourceCard(item: ActionItemCore, db: PoolClient) {
+    if (!item.sourceCardId) return null;
+    return (
+      (
+        await db.query<ActionItemSourceCard>(
+          `SELECT c.id,c.text FROM column_cards c
+           JOIN board_columns col ON col.id=c.column_id
+           WHERE c.id=$1 AND col.board_id=$2`,
+          [item.sourceCardId, item.boardId],
+        )
+      ).rows[0] ?? null
+    );
+  }
+  async labels(ids: string[], db: PoolClient) {
+    return (
+      await db.query<AssigneeLabel>(
+        'SELECT id,name,id::text AS discriminator FROM users WHERE id=ANY($1::uuid[])',
+        [ids],
+      )
+    ).rows;
+  }
+  async candidates(boardId: string, db: PoolClient) {
+    return (
+      await db.query<AssigneeLabel>(
+        `WITH known AS (SELECT user_id FROM board_admissions WHERE board_id=$1 UNION SELECT user_id FROM board_members WHERE board_id=$1 AND role IS NOT NULL)
+      SELECT u.id,u.name,u.id::text AS discriminator FROM known k JOIN users u ON u.id=k.user_id JOIN boards b ON b.id=$1
+      WHERE NULLIF(b.password_hash,'') IS NULL OR EXISTS(SELECT 1 FROM board_members m WHERE m.board_id=b.id AND m.user_id=u.id AND m.role IS NOT NULL) ORDER BY u.name,u.id`,
+        [boardId],
+      )
+    ).rows;
+  }
+  async counts(boardId: string, db?: PoolClient) {
+    return (
+      await (db ?? this.pool).query<{
+        total: number;
+        open: number;
+        done: number;
+        bytes: string;
+      }>(
+        `SELECT count(*)::int AS total,count(*) FILTER(WHERE status IN ('open','in_progress'))::int AS open,count(*) FILTER(WHERE status='done')::int AS done,COALESCE(sum(octet_length(title)::bigint+octet_length(description)),0)::text AS bytes FROM action_items WHERE source_board_id=$1`,
+        [boardId],
+      )
+    ).rows[0];
+  }
+  async create(
+    boardId: string,
+    sourceCardId: string | null,
+    fields: Metadata,
+    db: PoolClient,
+  ) {
+    const { rows } = await db.query<ActionItemCore>(
+      `INSERT INTO action_items(source_board_id,source_card_id,title,description,assignee_id,due_date) VALUES($1,$2,$3,$4,$5,$6) RETURNING ${SELECT}`,
+      [
+        boardId,
+        sourceCardId,
+        fields.title,
+        fields.description,
+        fields.assigneeId,
+        fields.dueDate,
+      ],
+    );
+    return rows[0];
+  }
+  async update(
+    item: ActionItemCore,
+    fields: Metadata & { status: string },
+    db: PoolClient,
+  ) {
+    return (
+      await db.query<ActionItemCore>(
+        `UPDATE action_items SET title=$3,description=$4,assignee_id=$5,due_date=$6,
+         cancelled_at=CASE WHEN $7='cancelled' THEN CASE WHEN status='cancelled' THEN cancelled_at ELSE clock_timestamp() END ELSE NULL END,
+         status=$7,version=version+1,updated_at=clock_timestamp() WHERE source_board_id=$1 AND id=$2 RETURNING ${SELECT}`,
+        [
+          item.boardId,
+          item.id,
+          fields.title,
+          fields.description,
+          fields.assigneeId,
+          fields.dueDate,
+          fields.status,
+        ],
+      )
+    ).rows[0];
+  }
+  async delete(boardId: string, id: string, db: PoolClient) {
+    await db.query(
+      'DELETE FROM action_items WHERE source_board_id=$1 AND id=$2',
+      [boardId, id],
+    );
+  }
+  async expiredCancelled() {
+    return (
+      await this.pool.query<{ id: string; boardId: string }>(
+        `SELECT id,source_board_id AS "boardId" FROM action_items
+       WHERE status='cancelled' AND cancelled_at<=clock_timestamp()-interval '168 hours'
+       ORDER BY cancelled_at,source_board_id,id LIMIT 100`,
+      )
+    ).rows;
+  }
+  async purgeCancelled(boardId: string, ids: string[], db: PoolClient) {
+    return (
+      await db.query<{ id: string; boardId: string }>(
+        `DELETE FROM action_items WHERE source_board_id=$1 AND id=ANY($2::uuid[])
+       AND status='cancelled' AND cancelled_at<=clock_timestamp()-interval '168 hours'
+       RETURNING id,source_board_id AS "boardId"`,
+        [boardId, ids],
+      )
+    ).rows;
+  }
+  async detach(boardId: string, cardId: string, db: PoolClient) {
+    return (
+      await db.query<ActionItemCore>(
+        `UPDATE action_items SET source_card_id=NULL,version=version+1,updated_at=clock_timestamp() WHERE source_board_id=$1 AND source_card_id=$2 RETURNING ${SELECT}`,
+        [boardId, cardId],
+      )
+    ).rows;
+  }
+  async personal(sub: string, query: PersonalActionItemQuery, db: PoolClient) {
+    // One SQL snapshot owns ACL, totals, normalized page and rows.
+    const order = (alias: string) =>
+      `${alias}.overdue DESC,${query.sort === 'deadline' ? `${alias}.due_date ASC NULLS LAST,` : ''}${alias}.board_created_at DESC,${alias}.source_board_id DESC,${alias}.created_at DESC,${alias}.id DESC`;
+    return (
+      await db.query<{
+        total: number;
+        page: number;
+        pages: number;
+        items: PersonalActionItemRow[];
+        today_utc: string;
+      }>(
+        `WITH utc AS MATERIALIZED (SELECT (statement_timestamp() AT TIME ZONE 'UTC')::date AS today),
+      visible AS MATERIALIZED (
+      SELECT a.*,a.version::text AS wire_version,b.name AS board_name,b.phase AS board_phase,b.is_guest,b.password_hash,
+      to_char(b.created_at,'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS board_created_at,
+      COALESCE(a.status IN ('open','in_progress') AND a.due_date<utc.today,false) AS overdue,
+      COALESCE((SELECT role::text FROM board_members m WHERE m.board_id=b.id AND m.user_id=$1),'participant') AS viewer_role,
+      u.name AS assignee_name FROM action_items a JOIN boards b ON b.id=a.source_board_id LEFT JOIN users u ON u.id=a.assignee_id CROSS JOIN utc
+      WHERE a.assignee_id=$1 AND ${ACCESSIBLE}
+        AND ($3='all' OR ($3='unfinished' AND a.status IN ('open','in_progress')) OR ($3='overdue' AND a.status IN ('open','in_progress') AND a.due_date<utc.today))),
+      paging AS (SELECT count(*)::int AS total,GREATEST(1,ceil(count(*)/20.0)::int) AS pages FROM visible),
+      p AS (SELECT *,LEAST($2::int,pages) AS page FROM paging)
+      SELECT p.*,(SELECT today::text FROM utc) AS today_utc,
+      COALESCE((SELECT json_agg(r ORDER BY ${order('r')}) FROM (SELECT * FROM visible v ORDER BY ${order('v')} LIMIT 20 OFFSET ((SELECT page FROM p)-1)*20) r),'[]'::json) AS items FROM p`,
+        [sub, query.page, query.filter],
+      )
+    ).rows[0];
+  }
+}

@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { dropTarget, cardAtPoint } from '../src/lib/useCardDrag';
+import {
+  dropTarget,
+  cardAtPoint,
+  canDropCard,
+  canPlaceCard,
+  cardDropPermission,
+} from '../src/lib/useCardDrag';
 import { columnColor } from '../../src/columns/column-colors';
 
 const cards = [
@@ -68,4 +74,52 @@ it('rejects both a locked drag source and a locked grouping target', () => {
   const locked = (id) => ['a', 'b'].includes(id);
   expect(dropTarget(cards, 'a', 'two', null, locked)).toBeNull();
   expect(dropTarget(cards, 'child', 'one', 'a', locked)).toBeNull();
+});
+
+describe('placement permissions', () => {
+  const [root, target, child] = cards;
+  const group = { kind: 'card', cardId: target.id, columnId: target.column };
+  const sameColumn = { kind: 'column', columnId: child.column };
+  const otherColumn = { kind: 'column', columnId: root.column };
+  const allowed =
+    (...actions) =>
+    (action) =>
+      actions.includes(action);
+
+  it('classifies actual detach separately from normal move using current source placement', () => {
+    expect(cardDropPermission(root, group)).toBe('card:group');
+    expect(cardDropPermission(child, sameColumn)).toBe('card:ungroup');
+    expect(cardDropPermission(child, otherColumn)).toBe('card:move');
+    expect(cardDropPermission(target, sameColumn)).toBe('card:move');
+    expect(cardDropPermission(null, sameColumn)).toBeNull();
+    expect(cardDropPermission(child, null)).toBeNull();
+  });
+
+  it('checks group-only capabilities without granting normal move', () => {
+    const discussion = allowed('card:group', 'card:ungroup');
+    expect(canPlaceCard(discussion, root)).toBe(true);
+    expect(canDropCard(discussion, root, group)).toBe(true);
+    expect(canDropCard(discussion, child, sameColumn)).toBe(true);
+    expect(canDropCard(discussion, root, sameColumn)).toBe(false);
+    expect(canDropCard(discussion, target, sameColumn)).toBe(false);
+    expect(canDropCard(discussion, child, otherColumn)).toBe(false);
+  });
+
+  it('rechecks individual current permissions, rather than treating a grab as permission for every drop', () => {
+    expect(canPlaceCard(allowed('card:move'), root)).toBe(true);
+    expect(canDropCard(allowed('card:move'), root, group)).toBe(false);
+    expect(canDropCard(allowed('card:group'), child, sameColumn)).toBe(false);
+    expect(canDropCard(allowed('card:ungroup'), child, sameColumn)).toBe(true);
+    expect(canDropCard(allowed('card:move'), child, otherColumn)).toBe(true);
+    expect(canPlaceCard(allowed(), root)).toBe(false);
+    expect(canDropCard(allowed(), root, group)).toBe(false);
+    // The source became a standalone root while a drag was pending.
+    expect(
+      canDropCard(
+        allowed('card:ungroup'),
+        { ...child, parent: null },
+        sameColumn,
+      ),
+    ).toBe(false);
+  });
 });

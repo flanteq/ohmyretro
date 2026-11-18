@@ -14,6 +14,8 @@ import { AuthUser } from '../auth/auth.context';
 import { RetroPhase } from './boards.policy';
 import { BoardTransaction } from './board-transaction';
 
+export const MY_BOARDS_PAGE_SIZE = 8;
+
 @Injectable()
 export class BoardsRepository {
   constructor(@Inject('PG_POOL') private pool: Pool) {}
@@ -104,23 +106,25 @@ export class BoardsRepository {
       created_at: Date;
     }>(
       `
-        INSERT INTO board_members(board_id, user_id, role) VALUES ($1, $2, $3) RETURNING *
+        INSERT INTO board_members(board_id, user_id, role,qualified_at,basis) VALUES ($1, $2, $3,clock_timestamp(),'owner') RETURNING *
       `,
       [boardId, user.sub, 'owner'],
     );
-    await this.recordParticipation(boardId, user.sub, 'owner', client);
     return rows[0];
   }
 
   async recordParticipation(
     boardId: string,
     userId: string,
-    basis: 'join' | 'owner' | 'moderator',
+    basis: 'active_phase' | 'owner' | 'moderator',
     client: PoolClient,
   ) {
     await client.query(
-      `INSERT INTO board_participation(board_id,user_id,basis) VALUES($1,$2,$3)
-       ON CONFLICT(board_id,user_id) DO NOTHING`,
+      `INSERT INTO board_members(board_id,user_id,role,qualified_at,basis)
+       SELECT $1,$2,NULL,clock_timestamp(),$3
+       WHERE NOT EXISTS(SELECT 1 FROM board_members WHERE board_id=$1 AND user_id=$2 AND qualified_at IS NOT NULL)
+       ON CONFLICT(board_id,user_id) DO UPDATE SET qualified_at=EXCLUDED.qualified_at,basis=EXCLUDED.basis
+       WHERE board_members.qualified_at IS NULL`,
       [boardId, userId, basis],
     );
   }
@@ -131,12 +135,40 @@ export class BoardsRepository {
       role: BoardRole;
     }>(
       `
-        SELECT user_id, role FROM board_members WHERE board_id = $1
+        SELECT user_id, role FROM board_members WHERE board_id = $1 AND role IS NOT NULL
       `,
       [boardId],
     );
 
     return rows;
+  }
+
+  async qualifyOnlineParticipants(
+    boardId: string,
+    candidates: { userId: string; sessionId: string; admissionId: string }[],
+    client: PoolClient,
+  ) {
+    if (!candidates.length) return;
+    await client.query(
+      `INSERT INTO board_members(board_id,user_id,role,qualified_at,basis)
+      SELECT b.id,p.user_id,NULL,clock_timestamp(),'active_phase'
+      FROM unnest($2::uuid[],$3::text[],$4::uuid[]) AS p(user_id,session_id,admission_id)
+      JOIN boards b ON b.id=$1 AND b.phase IN ('brainstorm','voting','discussion')
+      JOIN auth_sessions s ON s.id=p.session_id AND s.user_id=p.user_id
+      JOIN board_admissions a ON a.board_id=b.id AND a.user_id=p.user_id AND a.admission_id=p.admission_id
+      LEFT JOIN board_members m ON m.board_id=b.id AND m.user_id=p.user_id
+      WHERE s.revoked_at IS NULL AND s.expires_at>clock_timestamp()
+        AND (NULLIF(b.password_hash,'') IS NULL OR m.role IS NOT NULL)
+        AND m.qualified_at IS NULL
+      ON CONFLICT(board_id,user_id) DO UPDATE SET qualified_at=EXCLUDED.qualified_at,basis=EXCLUDED.basis
+      WHERE board_members.qualified_at IS NULL`,
+      [
+        boardId,
+        candidates.map((c) => c.userId),
+        candidates.map((c) => c.sessionId),
+        candidates.map((c) => c.admissionId),
+      ],
+    );
   }
 
   async getBoardsByUser(
@@ -146,66 +178,66 @@ export class BoardsRepository {
     offset: number,
     client?: PoolClient,
   ) {
-    const { rows } = await (client ?? this.pool).query<BoardListRow>(
-      `
-      WITH participant_boards AS (
-        SELECT bc.board_id AS id FROM board_columns bc
-        JOIN column_cards cc ON cc.column_id=bc.id WHERE cc.author_id=$1
-        UNION
-        SELECT bc.board_id AS id FROM card_comments com
-        JOIN column_cards cc ON cc.id=com.card_id
-        JOIN board_columns bc ON bc.id=cc.column_id WHERE com.author_id=$1
-        UNION
-        SELECT bc.board_id AS id FROM card_likes cl
-        JOIN column_cards cc ON cc.id=cl.card_id
-        JOIN board_columns bc ON bc.id=cc.column_id WHERE cl.author_id=$1
-      ),
-      member_boards AS (
-        SELECT
-          bm.board_id,
-          bm.role
-        FROM board_members bm
-        WHERE bm.user_id = $1
-      ),
-      all_related_boards AS (
-        SELECT id FROM participant_boards
-        UNION
-        SELECT board_id FROM member_boards
-      ),
-      boards_with_role AS (
-        SELECT
-          b.*,
-          owner.id AS owner_id,
-          owner.name AS owner_name,
-          COUNT(DISTINCT bc.id) AS columns_count,
-          COUNT(DISTINCT cc.id) AS cards_count,
-          COALESCE(mb.role, 'participant') AS role
-
-        FROM all_related_boards arb
-        JOIN boards b ON b.id = arb.id
-        LEFT JOIN board_members owner_member
-          ON owner_member.board_id = b.id
-          AND owner_member.role = 'owner'
-        LEFT JOIN users owner
-          ON owner.id = owner_member.user_id
-        LEFT JOIN member_boards mb
-          ON mb.board_id = b.id
-
-        LEFT JOIN board_columns bc ON bc.board_id = b.id
-        LEFT JOIN column_cards cc ON cc.column_id = bc.id
-
-        GROUP BY b.id, owner.id, mb.role
+    return (
+      await (client ?? this.pool).query<BoardListRow>(
+        `WITH page AS (
+        SELECT b.*,COALESCE(m.role::text,'participant') AS role
+        FROM board_members m JOIN boards b ON b.id=m.board_id
+        WHERE m.user_id=$1 AND m.qualified_at IS NOT NULL
+          AND (NULLIF(b.password_hash,'') IS NULL OR m.role IS NOT NULL)
+          AND CASE WHEN m.role='owner' THEN 'owner' ELSE 'participant' END=$2
+        ORDER BY b.created_at DESC,b.id DESC LIMIT $3 OFFSET $4
+      ) SELECT page.*,u.id AS owner_id,u.name AS owner_name,
+        (SELECT count(*)::text FROM board_columns c WHERE c.board_id=page.id) AS columns_count,
+        (SELECT count(*)::text FROM column_cards c JOIN board_columns col ON col.id=c.column_id WHERE col.board_id=page.id) AS cards_count
+      FROM page LEFT JOIN board_members owner ON owner.board_id=page.id AND owner.role='owner'
+      LEFT JOIN users u ON u.id=owner.user_id ORDER BY page.created_at DESC,page.id DESC`,
+        [user.sub, role, limit, offset],
       )
-      SELECT *
-      FROM boards_with_role
-      WHERE CASE WHEN role = 'owner' THEN 'owner' ELSE 'participant' END = $2
-      ORDER BY created_at DESC
-      LIMIT $3 OFFSET $4;
-      `,
-      [user.sub, role, limit, offset],
-    );
+    ).rows;
+  }
 
-    return rows;
+  async myBoards(
+    user: AuthUser,
+    ownerPage: number,
+    participantPage: number,
+    filter: string,
+    db: PoolClient,
+  ) {
+    return (
+      await db.query<{
+        group_role: 'owner' | 'participant';
+        total: number;
+        pages: number;
+        page: number;
+        boards: BoardListRow[];
+      }>(
+        `WITH related AS (
+      SELECT board_id FROM board_members WHERE user_id=$1 AND qualified_at IS NOT NULL),
+      counts AS (SELECT a.source_board_id,count(*)::int AS total,count(*) FILTER(WHERE a.status IN ('open','in_progress'))::int AS open,count(*) FILTER(WHERE a.status='done')::int AS done FROM action_items a JOIN related r ON r.board_id=a.source_board_id GROUP BY a.source_board_id),
+      visible AS MATERIALIZED (SELECT b.*,COALESCE(m.role::text,'participant') AS role,u.id AS owner_id,u.name AS owner_name,
+        COALESCE(a.total,0) AS "actionItemsTotal",COALESCE(a.open,0) AS "actionItemsOpen",COALESCE(a.done,0) AS "actionItemsDone",
+        CASE WHEN m.role='owner' THEN 'owner' ELSE 'participant' END AS group_role
+        FROM related r JOIN boards b ON b.id=r.board_id LEFT JOIN board_members m ON m.board_id=b.id AND m.user_id=$1
+        LEFT JOIN board_members own ON own.board_id=b.id AND own.role='owner' LEFT JOIN users u ON u.id=own.user_id LEFT JOIN counts a ON a.source_board_id=b.id
+        WHERE (NULLIF(b.password_hash,'') IS NULL OR m.role IS NOT NULL) AND ($4='all' OR ($4='any' AND COALESCE(a.total,0)>0) OR ($4='open' AND COALESCE(a.open,0)>0))),
+      totals AS (SELECT g.group_role,count(v.id)::int AS total,GREATEST(1,ceil(count(v.id)::numeric/$5::int)::int) AS pages FROM (VALUES('owner'),('participant')) g(group_role) LEFT JOIN visible v ON v.group_role=g.group_role GROUP BY g.group_role),
+      paging AS (SELECT *,LEAST(CASE WHEN group_role='owner' THEN $2::int ELSE $3::int END,pages) AS page FROM totals)
+      SELECT p.*,COALESCE((SELECT json_agg(row ORDER BY row.created_at DESC,row.id DESC) FROM (
+        SELECT selected.*,
+          (SELECT count(*)::text FROM board_columns c WHERE c.board_id=selected.id) AS columns_count,
+          (SELECT count(*)::text FROM column_cards c JOIN board_columns col ON col.id=c.column_id WHERE col.board_id=selected.id) AS cards_count
+        FROM (SELECT v.* FROM visible v WHERE v.group_role=p.group_role ORDER BY created_at DESC,id DESC LIMIT $5::int OFFSET (p.page-1)*$5::int) selected
+      ) row),'[]'::json) AS boards FROM paging p ORDER BY CASE WHEN p.group_role='owner' THEN 0 ELSE 1 END`,
+        [
+          user.sub,
+          Math.min(ownerPage, 2147483647),
+          Math.min(participantPage, 2147483647),
+          filter,
+          MY_BOARDS_PAGE_SIZE,
+        ],
+      )
+    ).rows;
   }
 
   async countBoardsByUser(user: AuthUser, client?: PoolClient) {
@@ -213,45 +245,13 @@ export class BoardsRepository {
       role: 'owner' | 'participant';
       total: number;
     }>(
-      `
-      WITH participant_boards AS (
-        SELECT bc.board_id AS id FROM board_columns bc
-        JOIN column_cards cc ON cc.column_id=bc.id WHERE cc.author_id=$1
-        UNION
-        SELECT bc.board_id AS id FROM card_comments com
-        JOIN column_cards cc ON cc.id=com.card_id
-        JOIN board_columns bc ON bc.id=cc.column_id WHERE com.author_id=$1
-        UNION
-        SELECT bc.board_id AS id FROM card_likes cl
-        JOIN column_cards cc ON cc.id=cl.card_id
-        JOIN board_columns bc ON bc.id=cc.column_id WHERE cl.author_id=$1
-      ),
-      member_boards AS (
-        SELECT
-          bm.board_id,
-          bm.role
-        FROM board_members bm
-        WHERE bm.user_id = $1
-      ),
-      all_related_boards AS (
-        SELECT id FROM participant_boards
-        UNION
-        SELECT board_id FROM member_boards
-      )
-      SELECT
-        CASE
-          WHEN mb.role = 'owner' THEN 'owner'
-          ELSE 'participant'
-        END AS role,
-        COUNT(*)::int AS total
-      FROM all_related_boards arb
-      LEFT JOIN member_boards mb
-        ON mb.board_id = arb.id
-      GROUP BY role;
-      `,
+      `SELECT CASE WHEN m.role='owner' THEN 'owner' ELSE 'participant' END AS role,count(*)::int AS total
+       FROM board_members m JOIN boards b ON b.id=m.board_id
+       WHERE m.user_id=$1 AND m.qualified_at IS NOT NULL
+         AND (NULLIF(b.password_hash,'') IS NULL OR m.role IS NOT NULL)
+       GROUP BY 1`,
       [user.sub],
     );
-
     return {
       owner: rows.find((r) => r.role === 'owner')?.total ?? 0,
       participant: rows.find((r) => r.role === 'participant')?.total ?? 0,
@@ -416,7 +416,7 @@ export class BoardsRepository {
       if (role === 'participant') {
         await client.query(
           `
-          DELETE FROM board_members
+          UPDATE board_members SET role=NULL
           WHERE board_id = $1 AND user_id = $2
           `,
           [boardId, userId],
@@ -460,6 +460,7 @@ export class BoardsRepository {
       SELECT role
       FROM board_members
       WHERE board_id = $1 AND user_id = $2
+        AND role IS NOT NULL
       `,
       [boardId, userId],
     );

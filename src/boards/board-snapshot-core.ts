@@ -63,6 +63,21 @@ function allowlisted(state: State) {
     comments: state.comments.map((comment) =>
       pick(comment, ['id', 'text', 'card', 'author', 'created']),
     ),
+    actionItems: (state.actionItems ?? []).map((item) =>
+      pick(item, [
+        'id',
+        'boardId',
+        'sourceCardId',
+        'title',
+        'description',
+        'assigneeId',
+        'dueDate',
+        'status',
+        'version',
+        'createdAt',
+        'updatedAt',
+      ]),
+    ),
   };
 }
 

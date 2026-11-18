@@ -101,7 +101,7 @@ export class UsersRepository {
           WHERE bc.board_id = $1
         )
         UNION
-        SELECT user_id FROM board_members WHERE board_id = $1
+        SELECT user_id FROM board_members WHERE board_id = $1 AND role IS NOT NULL
       ) OR u.id = ANY($2::uuid[]);
       `,
       [boardId, onlineIds],

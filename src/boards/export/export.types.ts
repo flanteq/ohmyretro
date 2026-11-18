@@ -5,6 +5,7 @@ export const EXPORT_LIMITS = Object.freeze({
   cards: 5000,
   comments: 10000,
   votes: 250000,
+  actionItems: 200,
   sourceBytes: 2 * 1024 * 1024,
   outputBytes: 10 * 1024 * 1024,
   pages: 200,
@@ -46,11 +47,19 @@ export type ReportCard = {
   children: ReportCard[];
 };
 export type BoardReport = {
+  actionItems?: ReportActionItem[];
   title: string;
   created: string;
   captured: string;
   phase: 'closed';
   columns: { name: string; cards: ReportCard[] }[];
+};
+export type ReportActionItem = {
+  title: string;
+  description: string;
+  status: 'open' | 'in_progress' | 'done' | 'cancelled';
+  assignee: string | null;
+  dueDate: string | null;
 };
 export type FrozenReport = { report: BoardReport; revision: string };
 export function assertExportActive(signal: AbortSignal) {

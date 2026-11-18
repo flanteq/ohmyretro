@@ -8,6 +8,12 @@ import { t } from '../lib/i18n';
 import { session, report } from '../lib/session';
 import { boardCommandApplied } from '../lib/board-command';
 import { INPUT_LIMITS, validateText } from '../lib/input-validation';
+import {
+  sourceActionItems,
+  actionItemCounts,
+  actionItemRatio,
+} from '../lib/action-items';
+import { canPlaceCard } from '../lib/useCardDrag';
 const props = defineProps({ card: Object, board: Object, nested: Boolean });
 const { state, can, command, busy } = props.board;
 const { activeEdit, savingEdit } = props.board;
@@ -39,6 +45,11 @@ const editLease = computed(
       )),
 );
 const locked = computed(() => props.board.isCardLocked(props.card.id));
+const canMove = computed(() => can('card:move', props.card));
+const canGroup = computed(() => can('card:group', props.card));
+const canUngroup = computed(() =>
+  Boolean(props.card.parent && can('card:ungroup', props.card)),
+);
 async function editCard() {
   if (await props.board.beginEdit(props.card)) {
     await nextTick();
@@ -63,6 +74,24 @@ const expanded = ref(false),
   removingComment = ref(null),
   commentsOpen = ref(false),
   commentText = ref('');
+const linkedItems = computed(() =>
+  sourceActionItems(state.actionItems || [], props.card.id),
+);
+const canCreateActionItem = computed(
+  () =>
+    props.board.ready.value && state.board.actionItemCapabilities?.canCreate,
+);
+watch(
+  () => props.board.revealedSource?.value,
+  (id) => {
+    if (
+      state.cards.some(
+        (card) => card.id === id && card.parent === props.card.id,
+      )
+    )
+      expanded.value = true;
+  },
+);
 const children = computed(() =>
   state.cards.filter((card) => card.parent === props.card.id),
 );
@@ -176,7 +205,11 @@ async function removeComment(comment) {
   }
 }
 async function move(columnId) {
-  if (columnId)
+  const allowed =
+    props.card.parent && columnId === props.card.column
+      ? canUngroup.value
+      : canMove.value;
+  if (columnId && allowed && !busy.value && !locked.value)
     await command('card:move', {
       cardId: props.card.id,
       fromColumn: props.card.column,
@@ -185,7 +218,13 @@ async function move(columnId) {
 }
 async function group(id) {
   const target = state.cards.find((card) => card.id === id);
-  if (target)
+  if (
+    target &&
+    canGroup.value &&
+    !busy.value &&
+    !locked.value &&
+    !props.board.isCardLocked(target.id)
+  )
     await command('card:group', {
       cardId: props.card.id,
       fromColumn: props.card.column,
@@ -206,7 +245,7 @@ async function group(id) {
         board.drag.state.target?.kind === 'card' &&
         board.drag.state.target.cardId === card.id,
     }"
-    :draggable="can('card:move') && !busy && !locked"
+    :draggable="canPlaceCard(can, card) && !busy && !locked"
     :data-card-id="card.id"
     @dragstart="board.drag.start($event, card)"
     @dragend.stop="board.drag.clear"
@@ -318,13 +357,32 @@ async function group(id) {
             <Icon name="group" :size="16" />{{ children.length
             }}<Icon :name="expanded ? 'down' : 'right'" :size="14" />
           </button>
+          <button
+            v-if="linkedItems.length"
+            type="button"
+            class="card-action action-item-marker"
+            draggable="false"
+            :aria-label="`${t('app.actionItems.title')}: ${t('app.actionItems.done')} ${actionItemCounts(linkedItems).done} / ${t('app.actionItems.total')} ${actionItemCounts(linkedItems).total}`"
+            :title="`${t('app.actionItems.title')}: ${t('app.actionItems.done')} ${actionItemCounts(linkedItems).done} / ${t('app.actionItems.total')} ${actionItemCounts(linkedItems).total}`"
+            aria-haspopup="dialog"
+            @pointerdown.stop
+            @click.stop="board.openActionItems(card.id)"
+            @dragstart.stop.prevent
+          >
+            <Icon name="checklist" :size="15" /><span>{{
+              actionItemRatio(linkedItems)
+            }}</span>
+          </button>
           <Dropdown
             ref="actionsMenu"
             v-if="
-              !editing &&
+              (!editing || canCreateActionItem) &&
               (can('card:edit', card) ||
-                can('card:move') ||
-                can('card:delete', card))
+                canMove ||
+                canGroup ||
+                canUngroup ||
+                can('card:delete', card) ||
+                canCreateActionItem)
             "
             class="card-menu"
             trigger-class="icon-button"
@@ -337,6 +395,17 @@ async function group(id) {
             </template>
             <template v-if="actionView === 'actions'">
               <button
+                v-if="canCreateActionItem"
+                type="button"
+                role="menuitem"
+                :disabled="busy"
+                @click="runAction(() => board.createActionItem(card))"
+              >
+                <Icon name="checklist" :size="16" /><span>{{
+                  t('app.actionItems.fromCard')
+                }}</span>
+              </button>
+              <button
                 v-if="can('card:edit', card)"
                 type="button"
                 role="menuitem"
@@ -348,7 +417,7 @@ async function group(id) {
                 }}</span>
               </button>
               <button
-                v-if="can('card:move')"
+                v-if="canMove"
                 type="button"
                 role="menuitem"
                 :disabled="busy || locked"
@@ -360,7 +429,7 @@ async function group(id) {
                 ><Icon name="right" :size="14" />
               </button>
               <button
-                v-if="can('card:move') && !nested"
+                v-if="canGroup && !nested"
                 type="button"
                 role="menuitem"
                 :disabled="busy || locked || !otherCards.length"
@@ -370,7 +439,7 @@ async function group(id) {
                 ><Icon name="right" :size="14" />
               </button>
               <button
-                v-if="can('card:move') && nested"
+                v-if="canUngroup && nested"
                 type="button"
                 role="menuitem"
                 :disabled="busy || locked"
@@ -403,7 +472,7 @@ async function group(id) {
               <p class="dropdown-heading">
                 {{ t(actionView === 'move' ? 'app.move' : 'app.group') }}
               </p>
-              <template v-if="actionView === 'move'">
+              <template v-if="actionView === 'move' && canMove">
                 <button
                   v-for="column in state.columns"
                   :key="column.id"
@@ -419,7 +488,7 @@ async function group(id) {
                   }}</span>
                 </button>
               </template>
-              <template v-else>
+              <template v-else-if="actionView === 'group' && canGroup">
                 <button
                   v-for="target in otherCards"
                   :key="target.id"

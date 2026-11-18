@@ -25,11 +25,21 @@ import { CommandReceiptsRepository } from './command-receipts.repository';
 import { ExportController } from './export/export.controller';
 import { ExportRepository } from './export/export.repository';
 import { ExportService } from './export/export.service';
+import { ActionItemsRepository } from '../action-items/repository';
+import { ActionItemsService } from '../action-items/service';
+import { ActionItemsController } from '../action-items/controller';
 
 @Module({
   imports: [SecurityModule],
-  controllers: [BoardsController, UsersController, ExportController],
+  controllers: [
+    BoardsController,
+    UsersController,
+    ExportController,
+    ActionItemsController,
+  ],
   providers: [
+    ActionItemsRepository,
+    ActionItemsService,
     ExportRepository,
     ExportService,
     WsRateInterceptor,

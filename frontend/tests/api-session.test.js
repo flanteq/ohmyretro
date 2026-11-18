@@ -1,5 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { api, apiBlob, setApiSessionHooks } from '../src/lib/api';
+import {
+  api,
+  apiBlob,
+  setApiSessionHooks,
+  createBoardApiScope,
+} from '../src/lib/api';
 let generation, hooks;
 const response = (status, payload) => ({
   ok: status < 400,
@@ -188,6 +193,46 @@ describe('binary HTTP session boundary', () => {
     });
     expect(fetch).not.toHaveBeenCalled();
   });
+});
+
+it('isolates unknown status receipts by URL item and retries their original envelope', async () => {
+  const bodies = [];
+  let attemptsA = 0;
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (path, options) => {
+      const body = JSON.parse(options.body);
+      bodies.push({ path, body });
+      if (path.endsWith('/a/status') && attemptsA++ < 2)
+        throw new Error('lost response');
+      return response(200, {
+        ok: true,
+        status: 'applied',
+        commandId: body.commandId,
+      });
+    }),
+  );
+  const scope = createBoardApiScope('actor', () => true);
+  const options = {
+    boardId: 'board',
+    operation: 'action-item:status:set',
+    body: { expectedVersion: '1', status: 'done' },
+  };
+  expect(
+    (await scope('/api/boards/board/action-items/a/status', options)).status,
+  ).toBe('unknown');
+  expect(
+    (await scope('/api/boards/board/action-items/b/status', options)).status,
+  ).toBe('applied');
+  expect(
+    (await scope('/api/boards/board/action-items/a/status', options)).status,
+  ).toBe('applied');
+  expect(bodies[0].body.commandId).toBe(bodies[1].body.commandId);
+  expect(bodies[3].body.commandId).toBe(bodies[0].body.commandId);
+  expect(bodies[2].body.commandId).not.toBe(bodies[0].body.commandId);
+  expect(bodies[3].body.issuedAt).toBe(bodies[0].body.issuedAt);
+  expect(bodies[0].body).not.toHaveProperty('actionItemId');
+  scope.dispose();
 });
 beforeEach(() => {
   generation = 0;

@@ -98,6 +98,7 @@ describe('BoardsController', () => {
       '2',
       '3',
       expect.anything(),
+      undefined,
     );
     expect(gateway.capacitySnapshot).toHaveBeenCalledTimes(1);
     await expect(controller.getMyBoards(stub({}))).rejects.toBeInstanceOf(

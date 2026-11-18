@@ -26,6 +26,8 @@ import { ColumnsRepository } from '../src/columns/columns.repository';
 import { UsersRepository } from '../src/users/users.repository';
 import { PermissionService } from '../src/permissions/permissions.service';
 import { TimerRepository } from '../src/timer/timer.repository';
+import { ActionItemsRepository } from '../src/action-items/repository';
+import { ActionItemsService } from '../src/action-items/service';
 
 export const r3Enabled = process.env.RUN_R3_PG_TESTS === '1';
 export const r3Describe = r3Enabled ? describe : describe.skip;
@@ -35,7 +37,11 @@ export const migration004 = () =>
     'utf8',
   );
 
-export async function r3Fixture(upgrade = true) {
+export async function r3Fixture(
+  upgrade = true,
+  unifiedParticipation = true,
+  cancellationClock = true,
+) {
   let target: URL;
   try {
     target = new URL(process.env.R3_TEST_DATABASE_URL || '');
@@ -116,6 +122,13 @@ export async function r3Fixture(upgrade = true) {
       '008_avatar_metadata.sql',
       '009_board_admissions.sql',
       '010_board_participation.sql',
+      '011_action_items.sql',
+      ...(unifiedParticipation
+        ? [
+            '012_board_member_qualification.sql',
+            ...(cancellationClock ? ['013_action_item_cancellation.sql'] : []),
+          ]
+        : []),
     ])
       await pool.query(
         readFileSync(join(__dirname, '../migrations', name), 'utf8'),
@@ -136,6 +149,11 @@ export async function r3Fixture(upgrade = true) {
   const cards = new CardsService(cardsRepo);
   const comments = new CommentsService(new CommentsRepository(pool));
   const coordinator = new BoardCoordinator();
+  const actionItems = new ActionItemsService(
+    new ActionItemsRepository(pool),
+    boards,
+    sessions,
+  );
   const service = new BoardsService(
     boards,
     new ColumnsRepository(pool),
@@ -144,6 +162,7 @@ export async function r3Fixture(upgrade = true) {
     new UsersRepository(pool),
     sessions,
     coordinator,
+    actionItems,
   );
   const permission = new PermissionService(service);
   const timers = new TimerRepository(pool);
@@ -163,6 +182,8 @@ export async function r3Fixture(upgrade = true) {
     settings,
     testRates(),
     coordinator,
+    undefined,
+    actionItems,
   );
   const events: { event: string; payload: unknown; boardId: string }[] = [];
   gateway.server = stub({
@@ -252,6 +273,7 @@ export async function r3Fixture(upgrade = true) {
     cardsRepo,
     comments,
     coordinator,
+    actionItems,
     service,
     permission,
     timers,
@@ -340,7 +362,10 @@ export function unitBoardRepository(getBoard: () => Partial<BoardRow>) {
   const db = stub<PoolClient>({
     query: jest.fn((sql: string, args: unknown[] = []) => {
       const result = (() => {
-        if (sql.startsWith('SELECT 1 FROM board_participation'))
+        if (
+          sql.startsWith('SELECT 1 FROM board_members') &&
+          sql.includes('qualified_at IS NOT NULL')
+        )
           return {
             rows: [],
             rowCount: participation.has(args.slice(0, 2).join(':')) ? 1 : 0,

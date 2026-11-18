@@ -286,7 +286,7 @@ export function createBoardApiScope(actorId, isCurrent) {
   const current = () => !disposed && isCurrent();
   const mutate = async (path, options) => {
     const key = commandIdentity(
-      [options.boardId ?? null, options.operation],
+      [options.boardId ?? null, options.operation, path],
       options.body || {},
     );
     const outcome = await boardApi(path, {

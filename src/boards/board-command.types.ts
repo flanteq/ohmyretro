@@ -97,6 +97,16 @@ export function businessInput(input: object): Record<string, unknown> {
   );
 }
 const SAFE_CODES = new Set([
+  'ACTION_ITEM_NOT_FOUND',
+  'ACTION_ITEM_VERSION_CONFLICT',
+  'ACTION_ITEM_CREATE_FORBIDDEN',
+  'ACTION_ITEM_UPDATE_FORBIDDEN',
+  'ACTION_ITEM_STATUS_FORBIDDEN',
+  'ACTION_ITEMS_GUEST_FORBIDDEN',
+  'ACTION_ITEM_ASSIGNEE_INVALID',
+  'ACTION_ITEM_LIMIT',
+  'BOARD_DELETE_CONFIRMATION_REQUIRED',
+  'BOARD_DELETE_CONFIRMATION_CHANGED',
   'EXPORT_FORBIDDEN',
   'EXPORT_NOT_CLOSED',
   'EXPORT_STATE_CHANGED',
@@ -151,6 +161,7 @@ const SAFE_CODES = new Set([
   'CARD_EDIT_FORBIDDEN',
   'CARD_DELETE_FORBIDDEN',
   'CARD_MOVE_FORBIDDEN',
+  'ACTION_ITEM_DELETE_FORBIDDEN',
   'CARD_LIKE_FORBIDDEN',
   'COMMENT_NOT_FOUND',
   'COMMENT_EMPTY_TEXT',
@@ -226,6 +237,16 @@ export function commandError(error: unknown, commandId?: string) {
 }
 
 export function errorStatus(code: string): number {
+  if (code === 'ACTION_ITEM_NOT_FOUND') return 404;
+  if (
+    [
+      'ACTION_ITEM_VERSION_CONFLICT',
+      'ACTION_ITEM_LIMIT',
+      'BOARD_DELETE_CONFIRMATION_REQUIRED',
+      'BOARD_DELETE_CONFIRMATION_CHANGED',
+    ].includes(code)
+  )
+    return 409;
   if (code === 'SERVER_ERROR') return 500;
   if (
     [

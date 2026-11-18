@@ -209,4 +209,20 @@ describe('session lifecycle', () => {
   it('preserves the approved profile return path', () => {
     expect(auth.safeRedirect('/profile')).toBe('/profile');
   });
+  it('preserves only the allowlisted item deep links', () => {
+    const id = '11111111-1111-1111-1111-111111111111';
+    for (const path of [
+      `/my-action-items?item=${id}`,
+      `/board/${id}?item=${id}`,
+      '/my-action-items',
+    ])
+      expect(auth.safeRedirect(path)).toBe(path);
+    for (const path of [
+      '/my-action-items?item=bad',
+      `/my-action-items?item=${id}&redirect=//evil`,
+      '/my-action-items?redirect=/profile',
+      '/my-action-items#foreign',
+    ])
+      expect(auth.safeRedirect(path)).toBe('/myboards');
+  });
 });

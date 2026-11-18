@@ -29,6 +29,7 @@ import {
   errorStatus,
 } from './board-command.types';
 import type { CommandInput } from './board-command.types';
+import type { DeleteConfirmation } from '../action-items/types';
 import { HttpException } from '@nestjs/common';
 
 @Controller('api/boards')
@@ -187,6 +188,7 @@ export class BoardsController {
     @Req() req: Request,
     @Query('ownerPage') ownerPage?: string,
     @Query('participantPage') participantPage?: string,
+    @Query('actionItems') actionItems?: string,
   ) {
     const auth = req.auth;
     if (!auth?.isAuthenticated) {
@@ -201,6 +203,7 @@ export class BoardsController {
         ownerPage,
         participantPage,
         client,
+        actionItems,
       ),
     );
     return { ...result, capacity: this.boardsGateway.capacitySnapshot() };
@@ -210,7 +213,7 @@ export class BoardsController {
   async deleteBoard(
     @Param('id') id: string,
     @Req() req: Request,
-    @Body() body: CommandInput,
+    @Body() body: DeleteConfirmation,
   ) {
     const auth = req.auth;
     if (!auth?.isAuthenticated) throw new UnauthorizedException();

@@ -6,6 +6,7 @@ import {
   onMounted,
   onBeforeUnmount,
   watch,
+  nextTick,
 } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { api, createBoardApiScope } from '../lib/api';
@@ -24,6 +25,7 @@ import {
   isIntegerInRange,
 } from '../lib/input-validation';
 import { useCardDrag } from '../lib/useCardDrag';
+import { actionItemRatio, actionItemCounts } from '../lib/action-items';
 import { useCardMotion } from '../lib/useCardMotion';
 import { columnColor } from '../../../src/columns/column-colors';
 import ParticipantsPanel from '../components/ParticipantsPanel.vue';
@@ -33,13 +35,46 @@ import { sortCards } from '../lib/board-state';
 import Icon from '../components/Icon.vue';
 import RetroCard from '../components/RetroCard.vue';
 import ExportMenu from '../components/ExportMenu.vue';
+import ActionItemsDialog from '../components/ActionItemsDialog.vue';
+import { createBoardDeletion } from '../lib/board-delete';
 const router = useRouter();
 const route = useRoute(),
   boardId = route.params.id.toLowerCase();
 let createdBoard = claimCreatedBoard(boardId);
 const board = useBoard(boardId);
+const actionItemsDialog = ref(null);
+board.openActionItems = (cardId) => actionItemsDialog.value?.openList(cardId);
+board.createActionItem = (card) => actionItemsDialog.value?.create(card);
+board.revealedSource = ref(null);
+board.revealSource = async (card) => {
+  board.revealedSource.value = card.id;
+  await nextTick();
+  const element = document.querySelector(`[data-card-id="${card.id}"]`);
+  element?.scrollIntoView({
+    block: 'nearest',
+    inline: 'nearest',
+    behavior: 'auto',
+  });
+  element?.querySelector('.action-item-marker')?.focus({ preventScroll: true });
+};
 const draftActorId = session.user.id;
 const mutate = createBoardApiScope(session.user.id, board.isCurrent);
+const deleteBoard = createBoardDeletion({ mutate, isCurrent: board.isCurrent });
+const deletingBoard = ref(false);
+async function removeBoard() {
+  if (deletingBoard.value) return;
+  deletingBoard.value = true;
+  try {
+    const outcome = await deleteBoard(boardId);
+    if (!outcome || !board.isCurrent()) return;
+    if (boardCommandApplied(outcome)) router.replace('/myboards');
+    else report(boardCommandError(outcome));
+  } catch (error) {
+    report(error);
+  } finally {
+    deletingBoard.value = false;
+  }
+}
 onBeforeUnmount(() => mutate.dispose());
 board.drag = useCardDrag(board);
 const drag = board.drag;
@@ -448,6 +483,19 @@ async function changeClosed() {
         }}</strong></span
       >
       <div class="board-toolbar-actions">
+        <button
+          type="button"
+          class="button secondary action-items-trigger"
+          :disabled="!ready"
+          :aria-label="`${t('app.actionItems.title')}: ${t('app.actionItems.done')} ${actionItemCounts(state.actionItems).done} / ${t('app.actionItems.total')} ${actionItemCounts(state.actionItems).total}`"
+          aria-haspopup="dialog"
+          @click="actionItemsDialog.openList()"
+        >
+          <Icon name="checklist" :size="16" /><span
+            >{{ t('app.actionItems.title') }} ·
+            {{ actionItemRatio(state.actionItems) }}</span
+          >
+        </button>
         <ExportMenu
           v-if="ready && state.board.phase === 'closed'"
           :board-id="boardId"
@@ -676,6 +724,18 @@ async function changeClosed() {
                 </label>
                 <p class="hint">0 = {{ t('app.unlimited') }}</p>
               </section>
+              <section v-if="myRole === 'owner'" class="control-section">
+                <button
+                  type="button"
+                  class="button secondary danger-text full-width"
+                  :disabled="busy || deletingBoard"
+                  @click="removeBoard"
+                >
+                  <Icon name="delete" :size="16" />{{
+                    t('app.actionItems.deleteBoard')
+                  }}
+                </button>
+              </section>
             </section>
           </aside>
         </div>
@@ -684,5 +744,6 @@ async function changeClosed() {
     <p v-if="can('card:move')" class="board-move-hint hint">
       {{ t('app.moveHint') }}
     </p>
+    <ActionItemsDialog ref="actionItemsDialog" :board="board" />
   </div>
 </template>

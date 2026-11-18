@@ -36,7 +36,7 @@ watch(
     class="app-shell"
     :class="{ 'board-shell': currentRoute.path.startsWith('/board/') }"
   >
-    <header class="app-header">
+    <header class="app-header" :class="{ 'has-session': session.user }">
       <RouterLink
         :to="session.user ? '/myboards' : '/'"
         class="brand"
@@ -50,6 +50,11 @@ watch(
       <nav v-if="session.user" class="main-nav" :aria-label="t('app.boards')">
         <RouterLink to="/myboards"
           ><Icon name="boards" />{{ t('app.boards') }}</RouterLink
+        >
+        <RouterLink to="/my-action-items"
+          ><Icon name="checklist" />{{
+            t('app.actionItems.myTitle')
+          }}</RouterLink
         >
       </nav>
       <div class="header-actions">

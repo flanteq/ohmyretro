@@ -97,6 +97,17 @@ if (parentPort) {
       );
       doc.moveDown();
     });
+    if (report.actionItems?.length) {
+      text(labels.actionItems, true, 0, 16);
+      report.actionItems.forEach((item, index) => {
+        text(`${index + 1}. ${item.title}`, true, 0, 12);
+        if (item.description) text(item.description);
+        text(`${labels.status}: ${labels.statuses[item.status]}`);
+        text(`${labels.assignee}: ${item.assignee ?? labels.unassigned}`);
+        text(`${labels.due}: ${item.dueDate ?? labels.noDue}`);
+        doc.moveDown();
+      });
+    }
     doc.end();
   } catch (error) {
     port.postMessage({

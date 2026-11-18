@@ -1,5 +1,26 @@
 import { reactive, onMounted, onBeforeUnmount, watch } from 'vue';
 
+export const canPlaceCard = (can, source) =>
+  Boolean(
+    source &&
+    ['card:move', 'card:group', 'card:ungroup'].some((action) =>
+      can(action, source),
+    ),
+  );
+
+// Detach keeps the existing move wire request, but has its own permission.
+export function cardDropPermission(source, target) {
+  if (!source || !target) return null;
+  if (target.kind === 'card') return 'card:group';
+  return source.parent && source.column === target.columnId
+    ? 'card:ungroup'
+    : 'card:move';
+}
+export const canDropCard = (can, source, target) => {
+  const permission = cardDropPermission(source, target);
+  return Boolean(permission && can(permission, source));
+};
+
 // The same target resolves the preview and the eventual server command.
 export function dropTarget(
   cards,
@@ -51,7 +72,9 @@ export function useCardDrag(board) {
   const state = reactive({ cardId: null, target: null });
   function clear() {
     if (state.cardId) {
-      if (board.can('card:move')) board.presence('card:release', state.cardId);
+      const source = board.state.cards.find((card) => card.id === state.cardId);
+      if (canPlaceCard(board.can, source))
+        board.presence('card:release', state.cardId);
       board.grabbed.delete(state.cardId);
     }
     state.cardId = null;
@@ -60,7 +83,7 @@ export function useCardDrag(board) {
   function start(event, card) {
     event.stopPropagation();
     if (
-      !board.can('card:move') ||
+      !canPlaceCard(board.can, card) ||
       board.busy.value ||
       board.isCardLocked(card.id)
     ) {
@@ -109,13 +132,11 @@ export function useCardDrag(board) {
   function over(event, columnId) {
     event.stopPropagation();
     if (!state.cardId) return;
-    const target =
-      board.can('card:move') && !board.busy.value
-        ? targetAtPointer(event, columnId)
-        : null;
-    state.target = target || null;
-    event.dataTransfer.dropEffect = target ? 'move' : 'none';
-    if (target) event.preventDefault();
+    const source = board.state.cards.find((card) => card.id === state.cardId);
+    const target = !board.busy.value ? targetAtPointer(event, columnId) : null;
+    state.target = canDropCard(board.can, source, target) ? target : null;
+    event.dataTransfer.dropEffect = state.target ? 'move' : 'none';
+    if (state.target) event.preventDefault();
   }
   function leave(event) {
     if (
@@ -141,7 +162,7 @@ export function useCardDrag(board) {
     event.preventDefault();
     const source = board.state.cards.find((card) => card.id === state.cardId);
     const target = targetAtPointer(event, columnId);
-    const allowed = board.can('card:move') && !board.busy.value;
+    const allowed = canDropCard(board.can, source, target) && !board.busy.value;
     clear();
     if (!source || !target || !allowed) return;
     await board.command(target.kind === 'card' ? 'card:group' : 'card:move', {
@@ -161,9 +182,29 @@ export function useCardDrag(board) {
     },
   );
   watch(
-    () => board.can('card:move'),
-    (allowed) => {
-      if (!allowed) clear();
+    () =>
+      ['card:move', 'card:group', 'card:ungroup'].map((action) =>
+        board.can(
+          action,
+          board.state.cards.find((card) => card.id === state.cardId),
+        ),
+      ),
+    () => {
+      if (
+        !canPlaceCard(
+          board.can,
+          board.state.cards.find((card) => card.id === state.cardId),
+        )
+      )
+        clear();
+      else if (
+        !canDropCard(
+          board.can,
+          board.state.cards.find((card) => card.id === state.cardId),
+          state.target,
+        )
+      )
+        state.target = null;
     },
   );
   watch(

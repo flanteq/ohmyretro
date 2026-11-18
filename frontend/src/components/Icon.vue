@@ -35,6 +35,8 @@ import {
   SlidersHorizontal,
   Pencil,
   Download,
+  ListChecks,
+  Link,
 } from '@lucide/vue';
 defineProps({
   name: { type: String, default: 'plus' },
@@ -76,6 +78,8 @@ const icons = {
   sort: SlidersHorizontal,
   edit: Pencil,
   download: Download,
+  checklist: ListChecks,
+  link: Link,
 };
 </script>
 <template>

@@ -7,6 +7,28 @@ export function replaceById(items, patch) {
   else items[index] = { ...items[index], ...patch };
 }
 export function applyBoardEvent(state, event, payload) {
+  if (event === 'event:action-item:delete') {
+    state.actionItems = (state.actionItems || []).filter(
+      (item) => item.id !== payload.id,
+    );
+    state.actionItemDeletion = {
+      id: payload.id,
+      epoch: (state.actionItemDeletion?.epoch || 0) + 1,
+    };
+  }
+  if (event === 'event:action-item:upsert') {
+    const item = { ...payload };
+    delete item.capabilities;
+    const items = state.actionItems || (state.actionItems = []);
+    const index = items.findIndex((entry) => entry.id === item.id);
+    if (index < 0) items.push(item);
+    else items[index] = item;
+  }
+  if (['event:role:set', 'state:board:phase'].includes(event)) {
+    state.actionItemAuthority = (state.actionItemAuthority || 0) + 1;
+    for (const item of state.actionItems || []) delete item.capabilities;
+    delete state.board.actionItemCapabilities;
+  }
   const updateCard = (card) => card && replaceById(state.cards, card);
   if (event === 'event:card:create') updateCard(payload);
   if (event === 'event:card:like') updateCard(payload);
@@ -68,6 +90,8 @@ export function applyBoardEvent(state, event, payload) {
   if (event === 'event:icebreakers:renew') state.icebreakers = payload;
 }
 export const boardEvents = [
+  'event:action-item:delete',
+  'event:action-item:upsert',
   'event:card:update',
   'event:card:editing',
   'event:card:create',

@@ -13,17 +13,17 @@ import { PoolClient } from 'pg';
 import { BoardCoordinator } from './board-coordinator';
 import { DEFAULT_COLUMN_COLORS } from '../columns/column-colors';
 import { AuthUser } from '../auth/auth.context';
-import { BoardsRepository } from './boards.repository';
+import { BoardsRepository, MY_BOARDS_PAGE_SIZE } from './boards.repository';
 import { CardsService } from '../cards/cards.service';
 import { ColumnsRepository } from '../columns/columns.repository';
-import { Injectable } from '@nestjs/common';
+import { Injectable, Optional, Logger } from '@nestjs/common';
+import { ActionItemsService } from '../action-items/service';
 import { UsersRepository } from '../users/users.repository';
 import { Cron } from '@nestjs/schedule';
 import * as bcrypt from 'bcrypt';
 import { CommentsService } from 'src/comments/comments.service';
 import { RetroPhase, PHASE_TRANSITIONS } from './boards.policy';
 
-const LIMIT = 10;
 const BOARDS_COLUMNS_CONFIG = {
   owner: {
     id: 'owner' as const,
@@ -37,6 +37,8 @@ const BOARDS_COLUMNS_CONFIG = {
 
 @Injectable()
 export class BoardsService {
+  private purgingActionItems = false;
+  private readonly logger = new Logger(BoardsService.name);
   constructor(
     private boardsRepo: BoardsRepository,
     private columnsRepo: ColumnsRepository,
@@ -45,6 +47,7 @@ export class BoardsService {
     private usersRepo: UsersRepository,
     private sessions: SessionService,
     private coordinator: BoardCoordinator = new BoardCoordinator(),
+    @Optional() private readonly actionItems?: ActionItemsService,
   ) {}
 
   async createBoard(
@@ -180,7 +183,10 @@ export class BoardsService {
       boardId,
       client,
     );
-    return { columns, cards, comments, board: board };
+    const actionItems = this.actionItems
+      ? await this.actionItems.repo.list(boardId, client)
+      : [];
+    return { columns, cards, comments, actionItems, board: board };
   }
 
   async getBoardById(boardId: string, client?: PoolClient) {
@@ -203,15 +209,35 @@ export class BoardsService {
     ownerPage?: string,
     participantPage?: string,
     client?: PoolClient,
+    actionItemsFilter = 'all',
   ) {
     const ownerRequested = page(ownerPage, 'ownerPage');
     const participantRequested = page(participantPage, 'participantPage');
+    if (this.actionItems) {
+      if (!['all', 'any', 'open'].includes(actionItemsFilter))
+        throw new Error('VALIDATION_ERROR');
+      // One SQL statement owns the authorization snapshot, totals and page rows.
+      const rows = await this.boardsRepo.myBoards(
+        user,
+        ownerRequested,
+        participantRequested,
+        actionItemsFilter,
+        client!,
+      );
+      return {
+        columns: rows.map((row) => ({
+          ...BOARDS_COLUMNS_CONFIG[row.group_role],
+          boards: row.boards.map((b) => this.mapBoard(b)),
+          pagination: { total: row.total, pages: row.pages, page: row.page },
+        })),
+      };
+    }
     const totals = await this.boardsRepo.countBoardsByUser(user, client);
 
     const normalize = (total: number, requested: number) => {
-      const pages = Math.max(1, Math.ceil(total / LIMIT));
+      const pages = Math.max(1, Math.ceil(total / MY_BOARDS_PAGE_SIZE));
       const page = Math.min(Math.max(requested, 1), pages);
-      const offset = (page - 1) * LIMIT;
+      const offset = (page - 1) * MY_BOARDS_PAGE_SIZE;
       return { total, pages, page, offset };
     };
 
@@ -222,14 +248,14 @@ export class BoardsService {
       this.boardsRepo.getBoardsByUser(
         user,
         'owner',
-        LIMIT,
+        MY_BOARDS_PAGE_SIZE,
         ownerPg.offset,
         client,
       ),
       this.boardsRepo.getBoardsByUser(
         user,
         'participant',
-        LIMIT,
+        MY_BOARDS_PAGE_SIZE,
         participantPg.offset,
         client,
       ),
@@ -347,6 +373,70 @@ export class BoardsService {
   @Cron('0 * * * *')
   async pruneCommandReceipts() {
     await new CommandReceiptsRepository(this.boardsRepo).prune();
+  }
+
+  @Cron('* * * * *')
+  async purgeCancelledActionItems() {
+    if (!this.actionItems || this.purgingActionItems) return 0;
+    this.purgingActionItems = true;
+    let deleted = 0;
+    try {
+      const groups = new Map<string, string[]>();
+      for (const item of await this.actionItems.repo.expiredCancelled())
+        groups.set(item.boardId, [
+          ...(groups.get(item.boardId) ?? []),
+          item.id,
+        ]);
+      for (const [boardId, ids] of groups) {
+        try {
+          deleted += await this.coordinator.run(boardId, async () => {
+            const result = await this.boardsRepo.withBoardTransaction(
+              boardId,
+              async (context) => {
+                await this.coordinator.beforeChange(context);
+                const removed = await this.actionItems!.repo.purgeCancelled(
+                  boardId,
+                  ids,
+                  context.client,
+                );
+                if (!removed.length) return { removed, revision: undefined };
+                const marker = await context.client.query<{
+                  commit_revision: string;
+                }>(
+                  'UPDATE boards SET commit_revision=commit_revision+1 WHERE id=$1 RETURNING commit_revision',
+                  [boardId],
+                );
+                return { removed, revision: marker.rows[0].commit_revision };
+              },
+            );
+            if (result.revision)
+              this.coordinator.remember(boardId, result.revision);
+            for (const item of result.removed)
+              this.coordinator.emit(boardId, 'event:action-item:delete', item);
+            return result.removed.length;
+          });
+        } catch (error) {
+          const failure = error as {
+            commitUnknown?: boolean;
+            code?: string;
+            message?: string;
+          };
+          if (failure.message === 'BOARD_NOT_FOUND') continue;
+          if (failure.commitUnknown) this.coordinator.dirty(boardId);
+          this.logger.warn({
+            message: 'Cancelled action-item cleanup failed for board',
+            boardId,
+            unknownCommit: !!failure.commitUnknown,
+            sqlstate: /^[0-9A-Z]{5}$/.test(failure.code ?? '')
+              ? failure.code
+              : undefined,
+          });
+        }
+      }
+      return deleted;
+    } finally {
+      this.purgingActionItems = false;
+    }
   }
 
   @Cron('0 3 * * *')

@@ -129,3 +129,99 @@ it('late comment snapshots cannot restore the text from before an edit', () => {
   });
   expect(state.cards[0]).toMatchObject({ text: 'Edited text', comments: 0 });
 });
+
+it('applies final-family unique votes and every explicit child[] without altering old siblings, comments or Action Items', () => {
+  const state = initial();
+  state.cards = [
+    { id: 'target', column: 'b', likes: ['u1'] },
+    { id: 'target-child', parent: 'target', column: 'b', likes: ['u2'] },
+    { id: 'incoming', column: 'a', likes: ['u1', 'u3'], text: 'Own idea' },
+    {
+      id: 'incoming-child',
+      parent: 'incoming',
+      column: 'a',
+      likes: ['u2', 'u3'],
+    },
+    { id: 'unrelated', column: 'a', likes: ['u1'] },
+  ];
+  state.actionItems = [{ id: 'ai', sourceCardId: 'incoming-child' }];
+  const spent = (user) =>
+    state.cards.filter((card) => card.likes.includes(user)).length;
+  expect(spent('u1')).toBe(3);
+  const payload = {
+    card: { id: 'incoming', parent: 'target', column: 'b', likes: [] },
+    affectedChildren: [
+      { id: 'target-child', parent: 'target', column: 'b', likes: [] },
+      { id: 'incoming-child', parent: 'target', column: 'b', likes: [] },
+    ],
+    extraData: {
+      fromParent: null,
+      toParent: { id: 'target', likes: ['u1', 'u2', 'u3'] },
+    },
+  };
+  applyBoardEvent(state, 'event:card:group', payload);
+  applyBoardEvent(state, 'event:card:group', payload);
+  expect(
+    state.cards
+      .filter((card) => card.parent === 'target')
+      .every((card) => card.likes.length === 0),
+  ).toBe(true);
+  expect(state.cards.find((card) => card.id === 'incoming').text).toBe(
+    'Own idea',
+  );
+  expect(spent('u1')).toBe(2);
+  expect(spent('u2')).toBe(1);
+  expect(spent('u3')).toBe(1);
+  expect(state.actionItems).toEqual([
+    { id: 'ai', sourceCardId: 'incoming-child' },
+  ]);
+  expect(state.comments).toEqual([
+    { id: 'comment', card: 'parent', text: 'Text' },
+  ]);
+  applyBoardEvent(state, 'event:card:move', {
+    card: { id: 'incoming-child', parent: null, column: 'b', likes: [] },
+    affectedChildren: [],
+    extraData: { fromParent: { id: 'target', likes: ['u1', 'u2', 'u3'] } },
+  });
+  expect(state.cards.find((card) => card.id === 'target').likes).toEqual([
+    'u1',
+    'u2',
+    'u3',
+  ]);
+  expect(
+    state.cards.find((card) => card.id === 'incoming-child').likes,
+  ).toEqual([]);
+});
+
+it('reparenting a child preserves former root/sibling votes and settles new family likes', () => {
+  const state = initial();
+  state.cards = [
+    { id: 'old-root', likes: ['u1'] },
+    { id: 'old-sibling', parent: 'old-root', likes: ['u2'] },
+    { id: 'child', parent: 'old-root', likes: ['u3'] },
+    { id: 'new-root', likes: ['u4'] },
+    { id: 'new-sibling', parent: 'new-root', likes: ['u5'] },
+  ];
+  applyBoardEvent(state, 'event:card:group', {
+    card: { id: 'child', parent: 'new-root', likes: [] },
+    affectedChildren: [{ id: 'new-sibling', likes: [] }],
+    extraData: {
+      fromParent: { id: 'old-root', likes: ['u1'] },
+      toParent: { id: 'new-root', likes: ['u3', 'u4', 'u5'] },
+    },
+  });
+  expect(state.cards.find((card) => card.id === 'old-root').likes).toEqual([
+    'u1',
+  ]);
+  expect(state.cards.find((card) => card.id === 'old-sibling').likes).toEqual([
+    'u2',
+  ]);
+  expect(state.cards.find((card) => card.id === 'new-root').likes).toEqual([
+    'u3',
+    'u4',
+    'u5',
+  ]);
+  expect(state.cards.find((card) => card.id === 'new-sibling').likes).toEqual(
+    [],
+  );
+});

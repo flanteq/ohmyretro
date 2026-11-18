@@ -20,7 +20,24 @@ import {
   WebSocketServer,
   WsException,
 } from '@nestjs/websockets';
-import { Injectable, Logger, UseInterceptors } from '@nestjs/common';
+import {
+  Injectable,
+  Logger,
+  UseInterceptors,
+  Optional,
+  UnauthorizedException,
+} from '@nestjs/common';
+import { ActionItemsService } from '../action-items/service';
+import { actionItemBoardCapabilities } from '../action-items/policy';
+import {
+  actionItemInput,
+  revision as validateRevision,
+} from '../action-items/validation';
+import type {
+  ActionItemOperation,
+  ActionItemViewer,
+  DeleteConfirmation,
+} from '../action-items/types';
 import { Socket, Server } from 'socket.io';
 import type { PoolClient } from 'pg';
 import type { CardEdit } from './card-edit-locks';
@@ -161,6 +178,12 @@ type EmptyStop = {
   revision?: string;
   timer?: BoardTimerSnapshot | null;
 };
+type QualificationCandidate = {
+  socket: BoardSocket;
+  user: Readonly<AuthUserExtended>;
+  binding: BoardBinding;
+  sessionGeneration: number;
+};
 
 type MutationContext = BoardTransaction & {
   emit: (event: string, payload: unknown) => void;
@@ -291,6 +314,37 @@ export class BoardsGateway {
     this.cardEdits.assertUnlocked(boardId, families.flat());
   }
 
+  private async assertPlacementHintAllowed(
+    user: AuthUserExtended,
+    boardId: string,
+    context: BoardTransaction,
+    source: { author: string },
+  ) {
+    let denial: Error | undefined;
+    for (const action of ['card:move', 'card:group', 'card:ungroup'] as const) {
+      try {
+        await this.permissionService.assertCan(
+          user,
+          boardId,
+          action,
+          source,
+          context,
+        );
+        return;
+      } catch (error) {
+        if (
+          !(error instanceof Error) ||
+          !['CARD_MOVE_FORBIDDEN', 'ACTION_NOT_ALLOWED_IN_PHASE'].includes(
+            error.message,
+          )
+        )
+          throw error;
+        denial ??= error;
+      }
+    }
+    throw denial ?? new Error('CARD_MOVE_FORBIDDEN');
+  }
+
   constructor(
     private readonly boardsService: BoardsService,
     private readonly cardsService: CardsService,
@@ -304,6 +358,7 @@ export class BoardsGateway {
     private readonly rates: RateLimiter,
     private readonly coordinator: BoardCoordinator = new BoardCoordinator(),
     receipts?: CommandReceiptsRepository,
+    @Optional() private readonly actionItems?: ActionItemsService,
   ) {
     this.capacity = new BoardCapacity(
       settings.limits.maxConcurrentBoards,
@@ -324,6 +379,260 @@ export class BoardsGateway {
       this.assertCurrentAuth(client);
       client.emit(event, payload);
     });
+  }
+
+  // R7's HTTP and WS adapters share this exact transactional command path.
+  private async actionItemCommand(
+    op: ActionItemOperation,
+    raw: unknown,
+    user: AuthUserExtended,
+    socket?: BoardSocket,
+  ) {
+    let release: (() => void) | undefined;
+    const commandId = (raw as { commandId?: string })?.commandId;
+    try {
+      const input = actionItemInput(op, raw);
+      const boardId = input.boardId;
+      const binding = socket?.data.boardBinding;
+      const assertSocket = () => {
+        if (socket) {
+          this.assertBinding(socket, boardId, input);
+          if (binding !== socket.data.boardBinding)
+            throw new Error('BOARD_NOT_JOINED');
+        }
+      };
+      assertSocket();
+      this.rates.take('durable', `${user.sub}:${boardId}`);
+      this.rates.take('actor', user.sub);
+      this.rates.take('board', boardId);
+      release = this.rates.admit(user.sub, boardId);
+      const fingerprint = commandFingerprint(op, businessInput(input));
+      const result = await this.coordinator.run(boardId, async () => {
+        assertSocket();
+        let value: ActionItemViewer | null = null;
+        let replay: CommandReceipt | null = null;
+        let changed = false,
+          resourceGone = false,
+          marker: string | undefined;
+        let refs: CommandRefs = { boardId };
+        let common: unknown;
+        let removed: { id: string; boardId: string } | undefined;
+        await this.sessionTransaction(user, async (db) => {
+          const board = (
+            await db.query<BoardRow>(
+              'SELECT * FROM boards WHERE id=$1 FOR UPDATE',
+              [boardId],
+            )
+          ).rows[0];
+          assertSocket();
+          if (socket) await this.assertAdmission(socket, boardId, db);
+          if (!board) throw new Error('BOARD_NOT_FOUND');
+          const context = { board, client: db };
+          const role = await this.actionItems!.role(context, user.sub);
+          if (!role) throw new Error('ACCESS_DENIED');
+          await this.reconcile(context);
+          replay = await this.receipts.lookup(
+            db,
+            user.sub,
+            boardId,
+            op,
+            input,
+            fingerprint,
+          );
+          if (replay) {
+            refs = replay.refs;
+            changed = replay.changed;
+            const item = refs.actionItemId
+              ? await this.actionItems!.repo.get(boardId, refs.actionItemId, db)
+              : null;
+            resourceGone = !item;
+            if (item)
+              value = (
+                await this.actionItems!.viewers([item], context, user, role)
+              )[0];
+          } else {
+            const outcome = await this.actionItems!.execute(
+              context,
+              user,
+              op,
+              input,
+              role,
+            );
+            refs = { boardId, actionItemId: outcome.item.id };
+            changed = outcome.changed;
+            if (outcome.deleted) {
+              resourceGone = true;
+              removed = { id: outcome.item.id, boardId };
+            } else {
+              value = (
+                await this.actionItems!.viewers(
+                  [outcome.item],
+                  context,
+                  user,
+                  role,
+                )
+              )[0];
+              if (changed)
+                common = (
+                  await this.actionItems!.common([outcome.item], db)
+                )[0];
+            }
+            const marked = await db.query<{ commit_revision: string }>(
+              `UPDATE boards SET commit_revision=commit_revision+1,last_activity_at=CASE WHEN $2 THEN clock_timestamp() ELSE last_activity_at END WHERE id=$1 RETURNING commit_revision`,
+              [boardId, changed],
+            );
+            marker = String(marked.rows[0].commit_revision);
+            await this.receipts.record(
+              db,
+              user.sub,
+              boardId,
+              op,
+              input,
+              fingerprint,
+              boardId,
+              changed,
+              refs,
+              [],
+              marker,
+            );
+          }
+          assertSocket();
+        });
+        if (marker) this.coordinator.remember(boardId, marker);
+        if (common) {
+          try {
+            this.coordinator.emit(boardId, 'event:action-item:upsert', common);
+          } catch {
+            this.coordinator.dirty(boardId);
+          }
+        }
+        if (removed) {
+          try {
+            this.coordinator.emit(boardId, 'event:action-item:delete', removed);
+          } catch {
+            this.coordinator.dirty(boardId);
+          }
+        }
+        return {
+          ok: true as const,
+          status: changed ? ('applied' as const) : ('noop' as const),
+          commandId: input.commandId,
+          replayed: !!replay,
+          result: {
+            refs: projectRefs(refs),
+            ...(resourceGone ? { resourceGone: true } : {}),
+          },
+          stream: socket ? this.coordinator.cursor(socket.id) : null,
+          needsSync: !!replay,
+          ...(!socket ? { value } : {}),
+        };
+      });
+      return {
+        ...result,
+        stream:
+          socket && socket.data.boardBinding === binding
+            ? this.coordinator.cursor(socket.id)
+            : null,
+        needsSync:
+          result.needsSync ||
+          (socket
+            ? this.coordinator.needsSync(socket.id)
+            : this.coordinator.hasDirty(boardId)),
+      };
+    } catch (error) {
+      return commandError(error, commandId);
+    } finally {
+      release?.();
+    }
+  }
+
+  @SubscribeMessage('action-item:create')
+  @BoardMessage('action-item:create')
+  handleActionItemCreate(
+    @MessageBody() data: unknown,
+    @ConnectedSocket() socket: BoardSocket,
+  ) {
+    return this.actionItemCommand(
+      'action-item:create',
+      data,
+      socket.data.user!,
+      socket,
+    );
+  }
+  @SubscribeMessage('action-item:delete')
+  @BoardMessage('action-item:delete')
+  handleActionItemDelete(
+    @MessageBody() data: unknown,
+    @ConnectedSocket() socket: BoardSocket,
+  ) {
+    return this.actionItemCommand(
+      'action-item:delete',
+      data,
+      socket.data.user!,
+      socket,
+    );
+  }
+  httpActionItemDelete(
+    boardId: string,
+    actionItemId: string,
+    user: AuthUserExtended,
+    body: Record<string, unknown>,
+  ) {
+    return this.actionItemCommand(
+      'action-item:delete',
+      { ...body, boardId, actionItemId },
+      user,
+    );
+  }
+  @SubscribeMessage('action-item:update')
+  @BoardMessage('action-item:update')
+  handleActionItemUpdate(
+    @MessageBody() data: unknown,
+    @ConnectedSocket() socket: BoardSocket,
+  ) {
+    return this.actionItemCommand(
+      'action-item:update',
+      data,
+      socket.data.user!,
+      socket,
+    );
+  }
+  @SubscribeMessage('action-item:status:set')
+  @BoardMessage('action-item:status:set')
+  handleActionItemStatus(
+    @MessageBody() data: unknown,
+    @ConnectedSocket() socket: BoardSocket,
+  ) {
+    return this.actionItemCommand(
+      'action-item:status:set',
+      data,
+      socket.data.user!,
+      socket,
+    );
+  }
+  httpActionItemUpdate(
+    boardId: string,
+    actionItemId: string,
+    user: AuthUserExtended,
+    body: Record<string, unknown>,
+  ) {
+    return this.actionItemCommand(
+      'action-item:update',
+      { ...body, boardId, actionItemId },
+      user,
+    );
+  }
+  httpActionItemStatus(
+    boardId: string,
+    actionItemId: string,
+    user: AuthUserExtended,
+    body: Record<string, unknown>,
+  ) {
+    return this.actionItemCommand(
+      'action-item:status:set',
+      { ...body, boardId, actionItemId },
+      user,
+    );
   }
 
   private assertCurrentAuth(client: BoardSocket) {
@@ -537,6 +846,123 @@ export class BoardsGateway {
     this.coordinator.remember(boardId, latest);
   }
 
+  private qualificationCandidateCurrent(
+    candidate: QualificationCandidate,
+    boardId: string,
+  ) {
+    const { socket, user, binding } = candidate;
+    try {
+      this.assertReadPrincipal(socket, user);
+      this.assertBinding(socket, boardId, binding);
+      return (
+        this.sockets.get(socket.id) === socket &&
+        socket.data.boardBinding === binding &&
+        socket.data.user!.session === user.session &&
+        user.session!.generation === candidate.sessionGeneration &&
+        this.socketToUser.get(socket.id) === this.clientKey(boardId, user.sub)
+      );
+    } catch (error) {
+      if (
+        error instanceof Error &&
+        [
+          'AUTH_UNAUTHORIZED',
+          'AUTH_UNAVAILABLE',
+          'BOARD_NOT_JOINED',
+          'BOARD_CONNECTION_REPLACED',
+          'BOARD_NOT_FOUND',
+        ].includes(error.message)
+      )
+        return false;
+      throw error;
+    }
+  }
+
+  private captureQualificationCohort(boardId: string) {
+    const candidates: QualificationCandidate[] = [];
+    for (const socket of this.sockets.values()) {
+      const binding = socket.data.boardBinding,
+        user = socket.data.user;
+      if (
+        !binding ||
+        binding.boardId !== boardId ||
+        !binding.admissionId ||
+        !user?.session
+      )
+        continue;
+      const candidate = {
+        socket,
+        binding,
+        user: Object.freeze({ ...user }),
+        sessionGeneration: user.session.generation,
+      };
+      if (this.qualificationCandidateCurrent(candidate, boardId))
+        candidates.push(candidate);
+    }
+    return candidates;
+  }
+
+  private async lockQualificationCohort(db: PoolClient, boardId: string) {
+    const candidates = this.captureQualificationCohort(boardId);
+    const locked = new Map<string, string>();
+    // Reuse the full canonical auth guard, not a second session validity model.
+    // Shared locks are stable-ordered; no board lock has been acquired yet.
+    for (const candidate of [...candidates].sort((a, b) =>
+      a.user.session!.id.localeCompare(b.user.session!.id),
+    )) {
+      const id = candidate.user.session!.id;
+      if (locked.has(id)) continue;
+      try {
+        await this.sessions.lock(db, candidate.user);
+        locked.set(id, candidate.user.sub);
+      } catch (error) {
+        if (!(error instanceof UnauthorizedException)) throw error;
+      }
+    }
+    return candidates.filter(
+      (c) => locked.get(c.user.session!.id) === c.user.sub,
+    );
+  }
+
+  private async qualifyOnlineCohort(
+    context: BoardTransaction,
+    candidates: QualificationCandidate[],
+  ) {
+    const valid: QualificationCandidate[] = [];
+    for (const candidate of candidates) {
+      if (!this.qualificationCandidateCurrent(candidate, context.board.id))
+        continue;
+      try {
+        await this.sessions.final(context.client, candidate.user);
+        valid.push(candidate);
+      } catch (error) {
+        if (!(error instanceof UnauthorizedException)) throw error;
+      }
+    }
+    // Final in-memory presence guard immediately precedes SQL qualification.
+    // SQL rechecks admission, ACL and wall-clock expiry under the held locks.
+    const byUser = new Map(
+      valid
+        .filter((c) => this.qualificationCandidateCurrent(c, context.board.id))
+        .map((c) => [c.user.sub, c]),
+    );
+    const rows = [...byUser.values()];
+    for (let offset = 0; offset < rows.length; offset += 50) {
+      const chunk = rows
+        .slice(offset, offset + 50)
+        .filter((c) => this.qualificationCandidateCurrent(c, context.board.id))
+        .map((c) => ({
+          userId: c.user.sub,
+          sessionId: c.user.session!.id,
+          admissionId: c.binding.admissionId!,
+        }));
+      await this.boardsRepo.qualifyOnlineParticipants(
+        context.board.id,
+        chunk,
+        context.client,
+      );
+    }
+  }
+
   private mutation(
     boardId: string,
     client: BoardSocket,
@@ -592,6 +1018,12 @@ export class BoardsGateway {
         const cleanup: CleanupRef[] = [];
         let value: EphemeralSuccess | undefined;
         await this.sessionTransaction(user, async (db) => {
+          const phaseCohort =
+            op === 'phase:set' &&
+            (data as MutationInput & { targetPhase?: string }).targetPhase ===
+              'brainstorm'
+              ? await this.lockQualificationCohort(db, boardId)
+              : [];
           // A legacy-invalid preflight is only a hint. Recheck it after queue
           // wait and the current session barrier, before touching board data.
           if (op) {
@@ -711,6 +1143,14 @@ export class BoardsGateway {
             },
           };
           value = await operation(context);
+          if (
+            op === 'phase:set' &&
+            board.phase === 'created' &&
+            context.changed &&
+            (data as MutationInput & { targetPhase?: string }).targetPhase ===
+              'brainstorm'
+          )
+            await this.qualifyOnlineCohort(context, phaseCohort);
           this.assertBinding(client, boardId, data);
           if (binding !== client.data.boardBinding)
             throw new Error('BOARD_NOT_JOINED');
@@ -1293,6 +1733,28 @@ export class BoardsGateway {
         id === user.sub ? 'online' : (clientsMap.get(id)?.status ?? 'offline'),
       role: rolesMap.get(id) ?? 'participant',
     }));
+    if (this.actionItems) {
+      const board = (
+        await db.query<BoardRow>('SELECT * FROM boards WHERE id=$1', [boardId])
+      ).rows[0];
+      const role = await this.actionItems.role({ board, client: db }, user.sub);
+      return {
+        ...state,
+        todayUtc: await this.actionItems.repo.todayUtc(db),
+        board: {
+          ...state.board,
+          actionItemCapabilities: actionItemBoardCapabilities(board, role),
+        },
+        actionItems: await this.actionItems.viewers(
+          state.actionItems ?? [],
+          { board, client: db },
+          user,
+          role,
+        ),
+        userLikes,
+        users: boardUsers,
+      };
+    }
     return { ...state, userLikes, users: boardUsers };
   }
 
@@ -1410,12 +1872,16 @@ export class BoardsGateway {
                       [data.boardId, user.sub, data.admissionId],
                     );
                   assertGeneration();
-                  if (context.board.phase !== 'closed') {
+                  if (
+                    ['brainstorm', 'voting', 'discussion'].includes(
+                      context.board.phase,
+                    )
+                  ) {
                     participationIntended = true;
                     await this.boardsRepo.recordParticipation(
                       data.boardId,
                       user.sub,
-                      'join',
+                      'active_phase',
                       context.client,
                     );
                   }
@@ -1444,7 +1910,7 @@ export class BoardsGateway {
                       participationIntended &&
                       !(
                         await db.query(
-                          'SELECT 1 FROM board_participation WHERE board_id=$1 AND user_id=$2',
+                          'SELECT 1 FROM board_members WHERE board_id=$1 AND user_id=$2 AND qualified_at IS NOT NULL',
                           [data.boardId, user.sub],
                         )
                       ).rowCount
@@ -2198,6 +2664,18 @@ export class BoardsGateway {
           data.cardId,
           context.client,
         );
+        if (this.actionItems) {
+          const detached = await this.actionItems.repo.detach(
+            data.boardId,
+            data.cardId,
+            context.client,
+          );
+          for (const item of await this.actionItems.common(
+            detached,
+            context.client,
+          ))
+            context.emit('event:action-item:upsert', item);
+        }
         const card = await this.cardsService.deleteCard(
           data.boardId,
           data.cardId,
@@ -2290,17 +2768,19 @@ export class BoardsGateway {
         const user = client.data.user;
         if (!user) throw new WsException('AUTH_UNAUTHORIZED');
 
-        await this.permissionService.assertCan(
-          user,
-          data.boardId,
-          'card:move',
-          undefined,
-          context,
-        );
         const source = await this.cardsService.getCardById(
           data.boardId,
           data.cardId,
           context.client,
+        );
+        await this.permissionService.assertCan(
+          user,
+          data.boardId,
+          source.parent && source.column === data.toColumn
+            ? 'card:ungroup'
+            : 'card:move',
+          source,
+          context,
         );
         if (source.column !== data.fromColumn) throw new Error('ACCESS_DENIED');
         await this.cardsService.assertColumnsOnBoard(
@@ -2371,11 +2851,16 @@ export class BoardsGateway {
         await this.permissionService.assertCan(
           user,
           data.boardId,
-          'card:move',
-          undefined,
+          'card:group',
+          sourceCard,
           context,
         );
-        if (sourceCard.parent === data.toCard) {
+        const target = await this.cardsService.getCardById(
+          data.boardId,
+          data.toCard,
+          context.client,
+        );
+        if (sourceCard.parent === target.id) {
           context.changed = false;
           context.emit('event:card:release', data.cardId);
           return { ok: true };
@@ -2384,17 +2869,12 @@ export class BoardsGateway {
         await this.permissionService.assertCan(
           user,
           data.boardId,
-          'card:move',
-          undefined,
+          'card:group',
+          sourceCard,
           context,
         );
-        if (data.cardId === data.toCard) throw new Error('ACCESS_DENIED');
-        const target = await this.cardsService.getCardById(
-          data.boardId,
-          data.toCard,
-          context.client,
-        );
-        if (target.parent) throw new Error('ACCESS_DENIED');
+        if (sourceCard.id === target.id || target.parent)
+          throw new Error('ACCESS_DENIED');
         await this.cardsService.assertColumnsOnBoard(
           data.boardId,
           [data.fromColumn, data.toColumn],
@@ -2412,7 +2892,7 @@ export class BoardsGateway {
         );
         if (client.connected === false || !client.data.user)
           throw new Error('AUTH_UNAUTHORIZED');
-        const affectedChildren = await this.cardsService.regroupChildren(
+        await this.cardsService.regroupChildren(
           data.cardId,
           data.fromColumn,
           data.toColumn,
@@ -2433,17 +2913,15 @@ export class BoardsGateway {
               context.client,
             )
           : null;
-        const toParent = cardCheck.parent
-          ? await this.cardsService.getCardById(
-              data.boardId,
-              data.toCard,
-              context.client,
-            )
-          : null;
-        const card = await this.cardsService.getCardById(
+        const finalFamily = await this.cardsService.consolidateFamilyLikes(
           data.boardId,
-          data.cardId,
+          target.id,
           context.client,
+        );
+        const card = finalFamily.find((item) => item.id === sourceCard.id)!;
+        const toParent = finalFamily.find((item) => item.id === target.id)!;
+        const affectedChildren = finalFamily.filter(
+          (item) => item.parent === target.id && item.id !== sourceCard.id,
         );
         const extraData = {
           fromParent: fromParent,
@@ -2474,17 +2952,16 @@ export class BoardsGateway {
         const user = client.data.user;
         if (!user) throw new WsException('AUTH_UNAUTHORIZED');
 
-        await this.permissionService.assertCan(
-          user,
-          data.boardId,
-          'card:move',
-          undefined,
-          context,
-        );
-        await this.cardsService.getCardById(
+        const source = await this.cardsService.getCardById(
           data.boardId,
           data.cardId,
           context.client,
+        );
+        await this.assertPlacementHintAllowed(
+          user,
+          data.boardId,
+          context,
+          source,
         );
         await this.assertFamilyUnlocked(data.boardId, [data.cardId], context);
         context.emit('event:card:grab', data.cardId);
@@ -2507,12 +2984,16 @@ export class BoardsGateway {
         const user = client.data.user;
         if (!user) throw new WsException('AUTH_UNAUTHORIZED');
 
-        await this.permissionService.assertCan(
+        const source = await this.cardsService.getCardById(
+          data.boardId,
+          data.cardId,
+          context.client,
+        );
+        await this.assertPlacementHintAllowed(
           user,
           data.boardId,
-          'card:move',
-          undefined,
           context,
+          source,
         );
         context.emit('event:card:release', data.cardId);
         return { ok: true };
@@ -3133,7 +3614,7 @@ export class BoardsGateway {
   async httpDelete(
     boardId: string,
     user: AuthUserExtended,
-    input: CommandInput,
+    input: DeleteConfirmation,
   ) {
     const rawBoardId = boardId;
     boardId = boardId.toLowerCase();
@@ -3142,7 +3623,15 @@ export class BoardsGateway {
       user,
       'http:board:delete',
       input,
-      { boardId: rawBoardId },
+      {
+        boardId: rawBoardId,
+        ...(input.expectedRevision !== undefined
+          ? { expectedRevision: input.expectedRevision }
+          : {}),
+        ...(input.confirmedActionItemsTotal !== undefined
+          ? { confirmedActionItemsTotal: input.confirmedActionItemsTotal }
+          : {}),
+      },
       async (context, cleanup) => {
         await this.permissionService.assertCan(
           user,
@@ -3152,6 +3641,34 @@ export class BoardsGateway {
           context,
         );
         cleanup.push(...this.cardEdits.refs(boardId));
+        if (this.actionItems) {
+          const counts = await this.actionItems.repo.counts(
+            boardId,
+            context.client,
+          );
+          if (input.expectedRevision !== undefined)
+            validateRevision(input.expectedRevision, 'expectedRevision', true);
+          if (
+            input.confirmedActionItemsTotal !== undefined &&
+            (!Number.isSafeInteger(input.confirmedActionItemsTotal) ||
+              input.confirmedActionItemsTotal < 0)
+          )
+            throw new Error('VALIDATION_ERROR');
+          if (
+            counts.total > 0 &&
+            (input.expectedRevision === undefined ||
+              input.confirmedActionItemsTotal === undefined)
+          )
+            throw new Error('BOARD_DELETE_CONFIRMATION_REQUIRED');
+          if (
+            (input.expectedRevision !== undefined &&
+              input.expectedRevision !==
+                String(context.board.commit_revision)) ||
+            (input.confirmedActionItemsTotal !== undefined &&
+              input.confirmedActionItemsTotal !== counts.total)
+          )
+            throw new Error('BOARD_DELETE_CONFIRMATION_CHANGED');
+        }
         return {
           changed: true,
           deleted: true,

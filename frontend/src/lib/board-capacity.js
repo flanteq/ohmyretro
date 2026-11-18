@@ -33,6 +33,7 @@ export function createBoardCapacity({
   let disposed = false,
     sequence = 0,
     pending = 0,
+    generation = 0,
     timer,
     receivedAt;
   const current = () => !disposed && isCurrent();
@@ -40,6 +41,7 @@ export function createBoardCapacity({
     if (!current()) return Promise.resolve(null);
     if (inflight.has(path)) return inflight.get(path);
     const id = ++sequence;
+    const readGeneration = generation;
     state.loading = true;
     state.failed = false;
     if (state.snapshot) state.stale = true;
@@ -48,6 +50,7 @@ export function createBoardCapacity({
       .then(() => request(path))
       .then((result) => {
         if (!current()) return null;
+        if (readGeneration !== generation) return result;
         const value = result?.capacity;
         if (!validCapacity(value)) {
           if (id === sequence) {
@@ -78,7 +81,7 @@ export function createBoardCapacity({
         return result;
       })
       .catch((error) => {
-        if (current() && id === sequence) {
+        if (current() && readGeneration === generation && id === sequence) {
           state.failed = true;
           state.stale = Boolean(state.snapshot);
         }
@@ -86,8 +89,10 @@ export function createBoardCapacity({
       })
       .finally(() => {
         if (inflight.get(path) === promise) inflight.delete(path);
-        pending--;
-        if (current()) state.loading = pending > 0;
+        if (readGeneration === generation) {
+          pending--;
+          if (current()) state.loading = pending > 0;
+        }
       });
     inflight.set(path, promise);
     return promise;
@@ -101,5 +106,12 @@ export function createBoardCapacity({
     state.stale = false;
     state.failed = false;
   }
-  return { state, read, dispose };
+  function invalidateReads() {
+    generation++;
+    inflight.clear();
+    pending = 0;
+    state.loading = false;
+    state.stale = Boolean(state.snapshot);
+  }
+  return { state, read, dispose, invalidateReads };
 }

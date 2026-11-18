@@ -3,6 +3,7 @@ import { createRouter, createWebHistory } from 'vue-router';
 import App from './App.vue';
 import Login from './pages/Login.vue';
 import MyBoards from './pages/MyBoards.vue';
+import MyActionItems from './pages/MyActionItems.vue';
 import Board from './pages/Board.vue';
 import Profile from './pages/Profile.vue';
 import NotFound from './pages/NotFound.vue';
@@ -14,6 +15,11 @@ export const router = createRouter({
   routes: [
     { path: '/', component: Login },
     { path: '/myboards', component: MyBoards, meta: { auth: true } },
+    {
+      path: '/my-action-items',
+      component: MyActionItems,
+      meta: { auth: true },
+    },
     { path: '/board/:id', component: Board, meta: { auth: true } },
     { path: '/profile', component: Profile, meta: { auth: true } },
     { path: '/:pathMatch(.*)*', component: NotFound },

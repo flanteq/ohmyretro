@@ -140,6 +140,27 @@ export class CardsService {
     }));
   }
 
+  async consolidateFamilyLikes(
+    boardId: string,
+    rootId: string,
+    client: PoolClient,
+  ) {
+    await this.cardsRepo.consolidateFamilyLikes(boardId, rootId, client);
+    return (await this.cardsRepo.getFamilyCards(boardId, rootId, client)).map(
+      (row) => ({
+        id: row.id,
+        text: row.text,
+        column: row.column_id,
+        author: row.author_id,
+        created: row.created_at,
+        likes: row.likes,
+        comments: row.comments_count,
+        children: row.children_count,
+        parent: row.parent_id,
+      }),
+    );
+  }
+
   async setLike(
     user: AuthUser,
     cardId: string,

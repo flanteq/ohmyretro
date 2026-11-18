@@ -5,6 +5,7 @@ const props = defineProps({
   label: String,
   triggerClass: { type: String, default: 'dropdown-trigger' },
   disabled: Boolean,
+  preserveFocus: Boolean,
   align: { type: String, default: 'start' },
 });
 const emit = defineEmits(['open', 'close']);
@@ -77,6 +78,12 @@ function outside(event) {
 function scroll(event) {
   if (!menu.value?.contains(event.target)) close();
 }
+function triggerEscape(event) {
+  if (!open.value) return;
+  event.preventDefault();
+  event.stopPropagation();
+  close(true);
+}
 function keyboard(event) {
   if (event.key === 'Escape') {
     event.preventDefault();
@@ -122,7 +129,7 @@ watch(
 watch(
   () => props.disabled,
   (disabled) => {
-    if (disabled) close();
+    if (disabled) close(props.preserveFocus && inside(document.activeElement));
   },
 );
 onBeforeUnmount(cleanup);
@@ -135,14 +142,15 @@ defineExpose({ close, focusFirst });
       type="button"
       :class="triggerClass"
       :aria-label="label"
-      :disabled="disabled"
+      :disabled="disabled && !preserveFocus"
+      :aria-disabled="disabled || undefined"
       aria-haspopup="menu"
       :aria-expanded="open"
       :aria-controls="open ? id : undefined"
       @click="toggle"
       @keydown.down.prevent="!open && toggle()"
       @keydown.up.prevent="!open && toggle()"
-      @keydown.esc.prevent="close(true)"
+      @keydown.esc="triggerEscape"
     >
       <slot name="trigger"
         ><span>{{ label }}</span

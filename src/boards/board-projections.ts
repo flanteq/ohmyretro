@@ -28,9 +28,48 @@ const BOARD = [
   'cards_count',
   'role',
   'timers',
+  'actionItemsTotal',
+  'actionItemsOpen',
+  'actionItemsDone',
+  'actionItemCapabilities',
 ] as const;
 const EDIT = ['cardId', 'editId', 'userId', 'name', 'released'] as const;
-const REFS = ['boardId', 'cardId', 'commentId'] as const;
+const REFS = ['boardId', 'cardId', 'commentId', 'actionItemId'] as const;
+const ACTION_ITEM = [
+  'id',
+  'boardId',
+  'sourceCardId',
+  'title',
+  'description',
+  'assigneeId',
+  'dueDate',
+  'status',
+  'version',
+  'createdAt',
+  'updatedAt',
+] as const;
+export function projectActionItemCore(value: unknown) {
+  return fields(value, ACTION_ITEM);
+}
+export function projectActionItem(value: unknown, viewer = false) {
+  const source = record(value);
+  return {
+    ...fields(value, ACTION_ITEM),
+    assignee:
+      source.assignee === null || source.assignee === undefined
+        ? null
+        : fields(source.assignee, ['id', 'name', 'discriminator']),
+    ...(viewer
+      ? {
+          capabilities: fields(source.capabilities, [
+            'canEditMetadata',
+            'canDelete',
+            'allowedStatuses',
+          ]),
+        }
+      : {}),
+  };
+}
 function record(value: unknown): Record<string, unknown> {
   if (!value || typeof value !== 'object' || Array.isArray(value))
     throw new Error('SERVER_ERROR');
@@ -68,6 +107,12 @@ export function projectBoard<T extends object>(
   );
   if ('timers' in result)
     (result as { timers: unknown }).timers = projectTimer(result.timers);
+  if ('actionItemCapabilities' in result)
+    (result as { actionItemCapabilities: unknown }).actionItemCapabilities =
+      fields(result.actionItemCapabilities, [
+        'canCreate',
+        'createUnavailableReason',
+      ]);
   return result;
 }
 export function projectCard(value: unknown) {
@@ -127,6 +172,7 @@ const preparedCommon = new WeakMap<
     columns: readonly unknown[];
     cards: readonly unknown[];
     comments: readonly unknown[];
+    actionItems: readonly unknown[];
   }
 >();
 export const PREPARED_COMMON_OVERHEAD_BYTES = 256;
@@ -135,6 +181,7 @@ export function prepareSnapshotCommon(value: {
   columns: unknown;
   cards: unknown;
   comments: unknown;
+  actionItems?: unknown;
 }) {
   const clone = (input: unknown): unknown => {
     if (input instanceof Date) return input.toISOString();
@@ -168,6 +215,11 @@ export function prepareSnapshotCommon(value: {
     comments: Object.freeze(
       list(value.comments).map((comment) => clone(projectComment(comment))),
     ),
+    actionItems: Object.freeze(
+      list(value.actionItems ?? []).map((item) =>
+        clone(projectActionItemCore(item)),
+      ),
+    ),
   });
   preparedCommon.set(common.columns, common);
   return common;
@@ -180,6 +232,7 @@ export function projectSnapshot(value: unknown) {
     'columns',
     'cards',
     'comments',
+    'actionItems',
     'users',
     'userLikes',
     'boardId',
@@ -189,6 +242,7 @@ export function projectSnapshot(value: unknown) {
     'revision',
     'requestId',
     'serverTime',
+    'todayUtc',
     'ownEdit',
     'edits',
     'icebreakers',
@@ -213,6 +267,9 @@ export function projectSnapshot(value: unknown) {
     out.comments = list(source.comments).map(projectComment);
   }
   out.users = list(source.users).map(projectPresence);
+  out.actionItems = list(source.actionItems ?? []).map((item) =>
+    projectActionItem(item, true),
+  );
   out.edits = list(source.edits).map((edit) => projectEdit(record(edit)));
   out.ownEdit = fields(source.ownEdit, ['cardId', 'editId']);
   out.icebreakers = strings(source.icebreakers);
@@ -244,6 +301,10 @@ export function projectEvent(event: string, value: unknown): unknown {
   if (event === 'state:timer') return projectTimer(value);
   const source = record(value);
   switch (event) {
+    case 'event:action-item:upsert':
+      return projectActionItem(value);
+    case 'event:action-item:delete':
+      return fields(value, ['id', 'boardId']);
     case 'event:card:create':
       return projectCard(value);
     case 'event:card:update':

@@ -64,35 +64,89 @@ r3Describe('R6 durable participation and export PostgreSQL barriers', () => {
   async function eligible(boardId: string, userId: string) {
     return !!(
       await f.pool.query(
-        'SELECT 1 FROM board_participation WHERE board_id=$1 AND user_id=$2',
+        'SELECT 1 FROM board_members WHERE board_id=$1 AND user_id=$2 AND qualified_at IS NOT NULL',
         [boardId, userId],
       )
     ).rowCount;
   }
-  it('backfills only current owners/moderators and never content/admissions/current participants', async () => {
-    const board = await f.board(owner, 'closed'),
-      moderator = await f.user(),
-      participant = await f.user();
-    await f.boards.roleSet(board.id, moderator.sub, 'moderator', 'public');
-    await f.pool.query(
-      'INSERT INTO board_admissions(board_id,user_id,admission_id) VALUES($1,$2,$3)',
-      [board.id, participant.sub, randomUUID()],
-    );
-    await f.cardsRepo.createCard(
-      participant,
-      board.columns[0],
-      'Legacy content',
-    );
-    await f.pool.query('DROP TABLE board_participation');
-    await f.pool.query(
-      readFileSync(
-        join(__dirname, '../../../migrations/010_board_participation.sql'),
-        'utf8',
-      ),
-    );
-    expect(await eligible(board.id, owner.sub)).toBe(true);
-    expect(await eligible(board.id, moderator.sub)).toBe(true);
-    expect(await eligible(board.id, participant.sub)).toBe(false);
+  it('preserves historical 010 backfill exactly in the unified 012 rows', async () => {
+    const legacy = await r3Fixture(true, false);
+    try {
+      const first = await legacy.user(),
+        moderator = await legacy.user(),
+        participant = await legacy.user();
+      const board = await legacy.boards.createBoard(
+        'Synthetic legacy',
+        false,
+        null,
+        null,
+      );
+      await legacy.pool.query(
+        `INSERT INTO board_members(board_id,user_id,role) VALUES($1,$2,'owner'),($1,$3,'moderator'),($1,$4,'participant')`,
+        [board.id, first.sub, moderator.sub, participant.sub],
+      );
+      const column = (
+        await legacy.pool.query<{ id: string }>(
+          'INSERT INTO board_columns(board_id,name) VALUES($1,$2) RETURNING id',
+          [board.id, 'Legacy'],
+        )
+      ).rows[0];
+      await legacy.cardsRepo.createCard(
+        participant,
+        column.id,
+        'Legacy content',
+      );
+      await legacy.pool.query(
+        'INSERT INTO board_admissions(board_id,user_id,admission_id) VALUES($1,$2,$3)',
+        [board.id, participant.sub, randomUUID()],
+      );
+      await legacy.pool.query('DROP TABLE board_participation');
+      await legacy.pool.query(
+        readFileSync(
+          join(__dirname, '../../../migrations/010_board_participation.sql'),
+          'utf8',
+        ),
+      );
+      const before = (
+        await legacy.pool.query(
+          'SELECT board_id,user_id,qualified_at,basis FROM board_participation ORDER BY user_id',
+        )
+      ).rows;
+      expect(before).toHaveLength(2);
+      const db = await legacy.pool.connect();
+      try {
+        await db.query('BEGIN');
+        await db.query(
+          readFileSync(
+            join(
+              __dirname,
+              '../../../migrations/012_board_member_qualification.sql',
+            ),
+            'utf8',
+          ),
+        );
+        await db.query('COMMIT');
+      } finally {
+        db.release();
+      }
+      expect(
+        (
+          await legacy.pool.query(
+            'SELECT board_id,user_id,qualified_at,basis FROM board_members WHERE qualified_at IS NOT NULL ORDER BY user_id',
+          )
+        ).rows,
+      ).toEqual(before);
+      expect(
+        (
+          await legacy.pool.query(
+            'SELECT qualified_at FROM board_members WHERE board_id=$1 AND user_id=$2',
+            [board.id, participant.sub],
+          )
+        ).rows[0],
+      ).toEqual({ qualified_at: null });
+    } finally {
+      await legacy.close();
+    }
   });
   it('records silent readonly joins, preserves demotion and denies late successful joins', async () => {
     const board = await f.board(owner),
@@ -178,6 +232,8 @@ r3Describe('R6 durable participation and export PostgreSQL barriers', () => {
       'INSERT INTO board_admissions(board_id,user_id,admission_id) VALUES($1,$2,$3)',
       [board.id, actor.sub, admissionId],
     );
+    await f.boards.roleSet(board.id, actor.sub, 'readonly', 'public');
+    expect(await eligible(board.id, actor.sub)).toBe(false);
     const transaction = stub<typeof f.boards.transaction>(
       f.boards.transaction.bind(f.boards),
     );
@@ -196,7 +252,7 @@ r3Describe('R6 durable participation and export PostgreSQL barriers', () => {
           let participation = false;
           db.query = stub<typeof db.query>(
             async (text: string, values?: unknown[]) => {
-              if (text.includes('INSERT INTO board_participation'))
+              if (text.includes('INSERT INTO board_members'))
                 participation = true;
               if (text === 'COMMIT' && participation && !fired) {
                 fired = true;

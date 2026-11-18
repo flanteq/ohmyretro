@@ -1,10 +1,18 @@
 <script setup>
-import { ref, computed, onMounted, onBeforeUnmount, watch } from 'vue';
+import {
+  ref,
+  computed,
+  onMounted,
+  onBeforeUnmount,
+  watch,
+  nextTick,
+} from 'vue';
 import { api, createBoardApiScope } from '../lib/api';
 import { boardCommandApplied, boardCommandError } from '../lib/board-command';
 import {
   session,
   report,
+  notify,
   captureSession,
   isSessionCurrent,
 } from '../lib/session';
@@ -21,12 +29,33 @@ import Dropdown from '../components/Dropdown.vue';
 import ExportMenu from '../components/ExportMenu.vue';
 import { confirmAction } from '../lib/confirmation';
 import { boardNotice, dismissBoardNotice } from '../lib/board-notice';
+import { createBoardDeletion } from '../lib/board-delete';
+import ChoiceDropdown from '../components/ChoiceDropdown.vue';
+import BoardActionItemsDialog from '../components/BoardActionItemsDialog.vue';
+import { actionItemSummaryCounts } from '../lib/action-items';
 const groups = ref([]),
   loading = ref(true),
+  loaded = ref(false),
   failed = ref(false),
   creating = ref(false),
   actionId = ref(null);
+const actionItemsBoard = ref(null);
 const pages = { owner: 1, participant: 1 };
+const actionItemsFilter = ref('all');
+const actionItemFilters = computed(() => [
+  { value: 'all', label: t('app.actionItems.filterAll') },
+  { value: 'any', label: t('app.actionItems.filterAny') },
+  { value: 'open', label: t('app.actionItems.filterOpen') },
+]);
+const itemSummary = (board) => {
+  const { done, total } = actionItemSummaryCounts(board);
+  return `${t('app.actionItems.title')}: ${t('app.actionItems.done')} ${done} / ${t('app.actionItems.total')} ${total}`;
+};
+function actionItemsChanged() {
+  accessEpoch++;
+  capacity.invalidateReads();
+  load();
+}
 const actorId = session.user.id;
 const boardNoticeText = computed(() => {
   const notice = boardNotice.value;
@@ -42,10 +71,40 @@ const actorSession = captureSession();
 let disposed = false;
 const isCurrent = () => !disposed && isSessionCurrent(actorSession);
 const mutate = createBoardApiScope(actorId, isCurrent);
+const deleteBoard = createBoardDeletion({ mutate, isCurrent });
 const capacity = createBoardCapacity({ request: api, isCurrent });
 const boardsPath = () =>
-  `/api/boards/my?ownerPage=${pages.owner}&participantPage=${pages.participant}`;
-let loadSequence = 0;
+  `/api/boards/my?ownerPage=${pages.owner}&participantPage=${pages.participant}&actionItems=${actionItemsFilter.value}`;
+watch(actionItemsFilter, () => {
+  pages.owner = 1;
+  pages.participant = 1;
+  load();
+});
+let loadSequence = 0,
+  accessEpoch = 0;
+async function closeActionItems() {
+  const id = actionItemsBoard.value;
+  actionItemsBoard.value = null;
+  await nextTick();
+  document
+    .querySelector(`[data-action-items-board="${id}"]`)
+    ?.focus({ preventScroll: true });
+}
+async function actionItemsDenied(id) {
+  accessEpoch++;
+  capacity.invalidateReads();
+  groups.value = groups.value.map((group) => ({
+    ...group,
+    boards: group.boards.filter((board) => board.id !== id),
+  }));
+  if (actionItemsBoard.value === id) actionItemsBoard.value = null;
+  notify(t('app.actionItems.unavailable'), true);
+  await nextTick();
+  if (document.activeElement === document.body)
+    document
+      .querySelector('.myboards-action-item-filter .choice-trigger')
+      ?.focus({ preventScroll: true });
+}
 async function refreshCapacity() {
   try {
     await capacity.read(boardsPath());
@@ -61,7 +120,12 @@ watch(
     session.suspended,
   ],
   () => {
-    if (!isSessionCurrent(actorSession)) capacity.dispose();
+    if (!isSessionCurrent(actorSession)) {
+      capacity.dispose();
+      groups.value = [];
+      mutate.dispose();
+      actionItemsBoard.value = null;
+    }
   },
   { flush: 'sync' },
 );
@@ -72,21 +136,42 @@ onBeforeUnmount(() => {
 });
 async function load(group, page) {
   if (group) pages[group] = page;
-  const sequence = ++loadSequence;
+  const sequence = ++loadSequence,
+    epoch = accessEpoch;
   loading.value = true;
   failed.value = false;
   try {
     const result = await capacity.read(boardsPath());
-    if (isCurrent() && sequence === loadSequence) groups.value = result.columns;
+    if (isCurrent() && sequence === loadSequence && epoch === accessEpoch) {
+      groups.value = result.columns;
+      loaded.value = true;
+      for (const column of result.columns)
+        pages[column.id] = column.pagination.page;
+    }
   } catch (error) {
     if (!isCurrent() || sequence !== loadSequence) return;
-    failed.value = true;
+    failed.value = !groups.value.length;
     report(error);
   } finally {
     if (isCurrent() && sequence === loadSequence) loading.value = false;
   }
 }
 async function action(board, kind) {
+  if (kind === 'delete') {
+    if (actionId.value) return;
+    actionId.value = board.id;
+    try {
+      const outcome = await deleteBoard(board.id);
+      if (outcome && !boardCommandApplied(outcome))
+        report(boardCommandError(outcome));
+      if (outcome && isCurrent()) await load();
+    } catch (error) {
+      report(error);
+    } finally {
+      actionId.value = null;
+    }
+    return;
+  }
   if (
     !(await confirmAction(
       t(
@@ -133,6 +218,17 @@ async function action(board, kind) {
 onMounted(() => {
   document.title = `${t('app.boards')} · OhMyRetro`;
   load();
+});
+function foreground() {
+  if (isCurrent() && document.visibilityState !== 'hidden') load();
+}
+window.addEventListener('focus', foreground);
+window.addEventListener('online', foreground);
+document.addEventListener('visibilitychange', foreground);
+onBeforeUnmount(() => {
+  window.removeEventListener('focus', foreground);
+  window.removeEventListener('online', foreground);
+  document.removeEventListener('visibilitychange', foreground);
 });
 </script>
 <template>
@@ -186,7 +282,17 @@ onMounted(() => {
       </button>
     </div>
     <BoardCapacity :state="capacity.state" @refresh="refreshCapacity" />
-    <div v-if="loading" class="loading-state" role="status">
+    <div class="action-item-list-toolbar myboards-action-items-tools">
+      <div class="myboards-action-item-filter">
+        <span>{{ t('app.actionItems.filter') }}</span
+        ><ChoiceDropdown
+          v-model="actionItemsFilter"
+          :label="t('app.actionItems.filter')"
+          :options="actionItemFilters"
+        />
+      </div>
+    </div>
+    <div v-if="loading && !loaded" class="loading-state" role="status">
       {{ t('app.loading') }}
     </div>
     <div v-else-if="failed" class="empty-state">
@@ -212,8 +318,18 @@ onMounted(() => {
         </div>
         <div v-if="!group.boards.length" class="empty-state compact">
           <Icon name="boards" :size="32" />
-          <p>{{ t('app.empty') }}</p>
-          <span class="hint">{{ t('app.emptyHint') }}</span>
+          <p>
+            {{
+              t(
+                actionItemsFilter === 'all'
+                  ? 'app.empty'
+                  : 'app.actionItems.filteredEmpty',
+              )
+            }}
+          </p>
+          <span v-if="actionItemsFilter === 'all'" class="hint">{{
+            t('app.emptyHint')
+          }}</span>
         </div>
         <div v-else class="boards-grid">
           <article
@@ -239,6 +355,22 @@ onMounted(() => {
             <div class="tile-meta">
               <span>{{ board.cards_count }} {{ t('app.cards') }}</span
               ><span>{{ formatDate(board.created_at) }}</span>
+              <button
+                v-if="board.actionItemsTotal > 0"
+                type="button"
+                :data-action-items-board="board.id"
+                class="board-item-summary"
+                aria-haspopup="dialog"
+                :aria-label="itemSummary(board)"
+                :title="itemSummary(board)"
+                @click="actionItemsBoard = board.id"
+              >
+                <Icon name="checklist" :size="15" /><span
+                  >{{ actionItemSummaryCounts(board).done }}/{{
+                    actionItemSummaryCounts(board).total
+                  }}</span
+                >
+              </button>
             </div>
             <div class="tile-footer">
               <span>{{ board.owner_name || session.user.name }}</span>
@@ -329,6 +461,14 @@ onMounted(() => {
       :capacity="capacity.state"
       @refresh-capacity="refreshCapacity"
       @close="creating = false"
+    />
+    <BoardActionItemsDialog
+      v-if="actionItemsBoard"
+      :key="actionItemsBoard"
+      :board-id="actionItemsBoard"
+      @close="closeActionItems"
+      @denied="actionItemsDenied"
+      @changed="actionItemsChanged"
     />
   </div>
 </template>

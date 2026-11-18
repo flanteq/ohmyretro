@@ -55,6 +55,9 @@ export type BoardPhaseState = Pick<
 };
 export type BoardWithTimer = BoardRow & { timers: BoardTimerSnapshot | [] };
 export type BoardListRow = BoardRow & {
+  actionItemsTotal?: number;
+  actionItemsOpen?: number;
+  actionItemsDone?: number;
   owner_id: string | null;
   owner_name: string | null;
   columns_count: string;
@@ -62,6 +65,7 @@ export type BoardListRow = BoardRow & {
   role: BoardRole;
 };
 export type CommandRefs = {
+  actionItemId?: string;
   boardId?: string;
   cardId?: string;
   commentId?: string;

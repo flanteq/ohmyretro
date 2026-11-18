@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { can, assignableRoles } from '../src/lib/policy';
+import {
+  BOARD_POLICY,
+  PHASE_POLICY,
+  GLOBAL_POLICY,
+} from '../../src/boards/boards.policy';
 const policies = {
   global: { 'board:manage:role': ['owner', 'moderator'] },
   board: { participant: ['card:create', 'comment:delete:own'], readonly: [] },
@@ -58,4 +63,44 @@ describe('permissions', () => {
       assignableRoles('participant', 'readonly', 'actor', 'target'),
     ).toEqual([]);
   });
+});
+
+it('uses G2 source-author placement independently of unchanged edit and readonly voting rights', () => {
+  const current = {
+    board: BOARD_POLICY,
+    phase: PHASE_POLICY,
+    global: GLOBAL_POLICY,
+  };
+  for (const role of ['owner', 'moderator', 'participant', 'readonly'])
+    for (const phase of [
+      'created',
+      'brainstorm',
+      'voting',
+      'discussion',
+      'closed',
+    ])
+      for (const author of ['u', 'foreign']) {
+        const permitted =
+          ['owner', 'moderator'].includes(role) ||
+          (role === 'participant' && phase === 'brainstorm' && author === 'u');
+        for (const action of ['card:group', 'card:ungroup', 'card:move'])
+          expect(
+            can(current, role, phase, 'u', action, { id: 'source', author }),
+            `${role}/${phase}/${author}/${action}`,
+          ).toBe(permitted);
+      }
+  expect(can(current, 'participant', 'brainstorm', 'u', 'card:group')).toBe(
+    false,
+  );
+  expect(
+    can(current, 'participant', 'discussion', 'u', 'card:edit', {
+      author: 'u',
+    }),
+  ).toBe(true);
+  expect(
+    can(current, 'participant', 'discussion', 'u', 'card:edit', {
+      author: 'other',
+    }),
+  ).toBe(false);
+  expect(can(current, 'readonly', 'voting', 'u', 'card:like')).toBe(true);
 });

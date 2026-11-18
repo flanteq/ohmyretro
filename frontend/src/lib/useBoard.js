@@ -46,6 +46,7 @@ export function useBoard(boardId) {
     users: [],
     icebreakers: [],
     edits: [],
+    actionItems: [],
   });
   const status = ref('connecting'),
     ready = ref(false),
@@ -464,6 +465,14 @@ export function useBoard(boardId) {
         return false;
       }
     }
+    if (
+      batch.changes.some(({ event }) =>
+        ['event:role:set', 'state:board:phase'].includes(event),
+      )
+    )
+      queueMicrotask(() => {
+        if (isCurrent()) requestSnapshot();
+      });
     return true;
   }
   function clearDomain() {
@@ -476,6 +485,7 @@ export function useBoard(boardId) {
       'users',
       'icebreakers',
       'edits',
+      'actionItems',
     ])
       state[key] = key === 'board' ? {} : [];
   }
@@ -691,8 +701,10 @@ export function useBoard(boardId) {
       'users',
       'icebreakers',
       'edits',
+      'actionItems',
     ])
       state[key] = snapshot[key] || (key === 'board' ? {} : []);
+    state.todayUtc = snapshot.todayUtc || '';
     for (const batch of accepted.batches)
       if (!applyChanges(batch)) {
         clearSnapshot(false);
