@@ -28,6 +28,7 @@ export function applyBoardEvent(state, event, payload) {
     state.actionItemAuthority = (state.actionItemAuthority || 0) + 1;
     for (const item of state.actionItems || []) delete item.capabilities;
     delete state.board.actionItemCapabilities;
+    delete state.board.continuation;
   }
   const updateCard = (card) => card && replaceById(state.cards, card);
   if (event === 'event:card:create') updateCard(payload);

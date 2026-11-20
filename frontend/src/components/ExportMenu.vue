@@ -24,9 +24,14 @@ const props = defineProps({
   isCurrent: { type: Function, required: true },
   lazy: Boolean,
   compact: Boolean,
+  exportEnabled: { type: Boolean, default: true },
+  keepVisible: Boolean,
+  menuLabel: String,
 });
 const actorSession = captureSession();
 const status = ref(null),
+  root = ref(null),
+  retryButton = ref(null),
   dropdown = ref(null),
   checking = ref(false),
   failed = ref(false),
@@ -49,10 +54,17 @@ const permitted = computed(
 );
 
 async function refreshStatus() {
-  if (!current()) return;
+  if (!current() || !props.exportEnabled) return;
   statusController?.abort();
   const controller = new AbortController();
   statusController = controller;
+  const trigger = root.value?.querySelector('[aria-haspopup="menu"]');
+  // Retry disappears while checking. Keep Escape on this menu's stable trigger.
+  if (menuOpen && document.activeElement === retryButton.value)
+    trigger?.focus({ preventScroll: true });
+  const focusOrigin = document.activeElement;
+  const restoreFocus =
+    focusOrigin === trigger || focusOrigin === retryButton.value;
   checking.value = true;
   failed.value = false;
   const timeout = setTimeout(() => controller.abort(), EXPORT_TIMEOUT_MS);
@@ -79,13 +91,22 @@ async function refreshStatus() {
     clearTimeout(timeout);
     if (current() && statusController === controller) {
       checking.value = false;
-      if (menuOpen) dropdown.value?.focusFirst();
+      // Retry removes its own button while loading. Restore its keyboard path,
+      // but never move focus away from a leading action chosen in the meantime.
+      const focus = document.activeElement;
+      if (
+        menuOpen &&
+        restoreFocus &&
+        (focus === focusOrigin ||
+          (focus === document.body && !focusOrigin?.isConnected))
+      )
+        dropdown.value?.focusFirst();
     }
   }
 }
 function opened() {
   menuOpen = true;
-  if (!busy.value) refreshStatus();
+  if (props.exportEnabled && !busy.value) refreshStatus();
 }
 function cancelDownload() {
   downloadController?.abort();
@@ -93,6 +114,7 @@ function cancelDownload() {
 async function download(format, close) {
   if (
     !current() ||
+    !props.exportEnabled ||
     busy.value ||
     checking.value ||
     !permitted.value ||
@@ -105,10 +127,11 @@ async function download(format, close) {
   const controller = new AbortController();
   downloadController = controller;
   let timedOut = false;
-  downloadTimeout = setTimeout(() => {
+  const timeout = setTimeout(() => {
     timedOut = true;
     controller.abort();
   }, EXPORT_TIMEOUT_MS);
+  downloadTimeout = timeout;
   try {
     const result = await apiBlob(path, {
       method: 'POST',
@@ -127,28 +150,47 @@ async function download(format, close) {
       saveReport(
         result,
         format,
-        () => current() && !controller.signal.aborted && permitted.value,
+        () =>
+          current() &&
+          downloadController === controller &&
+          !controller.signal.aborted &&
+          permitted.value,
       )
     )
       announcement.value = t('app.export.started');
   } catch (error) {
-    if (!current()) return;
+    if (!current() || downloadController !== controller) return;
     if (timedOut) report(new Error('EXPORT_TIMEOUT'));
     else if (!controller.signal.aborted) report(error);
     announcement.value = '';
   } finally {
-    clearTimeout(downloadTimeout);
-    if (downloadController === controller) downloadController = null;
-    if (current()) busy.value = false;
+    clearTimeout(timeout);
+    if (downloadController === controller) {
+      downloadController = null;
+      if (current()) busy.value = false;
+    }
   }
+}
+// A caller can be temporarily unavailable while refreshing its board snapshot.
+// Cancel that snapshot's work without retiring this mounted session forever.
+function reset() {
+  dropdown.value?.close();
+  const pendingStatus = statusController,
+    pendingDownload = downloadController;
+  statusController = null;
+  downloadController = null;
+  pendingStatus?.abort();
+  pendingDownload?.abort();
+  clearTimeout(downloadTimeout);
+  status.value = null;
+  checking.value = false;
+  failed.value = false;
+  busy.value = false;
+  announcement.value = '';
 }
 function dispose() {
   disposed = true;
-  dropdown.value?.close();
-  statusController?.abort();
-  downloadController?.abort();
-  clearTimeout(downloadTimeout);
-  status.value = null;
+  reset();
 }
 watch(
   () => [
@@ -165,7 +207,8 @@ watch(
 watch(
   () => props.isCurrent(),
   (value) => {
-    if (!value) dispose();
+    if (!value) reset();
+    else if (!props.lazy) refreshStatus();
   },
   { flush: 'sync' },
 );
@@ -176,6 +219,13 @@ watch(
     else status.value = null;
   },
 );
+watch(
+  () => props.exportEnabled,
+  (enabled) => {
+    if (!enabled) reset();
+    else if (!props.lazy) refreshStatus();
+  },
+);
 onMounted(() => {
   if (!props.lazy) refreshStatus();
 });
@@ -183,10 +233,14 @@ onBeforeUnmount(dispose);
 </script>
 
 <template>
-  <div v-if="lazy || status?.canExport !== false" class="export-control">
+  <div
+    ref="root"
+    v-if="keepVisible || lazy || status?.canExport !== false"
+    class="export-control"
+  >
     <Dropdown
       ref="dropdown"
-      :label="label"
+      :label="menuLabel || label"
       :title="compact ? label : undefined"
       :trigger-class="
         compact ? 'icon-button' : 'button secondary export-trigger'
@@ -196,77 +250,87 @@ onBeforeUnmount(dispose);
       @close="menuOpen = false"
     >
       <template #trigger>
-        <Icon name="download" :size="compact ? 20 : 16" />
-        <template v-if="!compact">
-          <span>{{ label }}</span>
-          <Icon name="down" :size="14" class="export-chevron" />
-        </template>
+        <slot name="trigger" :label="label" :busy="busy">
+          <Icon name="download" :size="compact ? 20 : 16" />
+          <template v-if="!compact">
+            <span>{{ label }}</span>
+            <Icon name="down" :size="14" class="export-chevron" />
+          </template>
+        </slot>
       </template>
       <template #default="{ close }">
-        <template v-if="busy">
-          <p class="dropdown-heading" role="status">
-            {{ t('app.export.preparing') }}
-          </p>
-          <button
-            type="button"
-            role="menuitem"
-            @click="
-              cancelDownload();
-              close(true);
-            "
-          >
-            <Icon name="close" :size="16" /><span>{{ t('app.cancel') }}</span>
-          </button>
-        </template>
-        <template v-else>
-          <p v-if="checking" class="dropdown-heading" role="status">
-            {{ t('app.export.checking') }}
-          </p>
-          <template v-else-if="failed || !status">
+        <slot name="leading-actions" :close="close" />
+        <template v-if="exportEnabled">
+          <template v-if="busy">
             <p class="dropdown-heading" role="status">
-              {{ t('app.export.statusFailed') }}
+              {{ t('app.export.preparing') }}
             </p>
-            <button type="button" role="menuitem" @click="refreshStatus">
-              <Icon name="refresh" :size="16" /><span>{{
-                t('app.retry')
-              }}</span>
-            </button>
-          </template>
-          <template v-else-if="permitted">
             <button
-              v-if="status.authorsAllowed"
-              type="button"
-              role="menuitemcheckbox"
-              :aria-checked="includeAuthors"
-              @click="includeAuthors = !includeAuthors"
-            >
-              <span class="export-checkbox" aria-hidden="true"
-                ><Icon v-if="includeAuthors" name="check" :size="13"
-              /></span>
-              <span>{{ t('app.export.authors') }}</span>
-            </button>
-            <div class="export-separator" role="separator"></div>
-            <button
-              v-for="format in status.formats"
-              :key="format"
               type="button"
               role="menuitem"
-              @click="download(format, close)"
+              @click="
+                cancelDownload();
+                close(true);
+              "
             >
-              <Icon name="download" :size="16" /><span>{{
-                format === 'pdf' ? 'PDF' : 'Markdown'
-              }}</span>
+              <Icon name="close" :size="16" /><span>{{ t('app.cancel') }}</span>
             </button>
           </template>
-          <p v-else class="dropdown-heading" role="status">
-            {{
-              t(
-                status.closed
-                  ? 'errors.EXPORT_FORBIDDEN'
-                  : 'errors.EXPORT_NOT_CLOSED',
-              )
-            }}
-          </p>
+          <template v-else>
+            <p v-if="checking" class="dropdown-heading" role="status">
+              {{ t('app.export.checking') }}
+            </p>
+            <template v-else-if="failed || !status">
+              <p class="dropdown-heading" role="status">
+                {{ t('app.export.statusFailed') }}
+              </p>
+              <button
+                ref="retryButton"
+                type="button"
+                role="menuitem"
+                @click="refreshStatus"
+              >
+                <Icon name="refresh" :size="16" /><span>{{
+                  t('app.retry')
+                }}</span>
+              </button>
+            </template>
+            <template v-else-if="permitted">
+              <button
+                v-if="status.authorsAllowed"
+                type="button"
+                role="menuitemcheckbox"
+                :aria-checked="includeAuthors"
+                @click="includeAuthors = !includeAuthors"
+              >
+                <span class="export-checkbox" aria-hidden="true"
+                  ><Icon v-if="includeAuthors" name="check" :size="13"
+                /></span>
+                <span>{{ t('app.export.authors') }}</span>
+              </button>
+              <div class="export-separator" role="separator"></div>
+              <button
+                v-for="format in status.formats"
+                :key="format"
+                type="button"
+                role="menuitem"
+                @click="download(format, close)"
+              >
+                <Icon name="download" :size="16" /><span>{{
+                  format === 'pdf' ? 'PDF' : 'Markdown'
+                }}</span>
+              </button>
+            </template>
+            <p v-else class="dropdown-heading" role="status">
+              {{
+                t(
+                  status.closed
+                    ? 'errors.EXPORT_FORBIDDEN'
+                    : 'errors.EXPORT_NOT_CLOSED',
+                )
+              }}
+            </p>
+          </template>
         </template>
       </template>
     </Dropdown>

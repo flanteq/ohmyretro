@@ -29,6 +29,8 @@ export type BoardTimerSnapshot =
 export type BoardTimerRow = BoardTimer & { board_id: string };
 export type BoardRow = {
   id: string;
+  series_id?: string | null;
+  series?: import('./series/types').SeriesSummary | null;
   name: string;
   created_at: Date;
   phase: RetroPhase;
@@ -62,9 +64,12 @@ export type BoardListRow = BoardRow & {
   owner_name: string | null;
   columns_count: string;
   cards_count: string;
+  members_count: string;
   role: BoardRole;
 };
 export type CommandRefs = {
+  previousBoardId?: string;
+  seriesId?: string;
   actionItemId?: string;
   boardId?: string;
   cardId?: string;

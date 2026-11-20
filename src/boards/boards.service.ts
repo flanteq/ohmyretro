@@ -1,3 +1,5 @@
+import { continuationCapability } from './series/types';
+import type { MyBoardsQuery } from './my-boards-query';
 import { boardCreate, page } from '../common/runtime-validation';
 import { projectBoard } from './board-projections';
 import { SessionService } from '../auth/session.service';
@@ -25,6 +27,10 @@ import { CommentsService } from 'src/comments/comments.service';
 import { RetroPhase, PHASE_TRANSITIONS } from './boards.policy';
 
 const BOARDS_COLUMNS_CONFIG = {
+  all: {
+    id: 'all' as const,
+    style: 'border-secondary-subtle bg-body-tertiary',
+  },
   owner: {
     id: 'owner' as const,
     style: 'border-success-subtle bg-success-subtle',
@@ -198,6 +204,16 @@ export class BoardsService {
     if (!board) return null;
     return {
       ...projectBoard(board),
+      isGuest: board.is_guest,
+      series: board.series ?? null,
+      ...('role' in board
+        ? {
+            continuation: continuationCapability(
+              board,
+              board.role as BoardRole,
+            ),
+          }
+        : {}),
       board_type: board.password_hash
         ? ('protected' as const)
         : ('public' as const),
@@ -210,10 +226,11 @@ export class BoardsService {
     participantPage?: string,
     client?: PoolClient,
     actionItemsFilter = 'all',
+    query: MyBoardsQuery = {},
   ) {
     const ownerRequested = page(ownerPage, 'ownerPage');
     const participantRequested = page(participantPage, 'participantPage');
-    if (this.actionItems) {
+    if (this.actionItems || Object.keys(query).length) {
       if (!['all', 'any', 'open'].includes(actionItemsFilter))
         throw new Error('VALIDATION_ERROR');
       // One SQL statement owns the authorization snapshot, totals and page rows.
@@ -223,8 +240,10 @@ export class BoardsService {
         participantRequested,
         actionItemsFilter,
         client!,
+        query,
       );
       return {
+        seriesOptions: rows[0]?.series_options ?? [],
         columns: rows.map((row) => ({
           ...BOARDS_COLUMNS_CONFIG[row.group_role],
           boards: row.boards.map((b) => this.mapBoard(b)),
@@ -262,6 +281,7 @@ export class BoardsService {
     ]);
 
     return {
+      seriesOptions: [],
       columns: [
         {
           ...BOARDS_COLUMNS_CONFIG.owner,

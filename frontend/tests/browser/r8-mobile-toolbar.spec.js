@@ -1,0 +1,865 @@
+import { test, expect } from '@playwright/test';
+import { parseSocketPacket } from './r3-helpers';
+
+// Compiled App, synthetic HTTP/Engine.IO only; no database or server mutations.
+const boardId = '22222222-2222-2222-2222-222222222222';
+const actorId = '11111111-1111-1111-1111-111111111111';
+const childId = '44444444-4444-4444-4444-444444444444';
+const series = {
+  id: '55555555-5555-5555-5555-555555555555',
+  name: 'Long series name '.repeat(10),
+};
+const item = {
+  id: '77777777-7777-7777-7777-777777777777',
+  boardId,
+  title: 'Current obligation',
+  description: 'Synthetic detail',
+  status: 'open',
+  version: '1',
+  assigneeId: null,
+  assignee: null,
+  dueDate: null,
+  sourceCardId: null,
+  createdAt: '2026-11-19T00:00:00Z',
+  updatedAt: '2026-11-19T00:00:00Z',
+  capabilities: {
+    canEditMetadata: true,
+    canDelete: true,
+    allowedStatuses: ['open', 'in_progress', 'done'],
+  },
+};
+
+async function fixture(page, options = {}) {
+  const requests = [],
+    writes = [],
+    downloads = [],
+    errors = [];
+  let occupied = false,
+    childReadable = true,
+    statusCode = 200,
+    exportAllowed = true,
+    contextCode = 200,
+    holdContext = false;
+  const heldContext = [];
+  const phase = options.phase || 'closed',
+    role = options.role || 'owner';
+  const board = {
+    id: boardId,
+    name: 'Long meeting title '.repeat(10),
+    phase,
+    max_likes: 5,
+    isGuest: false,
+    series,
+    continuation: {
+      canContinue: ['owner', 'moderator'].includes(role),
+      unavailableReason: null,
+    },
+    actionItemCapabilities: { canCreate: true },
+    timers:
+      options.timer === false
+        ? null
+        : { duration_minutes: 15, is_running: false, started_at: null },
+  };
+  const snapshot = (payload) => ({
+    ...payload,
+    boardId,
+    subscriptionId: 'synthetic-toolbar-subscription',
+    epoch: 'synthetic-toolbar-epoch',
+    revision: 0,
+    board,
+    columns: [{ id: 'ideas', name: 'Ideas', color: 'mint' }],
+    cards: [],
+    comments: [],
+    users: Array.from({ length: options.people || 1 }, (_, index) => ({
+      id:
+        index === 0
+          ? actorId
+          : `00000000-0000-0000-0000-${String(index).padStart(12, '0')}`,
+      name: `Example ${index + 1}`,
+      role: index === 0 ? role : 'participant',
+      status: 'online',
+    })),
+    icebreakers: [],
+    edits: [],
+    actionItems: [item],
+    todayUtc: '2026-11-19',
+    serverTime: Date.now(),
+  });
+  // Engine.IO polling transport avoids a real Socket.IO server and preserves the
+  // normal join/snapshot/query flow in the compiled Vue Board.
+  let packets = [],
+    waiting = [];
+  function send(packet) {
+    packets.push(packet);
+    waiting.splice(0).forEach((resolve) => resolve());
+  }
+  await page.route('**/socket.io/**', async (route) => {
+    const request = route.request(),
+      url = new URL(request.url());
+    let body = 'ok';
+    if (request.method() === 'POST') {
+      for (const raw of (request.postData() || '').split('\x1e')) {
+        if (raw.startsWith('40'))
+          send('40' + JSON.stringify({ sid: 'toolbar-socket' }));
+        const packet = parseSocketPacket(raw);
+        if (!packet?.event) continue;
+        const ack = {
+          ok: true,
+          ...packet.payload,
+          epoch: 'synthetic-toolbar-epoch',
+          revision: 0,
+          serverTime: Date.now(),
+        };
+        if (packet.ack) send(`43${packet.ack}${JSON.stringify([ack])}`);
+        if (['board:join', 'board:sync'].includes(packet.event))
+          send(
+            '42' + JSON.stringify(['board:state', snapshot(packet.payload)]),
+          );
+      }
+    } else if (!url.searchParams.has('sid')) {
+      body =
+        '0' +
+        JSON.stringify({
+          sid: 'toolbar-engine',
+          upgrades: [],
+          pingInterval: 60000,
+          pingTimeout: 60000,
+        });
+    } else {
+      if (!packets.length)
+        await new Promise((resolve) => waiting.push(resolve));
+      body = packets.splice(0).join('\x1e');
+    }
+    await route.fulfill({ status: 200, contentType: 'text/plain', body });
+  });
+  await page.addInitScript(() => {
+    const nativeFetch = window.fetch;
+    window.toolbarDownload = { hold: false, pending: [] };
+    window.toolbarStatus = { hold: false, pending: [] };
+    window.fetch = async (...args) => {
+      const response = await nativeFetch(...args);
+      if (
+        window.toolbarDownload.hold &&
+        new URL(args[0], location.href).pathname.endsWith('/export')
+      )
+        await new Promise((resolve) =>
+          window.toolbarDownload.pending.push(resolve),
+        );
+      if (
+        window.toolbarStatus.hold &&
+        new URL(args[0], location.href).pathname.endsWith('/export/status')
+      )
+        await new Promise((resolve) =>
+          window.toolbarStatus.pending.push(resolve),
+        );
+      return response;
+    };
+  });
+  page.on('pageerror', (error) => errors.push(error.message));
+  page.on('download', (download) => downloads.push(download));
+  await page.route('**/api/**', async (route) => {
+    const request = route.request(),
+      path = new URL(request.url()).pathname;
+    requests.push({ path, method: request.method() });
+    let code = 200,
+      body = {};
+    if (path === '/api/auth/me')
+      body = {
+        sessionId: 'synthetic-toolbar-session',
+        user: { sub: actorId, name: 'Example', type: 'ldap' },
+      };
+    else if (path === '/api/ui')
+      body = {
+        providers: {},
+        policies: {
+          global: { 'board:manage': ['owner', 'moderator'] },
+          board: {},
+          phase: {},
+        },
+      };
+    else if (path === `/api/boards/${boardId}/view`)
+      body = { board: { name: board.name }, needsAccess: false };
+    else if (path === '/api/boards/my')
+      body = {
+        columns: [
+          {
+            id: 'all',
+            boards: [
+              {
+                ...board,
+                name: 'Synthetic latest meeting',
+                board_type: 'public',
+                role,
+                owner_name: 'Example',
+                cards_count: 0,
+                created_at: '2026-11-19T00:00:00Z',
+                actionItemsTotal: 1,
+                actionItemsOpen: 1,
+                actionItemsDone: 0,
+              },
+            ],
+            pagination: { total: 1, page: 1, pages: 1 },
+          },
+        ],
+        capacity: {
+          used: 1,
+          max: 8,
+          free: 7,
+          perBoardMax: 20,
+          asOf: Date.now(),
+        },
+        seriesOptions: [series],
+      };
+    else if (path.endsWith('/continuation'))
+      body = {
+        boardId,
+        phase,
+        isGuest: false,
+        series,
+        continuation: {
+          canContinue: !occupied && phase === 'closed',
+          unavailableReason: occupied
+            ? 'occupied'
+            : phase !== 'closed'
+              ? 'phase'
+              : null,
+          mode: 'next',
+          version: '1',
+          ...(occupied && childReadable
+            ? {
+                existingBoard: {
+                  id: childId,
+                  name: 'First LIVE successor after deleted middle',
+                  url: `/board/${childId}`,
+                },
+              }
+            : {}),
+        },
+        seed: {
+          columns: [{ name: 'Ideas', color: 'mint' }],
+          accessMode: 'public',
+        },
+      };
+    else if (path.endsWith('/series/history'))
+      body = {
+        series,
+        items: [
+          {
+            id: boardId,
+            name: 'Latest meeting',
+            phase,
+            createdAt: '2026-11-19T00:00:00Z',
+          },
+        ],
+        pagination: { total: 1, page: 1, pages: 1 },
+      };
+    else if (path.endsWith('/series/action-items'))
+      body = {
+        series,
+        items: [],
+        todayUtc: '2026-11-19',
+        pagination: { total: 0, page: 1, pages: 1 },
+      };
+    else if (path.endsWith('/action-items'))
+      body = { board, items: [item], todayUtc: '2026-11-19' };
+    else if (path.endsWith('/export/status')) {
+      code = statusCode;
+      body = {
+        canExport: exportAllowed,
+        closed: true,
+        authorsAllowed: options.authors !== false,
+        formats: ['pdf', 'markdown'],
+      };
+    } else if (path.endsWith('/export')) {
+      writes.push(request.postDataJSON());
+      const format = request.postDataJSON().format;
+      await route.fulfill({
+        status: 200,
+        contentType: format === 'pdf' ? 'application/pdf' : 'text/markdown',
+        headers: {
+          'Content-Disposition': `attachment; filename="synthetic.${format === 'pdf' ? 'pdf' : 'md'}"`,
+        },
+        body:
+          format === 'pdf'
+            ? '%PDF-1.4\nsynthetic\n%%EOF'
+            : '# Synthetic report',
+      });
+      return;
+    } else throw new Error(`Unexpected toolbar fixture request ${path}`);
+    if (path.endsWith('/continuation')) {
+      code = contextCode;
+      if (holdContext)
+        await new Promise((resolve) => heldContext.push(resolve));
+    }
+    await route.fulfill({
+      status: code,
+      contentType: 'application/json',
+      body: JSON.stringify(body),
+    });
+  });
+  return {
+    requests,
+    writes,
+    downloads,
+    errors,
+    occupied(value = true) {
+      occupied = value;
+    },
+    childReadable(value) {
+      childReadable = value;
+    },
+    statusCode(value) {
+      statusCode = value;
+    },
+    exportAllowed(value) {
+      exportAllowed = value;
+    },
+    contextCode(value) {
+      contextCode = value;
+    },
+    holdContext(value = true) {
+      holdContext = value;
+    },
+    releaseContext() {
+      holdContext = false;
+      heldContext.splice(0).forEach((resolve) => resolve());
+    },
+  };
+}
+async function openBoard(page) {
+  await page.goto(`/board/${boardId}`);
+  await expect(page.locator('.board-page')).toHaveAttribute(
+    'data-connection',
+    'connected',
+  );
+}
+const actions = (page) =>
+  page.getByRole('button', { name: 'Действия', exact: true });
+const menu = (page) =>
+  page.getByRole('menu', { name: 'Действия', exact: true });
+
+const exportButton = (page) =>
+  page.locator('.board-toolbar-export button[aria-haspopup="menu"]');
+const exportMenu = (page) =>
+  page.getByRole('menu', { name: /^(Экспорт отчёта|Готовим отчёт…)$/ });
+
+async function prepareMyBoardsTrigger(page) {
+  await expect(page.locator('.board-tile')).toBeVisible();
+  await expect(menu(page)).toHaveCount(0);
+  await actions(page).scrollIntoViewIfNeeded();
+  // Dropdown deliberately closes on scroll; let driver scroll settle first.
+  const settle = () =>
+    page.evaluate(
+      () =>
+        new Promise((resolve) =>
+          requestAnimationFrame(() => requestAnimationFrame(resolve)),
+        ),
+    );
+  await settle();
+}
+async function openMyBoardsActions(page) {
+  await prepareMyBoardsTrigger(page);
+  const contextRead = page.waitForResponse(
+    (response) =>
+      new URL(response.url()).pathname ===
+      `/api/boards/${boardId}/continuation`,
+  );
+  await actions(page).click();
+  const response = await contextRead;
+  await response.finished();
+  await page.evaluate(
+    () =>
+      new Promise((resolve) =>
+        requestAnimationFrame(() => requestAnimationFrame(resolve)),
+      ),
+  );
+  await expect(menu(page)).toBeVisible();
+}
+
+for (const width of [320, 390, 430])
+  for (const phase of ['closed', 'voting', 'voting-timer'])
+    test(`mobile toolbar one row ${width} ${phase} long title series and management`, async ({
+      page,
+    }) => {
+      const mock = await fixture(page, {
+        phase: phase.startsWith('voting') ? 'voting' : phase,
+        timer: phase !== 'voting',
+        people: 50,
+      });
+      await page.setViewportSize({ width, height: 844 });
+      await openBoard(page);
+      await page.evaluate(
+        (theme) => (document.documentElement.dataset.theme = theme),
+        phase === 'closed' ? 'light' : 'dark',
+      );
+      const toolbar = page.locator('.board-toolbar');
+      await expect(toolbar.locator('.sort-trigger')).toBeVisible();
+      await expect(toolbar.locator('.controls-toggle')).toBeVisible();
+      await expect(toolbar.locator('.action-items-trigger')).toBeHidden();
+      await expect(toolbar.locator('.series-history-trigger')).toBeHidden();
+      await expect(toolbar.locator('.board-copy-trigger')).toBeHidden();
+      const geometry = await toolbar.evaluate((node) => {
+        const controls = [...node.querySelectorAll('button')].filter(
+          (el) => el.getBoundingClientRect().width,
+        );
+        const rects = controls.map((el) => el.getBoundingClientRect());
+        return {
+          tops: rects.map((r) => r.top),
+          left: Math.min(...rects.map((r) => r.left)),
+          right: Math.max(...rects.map((r) => r.right)),
+          overflow: document.documentElement.scrollWidth - innerWidth,
+        };
+      });
+      expect(
+        Math.max(...geometry.tops) - Math.min(...geometry.tops),
+      ).toBeLessThanOrEqual(1);
+      expect(geometry.left).toBeGreaterThanOrEqual(0);
+      expect(geometry.right).toBeLessThanOrEqual(width);
+      expect(geometry.overflow).toBe(0);
+      if (phase.startsWith('voting'))
+        await expect(toolbar.locator('.votes-pill')).toHaveAttribute(
+          'aria-label',
+          'Осталось голосов: 5',
+        );
+      else await expect(toolbar.locator('.timer-pill')).toBeVisible();
+      await expect(toolbar.locator('.participants-toggle .count')).toHaveText(
+        '50',
+      );
+      if (phase === 'closed') await expect(exportButton(page)).toBeVisible();
+      else await expect(exportButton(page)).toBeHidden();
+      await actions(page).click();
+      await expect(
+        menu(page).getByRole('menuitem', { name: /^Задачи/ }),
+      ).toBeVisible();
+      await expect(
+        menu(page).getByRole('menuitem', { name: /^Встречи серии/ }),
+      ).toBeVisible();
+      await expect(
+        menu(page).getByRole('menuitem', { name: 'Скопировать ссылку' }),
+      ).toBeVisible();
+      const bounds = await menu(page).boundingBox();
+      expect(bounds.x).toBeGreaterThanOrEqual(0);
+      expect(bounds.x + bounds.width).toBeLessThanOrEqual(width);
+      await page.keyboard.press('Escape');
+      await expect(actions(page)).toBeFocused();
+      await toolbar.locator('.sort-trigger').click();
+      await page
+        .getByRole('menuitemradio', { name: 'По голосам', exact: true })
+        .click();
+      await expect(toolbar.locator('.sort-trigger')).toHaveAttribute(
+        'aria-label',
+        /По голосам/,
+      );
+      await page.screenshot({
+        path: test.info().outputPath(`toolbar-${width}-${phase}.png`),
+        fullPage: true,
+      });
+      expect(mock.errors).toEqual([]);
+    });
+
+test('desktop retains visible actions and mobile participant has no management', async ({
+  page,
+}) => {
+  const mock = await fixture(page, { role: 'participant' });
+  await page.setViewportSize({ width: 1440, height: 1050 });
+  await openBoard(page);
+  for (const selector of [
+    '.action-items-trigger',
+    '.series-history-trigger',
+    '.board-copy-trigger',
+    '.export-trigger',
+  ])
+    await expect(page.locator(`.board-toolbar ${selector}`)).toBeVisible();
+  await expect(page.locator('.controls-toggle')).toHaveCount(0);
+  await expect(actions(page)).toHaveCount(0);
+  await page.screenshot({
+    path: test.info().outputPath('desktop-toolbar.png'),
+    fullPage: true,
+  });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(actions(page)).toBeVisible();
+  await expect(page.locator('.controls-toggle')).toHaveCount(0);
+  await actions(page).click();
+  await menu(page)
+    .getByRole('menuitem', { name: /^Задачи/ })
+    .click();
+  await expect(page.getByRole('dialog')).toBeVisible();
+  expect(mock.errors).toEqual([]);
+});
+
+test('mobile overflow is independent from the separate export error and forbidden menu', async ({
+  page,
+}) => {
+  const mock = await fixture(page);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await openBoard(page);
+  mock.statusCode(503);
+  await exportButton(page).click();
+  await expect(
+    exportMenu(page).getByRole('menuitem', { name: 'Повторить', exact: true }),
+  ).toBeVisible();
+  await expect(
+    exportMenu(page).getByRole('menuitem', { name: /^Задачи/ }),
+  ).toHaveCount(0);
+  mock.statusCode(200);
+  mock.exportAllowed(false);
+  await page.evaluate(() => (window.toolbarStatus.hold = true));
+  await exportMenu(page)
+    .getByRole('menuitem', { name: 'Повторить', exact: true })
+    .click();
+  await expect(
+    exportMenu(page).getByRole('menuitem', { name: 'Повторить', exact: true }),
+  ).toHaveCount(0);
+  await expect(exportMenu(page)).toContainText('Проверяем доступ к экспорту');
+  await expect
+    .poll(() => page.evaluate(() => window.toolbarStatus.pending.length))
+    .toBe(1);
+  await expect(exportButton(page)).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(exportMenu(page)).toHaveCount(0);
+  await expect(exportButton(page)).toBeFocused();
+  await page.evaluate(() => {
+    window.toolbarStatus.hold = false;
+    window.toolbarStatus.pending.splice(0).forEach((resolve) => resolve());
+  });
+  await page.evaluate(
+    () =>
+      new Promise((resolve) =>
+        requestAnimationFrame(() => requestAnimationFrame(resolve)),
+      ),
+  );
+  await expect(exportMenu(page)).toHaveCount(0);
+  await expect(exportButton(page)).toBeFocused();
+  await actions(page).click();
+  await expect(
+    menu(page).getByRole('menuitem', { name: /^Задачи/ }),
+  ).toBeVisible();
+  await expect(
+    menu(page).getByRole('menuitem', { name: /^Встречи серии/ }),
+  ).toBeVisible();
+  await expect(
+    menu(page).getByRole('menuitem', { name: 'PDF', exact: true }),
+  ).toHaveCount(0);
+  expect(mock.errors).toEqual([]);
+});
+
+test('one mobile export controller survives menu close PDF MD authors and cancellation', async ({
+  page,
+}) => {
+  const mock = await fixture(page);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await openBoard(page);
+  await exportButton(page).click();
+  const authors = exportMenu(page).getByRole('menuitemcheckbox', {
+    name: 'Включать авторов',
+  });
+  await expect(authors).toBeVisible();
+  await authors.click();
+  await page.evaluate(() => (window.toolbarDownload.hold = true));
+  await exportMenu(page)
+    .getByRole('menuitem', { name: 'PDF', exact: true })
+    .click();
+  await expect(exportMenu(page)).toHaveCount(0);
+  await expect.poll(() => mock.writes.length).toBe(1);
+  await expect
+    .poll(() => page.evaluate(() => window.toolbarDownload.pending.length))
+    .toBe(1);
+  expect(mock.downloads).toHaveLength(0);
+  await page.setViewportSize({ width: 430, height: 844 });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.evaluate(() => {
+    window.toolbarDownload.hold = false;
+    window.toolbarDownload.pending.splice(0).forEach((resolve) => resolve());
+  });
+  await expect.poll(() => mock.downloads.length).toBe(1);
+  expect(mock.writes[0]).toMatchObject({
+    format: 'pdf',
+    includeAuthors: false,
+  });
+  await exportButton(page).click();
+  await exportMenu(page)
+    .getByRole('menuitem', { name: 'Markdown', exact: true })
+    .click();
+  await expect.poll(() => mock.downloads.length).toBe(2);
+  await exportButton(page).click();
+  await expect(
+    exportMenu(page).getByRole('menuitem', { name: 'PDF', exact: true }),
+  ).toBeVisible();
+  await page.evaluate(() => (window.toolbarDownload.hold = true));
+  await exportMenu(page)
+    .getByRole('menuitem', { name: 'PDF', exact: true })
+    .click();
+  await expect
+    .poll(() => page.evaluate(() => window.toolbarDownload.pending.length))
+    .toBe(1);
+  await exportButton(page).click();
+  await exportMenu(page)
+    .getByRole('menuitem', { name: 'Отмена', exact: true })
+    .click();
+  await page.evaluate(() => {
+    window.toolbarDownload.hold = false;
+    window.toolbarDownload.pending.splice(0).forEach((resolve) => resolve());
+  });
+  await expect(exportButton(page)).toBeFocused();
+  await exportButton(page).click();
+  await expect(
+    exportMenu(page).getByRole('menuitem', { name: 'PDF', exact: true }),
+  ).toBeVisible();
+  expect(mock.downloads).toHaveLength(2);
+  expect(mock.errors).toEqual([]);
+});
+
+test('MyBoards reads continuation only for open menu and hides occupied continuation', async ({
+  page,
+}) => {
+  const mock = await fixture(page);
+  mock.occupied();
+  await page.goto('/myboards');
+  await expect(page.locator('.board-tile')).toBeVisible();
+  expect(
+    mock.requests.filter((r) => r.path.endsWith('/continuation')),
+  ).toHaveLength(0);
+  await openMyBoardsActions(page);
+  await expect
+    .poll(
+      () =>
+        mock.requests.filter((r) => r.path.endsWith('/continuation')).length,
+    )
+    .toBe(1);
+  await expect(
+    menu(page).getByRole('menuitem', { name: 'Продолжить серию' }),
+  ).toHaveCount(0);
+  await expect(
+    menu(page).getByRole('menuitem', { name: 'Открыть ретро' }),
+  ).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  mock.occupied(false);
+  await openMyBoardsActions(page);
+  await expect(
+    menu(page).getByRole('menuitem', { name: 'Продолжить серию' }),
+  ).toBeVisible();
+  await menu(page).getByRole('menuitem', { name: 'Продолжить серию' }).click();
+  await expect(
+    page.getByRole('dialog', { name: 'Продолжить серию' }),
+  ).toBeVisible();
+  expect(mock.errors).toEqual([]);
+});
+
+for (const phase of ['closed', 'discussion'])
+  test(`Board ${phase} occupied continuation links nearest live child only with current child ACL`, async ({
+    page,
+  }) => {
+    const mock = await fixture(page, { phase });
+    mock.occupied();
+    await page.setViewportSize({ width: 390, height: 844 });
+    await openBoard(page);
+    await page.locator('.controls-toggle').click();
+    const next = page.getByRole('link', {
+      name: 'Следующее ретро серии',
+      exact: true,
+    });
+    await expect(next).toHaveAttribute('href', `/board/${childId}`);
+    await expect(
+      page.getByRole('button', { name: 'Продолжить серию', exact: true }),
+    ).toHaveCount(0);
+    mock.childReadable(false);
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+    await expect(next).toHaveCount(0);
+    await expect(page.locator('.board-aside')).not.toContainText(
+      'First LIVE successor',
+    );
+    mock.occupied(false);
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+    if (phase === 'closed')
+      await expect(
+        page.getByRole('button', { name: 'Продолжить серию', exact: true }),
+      ).toBeVisible();
+    else
+      await expect(
+        page.getByRole('button', { name: 'Продолжить серию', exact: true }),
+      ).toHaveCount(0);
+    expect(mock.errors).toEqual([]);
+  });
+
+test('mobile unmount fences a late export Blob after route departure', async ({
+  page,
+}) => {
+  const mock = await fixture(page, { authors: false });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await openBoard(page);
+  await exportButton(page).click();
+  await expect(exportMenu(page).getByRole('menuitemcheckbox')).toHaveCount(0);
+  await expect(
+    exportMenu(page).getByRole('menuitem', { name: 'PDF', exact: true }),
+  ).toBeVisible();
+  await page.evaluate(() => (window.toolbarDownload.hold = true));
+  await exportMenu(page)
+    .getByRole('menuitem', { name: 'PDF', exact: true })
+    .click();
+  await expect
+    .poll(() => page.evaluate(() => window.toolbarDownload.pending.length))
+    .toBe(1);
+  const boardsRead = page.waitForResponse(
+    (response) => new URL(response.url()).pathname === '/api/boards/my',
+  );
+  await page.locator('a[href="/myboards"]').first().click();
+  await expect(page).toHaveURL(/myboards$/);
+  await boardsRead;
+  await expect(page.locator('.board-tile')).toBeVisible();
+  await page.evaluate(() => {
+    window.toolbarDownload.hold = false;
+    window.toolbarDownload.pending.splice(0).forEach((resolve) => resolve());
+  });
+  // This completed new menu read also settles the released old Blob consumer.
+  await openMyBoardsActions(page);
+  await expect(
+    menu(page).getByRole('menuitem', { name: 'Продолжить серию' }),
+  ).toBeVisible();
+  expect(mock.downloads).toHaveLength(0);
+  expect(mock.writes[0].includeAuthors).toBe(false);
+  expect(mock.errors).toEqual([]);
+});
+
+test('MyBoards beforeOpen keeps stable trigger and renders ready keyboard actions without loading jump', async ({
+  page,
+}) => {
+  const mock = await fixture(page, { role: 'moderator' });
+  await page.goto('/myboards');
+  await prepareMyBoardsTrigger(page);
+  // Compare the same pointer state: the established card hover lifts it by 3px.
+  await actions(page).hover();
+  await actions(page).evaluate(async (element) => {
+    await new Promise((resolve) =>
+      requestAnimationFrame(() => requestAnimationFrame(resolve)),
+    );
+    await Promise.all(
+      element
+        .closest('.board-tile')
+        .getAnimations()
+        .map((animation) => animation.finished),
+    );
+  });
+  const before = await actions(page).boundingBox();
+  mock.holdContext();
+  await actions(page).press('ArrowDown');
+  await expect(actions(page)).toHaveAttribute('aria-busy', 'true');
+  await expect(actions(page)).toHaveAttribute('aria-expanded', 'false');
+  await expect(menu(page)).toHaveCount(0);
+  await actions(page).click();
+  expect(
+    mock.requests.filter((r) => r.path.endsWith('/continuation')),
+  ).toHaveLength(1);
+  expect(await actions(page).boundingBox()).toEqual(before);
+  mock.releaseContext();
+  await expect(menu(page)).toBeVisible();
+  await expect(menu(page).getByRole('status')).toHaveCount(0);
+  await expect(
+    menu(page).getByRole('menuitem', { name: 'Продолжить серию' }),
+  ).toBeFocused();
+  expect(
+    mock.requests.filter((r) => r.path.endsWith('/continuation')),
+  ).toHaveLength(1);
+  expect(mock.errors).toEqual([]);
+});
+
+for (const cancel of [
+  'Escape',
+  'outside',
+  'focus',
+  'resize',
+  'refresh',
+  'navigate',
+])
+  test(`MyBoards pending beforeOpen cancellation ${cancel} never opens a late popup`, async ({
+    page,
+  }) => {
+    const mock = await fixture(page);
+    await page.goto('/myboards');
+    await prepareMyBoardsTrigger(page);
+    mock.holdContext();
+    await actions(page).click();
+    await expect(actions(page)).toHaveAttribute('aria-busy', 'true');
+    if (cancel === 'Escape') await page.keyboard.press('Escape');
+    if (cancel === 'outside') await page.locator('.page-heading h1').click();
+    if (cancel === 'focus')
+      await page.locator('.board-search-tools input[type="search"]').focus();
+    if (cancel === 'resize')
+      await page.setViewportSize({ width: 900, height: 800 });
+    if (cancel === 'refresh') await page.locator('.myboards-refresh').click();
+    if (cancel === 'navigate') await page.locator('.board-tile-title').click();
+    if (cancel !== 'navigate')
+      await expect(actions(page)).not.toHaveAttribute('aria-busy', 'true');
+    mock.releaseContext();
+    await page.evaluate(
+      () =>
+        new Promise((resolve) =>
+          requestAnimationFrame(() => requestAnimationFrame(resolve)),
+        ),
+    );
+    await expect(menu(page)).toHaveCount(0);
+    expect(mock.errors).toEqual([]);
+  });
+
+test('MyBoards context error retries via trigger and cancelled old response cannot overwrite ready menu', async ({
+  page,
+}) => {
+  const mock = await fixture(page);
+  await page.goto('/myboards');
+  await prepareMyBoardsTrigger(page);
+  mock.contextCode(503);
+  await actions(page).click();
+  await expect(
+    page.getByText(
+      'Не удалось подготовить действия. Откройте меню ещё раз, чтобы повторить.',
+      { exact: true },
+    ),
+  ).toBeVisible();
+  await expect(menu(page)).toHaveCount(0);
+  mock.contextCode(200);
+  mock.occupied();
+  mock.holdContext();
+  await actions(page).click();
+  await expect(actions(page)).toHaveAttribute('aria-busy', 'true');
+  await page.keyboard.press('Escape');
+  mock.occupied(false);
+  mock.holdContext(false);
+  await openMyBoardsActions(page);
+  await expect(
+    menu(page).getByRole('menuitem', { name: 'Продолжить серию' }),
+  ).toBeVisible();
+  mock.releaseContext();
+  await page.evaluate(
+    () =>
+      new Promise((resolve) =>
+        requestAnimationFrame(() => requestAnimationFrame(resolve)),
+      ),
+  );
+  await expect(
+    menu(page).getByRole('menuitem', { name: 'Продолжить серию' }),
+  ).toBeVisible();
+  expect(mock.errors).toEqual([]);
+});
+
+test('occupied moderator keeps popup closed without leaking inaccessible child', async ({
+  page,
+}) => {
+  const mock = await fixture(page, { role: 'moderator' });
+  mock.occupied();
+  mock.childReadable(false);
+  await page.goto('/myboards');
+  await prepareMyBoardsTrigger(page);
+  await actions(page).click();
+  await expect(
+    page.getByText('Нет доступных действий.', { exact: true }),
+  ).toBeVisible();
+  await expect(menu(page)).toHaveCount(0);
+  expect(await page.locator('body').textContent()).not.toContain(
+    'First LIVE successor',
+  );
+  mock.occupied(false);
+  await openMyBoardsActions(page);
+  await expect(
+    menu(page).getByRole('menuitem', { name: 'Продолжить серию' }),
+  ).toBeFocused();
+  expect(mock.errors).toEqual([]);
+});

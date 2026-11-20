@@ -1,3 +1,6 @@
+import { SeriesController } from './series/controller';
+import { SeriesService } from './series/service';
+import { SeriesRepository } from './series/repository';
 import { AvatarUploadInterceptor } from '../users/avatar-upload.interceptor';
 import { SecurityModule } from '../auth/security.module';
 import { WsRateInterceptor } from '../auth/ws-rate.interceptor';
@@ -33,11 +36,14 @@ import { ActionItemsController } from '../action-items/controller';
   imports: [SecurityModule],
   controllers: [
     BoardsController,
+    SeriesController,
     UsersController,
     ExportController,
     ActionItemsController,
   ],
   providers: [
+    SeriesService,
+    SeriesRepository,
     ActionItemsRepository,
     ActionItemsService,
     ExportRepository,

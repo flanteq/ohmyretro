@@ -6,6 +6,7 @@ import {
   ActionItemCommand,
   ActionItemOperation,
   PersonalActionItemQuery,
+  PersonalActionItemSectionsQuery,
 } from './types';
 
 export function personalActionItemQuery(
@@ -21,6 +22,31 @@ export function personalActionItemQuery(
     page: Math.min(page(requested, 'page'), 2147483647),
     filter: filter as PersonalActionItemQuery['filter'],
     sort: sort as PersonalActionItemQuery['sort'],
+  };
+}
+
+export function personalActionItemSectionsQuery(
+  input: Record<string, unknown>,
+): PersonalActionItemSectionsQuery {
+  if (input.view !== 'sections')
+    throw new InputError('VALIDATION_ERROR', 'view', 'INVALID_VALUE');
+  for (const field of ['page', 'filter'])
+    if (input[field] !== undefined)
+      throw new InputError('VALIDATION_ERROR', field, 'INVALID_VALUE');
+  const tasksFilter =
+    input.tasksFilter === undefined ? 'unfinished' : input.tasksFilter;
+  if (
+    !['unfinished', 'all', ...ACTION_ITEM_STATUSES].includes(
+      tasksFilter as never,
+    )
+  )
+    throw new InputError('VALIDATION_ERROR', 'tasksFilter', 'INVALID_VALUE');
+  return {
+    view: 'sections',
+    tasksFilter: tasksFilter as PersonalActionItemSectionsQuery['tasksFilter'],
+    sort: personalActionItemQuery(undefined, 'all', input.sort).sort,
+    overduePage: Math.min(page(input.overduePage, 'overduePage'), 2147483647),
+    tasksPage: Math.min(page(input.tasksPage, 'tasksPage'), 2147483647),
   };
 }
 

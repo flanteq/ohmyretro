@@ -35,6 +35,10 @@ import { sortCards } from '../lib/board-state';
 import Icon from '../components/Icon.vue';
 import RetroCard from '../components/RetroCard.vue';
 import ExportMenu from '../components/ExportMenu.vue';
+import Dropdown from '../components/Dropdown.vue';
+import ContinueRetro from '../components/ContinueRetro.vue';
+import SeriesContinuationAction from '../components/SeriesContinuationAction.vue';
+import SeriesHistoryDialog from '../components/SeriesHistoryDialog.vue';
 import ActionItemsDialog from '../components/ActionItemsDialog.vue';
 import { createBoardDeletion } from '../lib/board-delete';
 const router = useRouter();
@@ -42,7 +46,9 @@ const route = useRoute(),
   boardId = route.params.id.toLowerCase();
 let createdBoard = claimCreatedBoard(boardId);
 const board = useBoard(boardId);
-const actionItemsDialog = ref(null);
+const actionItemsDialog = ref(null),
+  continuing = ref(false),
+  historyOpen = ref(false);
 board.openActionItems = (cardId) => actionItemsDialog.value?.openList(cardId);
 board.createActionItem = (card) => actionItemsDialog.value?.create(card);
 board.revealedSource = ref(null);
@@ -79,6 +85,13 @@ onBeforeUnmount(() => mutate.dispose());
 board.drag = useCardDrag(board);
 const drag = board.drag;
 const peopleOpen = ref(window.matchMedia('(min-width: 1101px)').matches);
+const toolbarMedia = window.matchMedia('(max-width: 760px)');
+const mobileToolbar = ref(toolbarMedia.matches);
+const updateToolbarMedia = () => (mobileToolbar.value = toolbarMedia.matches);
+toolbarMedia.addEventListener('change', updateToolbarMedia);
+onBeforeUnmount(() =>
+  toolbarMedia.removeEventListener('change', updateToolbarMedia),
+);
 function leaveSidebar(element) {
   // Closing controls must leave the keyboard focus on their toolbar trigger.
   if (element.contains(document.activeElement))
@@ -123,6 +136,9 @@ const {
 const connectionFailure = computed(() => readFailure.value || failure.value);
 const exportIsCurrent = () =>
   board.isCurrent() && ready.value && state.board.phase === 'closed';
+const exportEnabled = computed(
+  () => ready.value && state.board.phase === 'closed',
+);
 watch([ready, failure], ([connected, error]) => {
   if (connected) createdBoard = null;
   if (board.isCurrent() && showCreatedBoardCapacity(createdBoard, error)) {
@@ -474,8 +490,13 @@ async function changeClosed() {
         />{{ timer }}</span
       >
       <SortMenu v-model="sort" />
-      <span v-if="state.board.phase === 'voting'" class="votes-pill"
-        ><Icon name="like" :size="16" />{{ t('app.remaining') }}:
+      <span
+        v-if="state.board.phase === 'voting'"
+        class="votes-pill"
+        :aria-label="`${t('app.remaining')}: ${state.board.max_likes ? Math.max(0, state.board.max_likes - usedLikes) : '∞'}`"
+        ><Icon name="like" :size="16" /><span class="votes-label"
+          >{{ t('app.remaining') }}:</span
+        >
         <strong>{{
           state.board.max_likes
             ? Math.max(0, state.board.max_likes - usedLikes)
@@ -496,15 +517,86 @@ async function changeClosed() {
             {{ actionItemRatio(state.actionItems) }}</span
           >
         </button>
+        <button
+          v-if="state.board.series"
+          type="button"
+          class="button secondary series-history-trigger"
+          :title="state.board.series.name"
+          :disabled="!ready"
+          aria-haspopup="dialog"
+          :aria-label="`${t('app.series.history')}: ${state.board.series.name}`"
+          @click="historyOpen = true"
+        >
+          <Icon name="boards" :size="16" /><span>{{
+            state.board.series.name
+          }}</span>
+        </button>
         <ExportMenu
-          v-if="ready && state.board.phase === 'closed'"
+          v-show="exportEnabled"
+          class="board-toolbar-export"
           :board-id="boardId"
           :role="myRole"
           :is-current="exportIsCurrent"
+          :export-enabled="exportEnabled"
+          :keep-visible="mobileToolbar"
+          :compact="mobileToolbar"
         />
+        <Dropdown
+          v-if="mobileToolbar"
+          class="board-mobile-actions"
+          trigger-class="icon-button"
+          :label="t('app.actions')"
+          align="end"
+        >
+          <template #trigger><Icon name="more" :size="20" /></template>
+          <template #default="{ close }">
+            <button
+              type="button"
+              role="menuitem"
+              :disabled="!ready"
+              :aria-label="`${t('app.actionItems.title')}: ${t('app.actionItems.done')} ${actionItemCounts(state.actionItems).done} / ${t('app.actionItems.total')} ${actionItemCounts(state.actionItems).total}`"
+              @click="
+                close(true);
+                actionItemsDialog.openList();
+              "
+            >
+              <Icon name="checklist" :size="16" /><span
+                >{{ t('app.actionItems.title') }} ·
+                {{ actionItemRatio(state.actionItems) }}</span
+              >
+            </button>
+            <button
+              v-if="state.board.series"
+              type="button"
+              role="menuitem"
+              :disabled="!ready"
+              :aria-label="`${t('app.series.history')}: ${state.board.series.name}`"
+              @click="
+                close(true);
+                historyOpen = true;
+              "
+            >
+              <Icon name="boards" :size="16" /><span>{{
+                t('app.series.history')
+              }}</span>
+            </button>
+            <button
+              type="button"
+              role="menuitem"
+              @click="
+                close(true);
+                copy();
+              "
+            >
+              <Icon name="copy" :size="16" /><span>{{
+                t('app.copyLink')
+              }}</span>
+            </button>
+          </template>
+        </Dropdown>
         <button
-          class="button secondary"
           :aria-label="t('app.copyLink')"
+          class="button secondary board-copy-trigger"
           @click="copy"
         >
           <Icon name="copy" :size="16" /><span>{{ t('app.copyLink') }}</span>
@@ -641,6 +733,19 @@ async function changeClosed() {
                 aria-labelledby="meeting-controls-title"
               >
                 <h3 id="meeting-controls-title">{{ t('app.meetingFlow') }}</h3>
+                <SeriesContinuationAction
+                  v-if="
+                    !state.board.isGuest &&
+                    (state.board.continuation?.canContinue ||
+                      (state.board.series &&
+                        ['owner', 'moderator'].includes(myRole)))
+                  "
+                  :board-id="boardId"
+                  :is-current="board.isCurrent"
+                  :disabled="!ready"
+                  :refresh-key="`${state.board.phase}:${myRole}:${state.actionItemAuthority || 0}:${state.board.continuation?.canContinue}:${state.board.series?.id || ''}`"
+                  @continue="continuing = true"
+                />
                 <PhaseControls
                   v-if="state.board.phase !== 'created'"
                   :board="board"
@@ -745,5 +850,23 @@ async function changeClosed() {
       {{ t('app.moveHint') }}
     </p>
     <ActionItemsDialog ref="actionItemsDialog" :board="board" />
+    <ContinueRetro
+      v-if="continuing"
+      :board-id="boardId"
+      @close="continuing = false"
+      @denied="
+        continuing = false;
+        board.retry();
+      "
+    />
+    <SeriesHistoryDialog
+      v-if="historyOpen"
+      :board-id="boardId"
+      @close="historyOpen = false"
+      @denied="
+        historyOpen = false;
+        board.retry();
+      "
+    />
   </div>
 </template>

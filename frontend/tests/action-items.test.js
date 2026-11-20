@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import {
   actionItemForm,
   actionItemFormError,
@@ -17,6 +17,9 @@ import {
   actionItemSummaryCounts,
   actionItemRatio,
   actionItemToday,
+  actionItemDueDateMinimum,
+  actionItemDueDateError,
+  actionItemRowProjection,
 } from '../src/lib/action-items';
 import { applyBoardEvent } from '../src/lib/board-state';
 
@@ -47,7 +50,7 @@ describe('action item boundaries', () => {
       }),
     ).toEqual({ done: 1, total: 3 });
   });
-  it('counts done explicitly and preserves stored past while rejecting a newly selected past date', () => {
+  it('counts done explicitly and allows past due dates under the temporary shared development policy', () => {
     expect(
       actionItemCounts([
         { status: 'open' },
@@ -68,15 +71,14 @@ describe('action item boundaries', () => {
         todayUtc: '2026-11-18',
       }),
     ).toBe('');
-    expect(actionItemFormError(form, { todayUtc: '2026-11-18' })).toBe(
-      'dateInPast',
-    );
+    expect(actionItemFormError(form, { todayUtc: '2026-11-18' })).toBe('');
+    expect(actionItemDueDateMinimum(form, {}, '2026-11-18')).toBe('2000-01-01');
     expect(
       actionItemFormError(
         { ...form, dueDate: '2026-11-16' },
         { initial: form, todayUtc: '2026-11-18' },
       ),
-    ).toBe('dateInPast');
+    ).toBe('');
     expect(
       actionItemFormError(
         { ...form, dueDate: '' },
@@ -347,5 +349,123 @@ describe('action item boundaries', () => {
     expect(assigneeLabel(people[0], people)).toBe('Alex · a');
     expect(assigneeLabel(people[1], people)).toBe('Alex · b');
     expect(assigneeLabel(people[0], [people[0], people[0]])).toBe('Alex');
+  });
+});
+
+describe('strict due date policy remains restorable', () => {
+  it('retains the original overdue date but blocks new past dates when the shared flag is false', async () => {
+    vi.resetModules();
+    vi.doMock('../../src/action-items/development-policy.ts', () => ({
+      DEV_ALLOW_PAST_ACTION_ITEM_DUE_DATES: false,
+    }));
+    try {
+      const strict = await import('../src/lib/action-items');
+      const initial = { dueDate: '2026-11-17' },
+        same = {
+          title: 'Existing',
+          description: '',
+          assigneeId: '',
+          dueDate: initial.dueDate,
+        };
+      expect(
+        strict.actionItemFormError(same, { initial, todayUtc: '2026-11-18' }),
+      ).toBe('');
+      expect(strict.actionItemDueDateMinimum(same, initial, '2026-11-18')).toBe(
+        '2026-11-17',
+      );
+      const changed = { ...same, dueDate: '2026-11-16' };
+      expect(
+        strict.actionItemFormError(changed, {
+          initial,
+          todayUtc: '2026-11-18',
+        }),
+      ).toBe('dateInPast');
+      expect(
+        strict.actionItemDueDateMinimum(changed, initial, '2026-11-18'),
+      ).toBe('2026-11-18');
+      expect(
+        strict.actionItemDueDateError({ dueDate: '' }, initial, '2026-11-18'),
+      ).toBe('');
+      expect(
+        strict.actionItemFormError(
+          { ...same, dueDate: '2026-11-18' },
+          { todayUtc: '2026-11-18' },
+        ),
+      ).toBe('');
+    } finally {
+      vi.doUnmock('../../src/action-items/development-policy.ts');
+      vi.resetModules();
+    }
+  });
+  it('keeps the server date domain and invalid-date checks independent of the UI bounds', () => {
+    for (const dueDate of ['0001-01-01', '9999-12-31']) {
+      expect(validCalendarDate(dueDate)).toBe(true);
+      expect(
+        actionItemFormError(
+          { ...actionItemForm(), title: 'Legacy', dueDate },
+          { todayUtc: '2026-11-18' },
+        ),
+      ).toBe('');
+    }
+    expect(
+      actionItemDueDateError({ dueDate: '2000-01-01' }, {}, '2026-11-18'),
+    ).toBe('');
+  });
+});
+
+describe('verified task row presentation', () => {
+  const base = {
+    id: 'a',
+    boardId: 'one',
+    version: '9007199254740993',
+    title: 'Aggregate',
+    status: 'open',
+    assignee: null,
+    dueDate: null,
+    capabilities: { canDelete: false },
+    board: { id: 'one', name: 'Original board' },
+  };
+  it('projects a newer verified version and detail ties without moving routing, capabilities or source text', () => {
+    const common = {
+      ...base,
+      version: '9007199254740994',
+      title: 'Saved',
+      status: 'in_progress',
+      assignee: { id: 'member', name: 'Updated' },
+      dueDate: '2000-01-01',
+      capabilities: { canDelete: true },
+      board: { id: 'foreign' },
+      sourceCard: { text: 'Never copy' },
+    };
+    const detailed = { ...common, title: 'Verified detail' };
+    const row = actionItemRowProjection(base, common, detailed);
+    expect(row).toEqual({
+      ...base,
+      version: common.version,
+      title: 'Verified detail',
+      status: common.status,
+      assignee: common.assignee,
+      dueDate: common.dueDate,
+    });
+    expect(row).not.toHaveProperty('sourceCard');
+    expect(base.title).toBe('Aggregate');
+    expect(
+      actionItemRowProjection(base, { ...common, version: '9007199254740992' }),
+    ).toBe(base);
+  });
+  it('rejects a foreign identity, board, malformed wire version and known-missing row', () => {
+    for (const candidate of [
+      { ...base, id: 'b' },
+      { ...base, boardId: 'other' },
+      ...['0', '-1', '01', 'NaN', 2].map((version) => ({ ...base, version })),
+    ])
+      expect(actionItemRowProjection(base, candidate)).toBe(base);
+    const missing = { ...base, missing: true };
+    expect(
+      actionItemRowProjection(missing, {
+        ...base,
+        version: '9007199254740994',
+      }),
+    ).toBe(missing);
   });
 });

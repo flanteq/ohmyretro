@@ -93,7 +93,7 @@ describe('R6 safe complete report contracts', () => {
       ...markdownOptions,
       includeAuthors: false,
     }).toString('utf8');
-    expect(result.indexOf('## Решения')).toBeGreaterThan(
+    expect(result.indexOf('## Задачи')).toBeGreaterThan(
       result.indexOf('## Колонка'),
     );
     expect(result).toContain(String.raw`### 1. Manual \<img\>`);

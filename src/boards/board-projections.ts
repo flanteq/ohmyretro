@@ -20,12 +20,16 @@ const BOARD = [
   'phase',
   'max_likes',
   'is_guest',
+  'isGuest',
+  'series',
+  'continuation',
   'expires_at',
   'board_type',
   'owner_id',
   'owner_name',
   'columns_count',
   'cards_count',
+  'members_count',
   'role',
   'timers',
   'actionItemsTotal',
@@ -34,7 +38,14 @@ const BOARD = [
   'actionItemCapabilities',
 ] as const;
 const EDIT = ['cardId', 'editId', 'userId', 'name', 'released'] as const;
-const REFS = ['boardId', 'cardId', 'commentId', 'actionItemId'] as const;
+const REFS = [
+  'boardId',
+  'cardId',
+  'commentId',
+  'actionItemId',
+  'previousBoardId',
+  'seriesId',
+] as const;
 const ACTION_ITEM = [
   'id',
   'boardId',
@@ -105,6 +116,16 @@ export function projectBoard<T extends object>(
       (typeof BOARD)[number]
     >[],
   );
+  if ('series' in result)
+    (result as { series: unknown }).series = fields(result.series, [
+      'id',
+      'name',
+    ]);
+  if ('continuation' in result)
+    (result as { continuation: unknown }).continuation = fields(
+      result.continuation,
+      ['canContinue', 'unavailableReason'],
+    );
   if ('timers' in result)
     (result as { timers: unknown }).timers = projectTimer(result.timers);
   if ('actionItemCapabilities' in result)
@@ -358,6 +379,8 @@ export function projectEvent(event: string, value: unknown): unknown {
       return fields(value, ['id']);
     case 'event:role:set':
       return fields(value, ['client', 'role']);
+    case 'event:series:invalidate':
+      return fields(value, ['boardId']);
     case 'event:board:delete':
       return fields(value, ['boardId']);
     case 'state:board:phase':

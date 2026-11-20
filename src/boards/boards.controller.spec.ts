@@ -99,11 +99,73 @@ describe('BoardsController', () => {
       '3',
       expect.anything(),
       undefined,
+      {},
     );
     expect(gateway.capacitySnapshot).toHaveBeenCalledTimes(1);
     await expect(controller.getMyBoards(stub({}))).rejects.toBeInstanceOf(
       UnauthorizedException,
     );
+    expect(gateway.capacitySnapshot).toHaveBeenCalledTimes(1);
+  });
+  it('passes the validated unified view to the authorized list read', async () => {
+    const columns = [
+      { id: 'all', boards: [], pagination: { total: 0, pages: 1, page: 1 } },
+    ];
+    const service = {
+      getBoardsByUser: jest.fn().mockResolvedValue({ columns }),
+    };
+    const gateway = { capacitySnapshot: jest.fn(() => ({ free: 30 })) };
+    const controller = new BoardsController(
+      stub(service),
+      stub(gateway),
+      stub({}),
+      stub({}),
+      stub({}),
+      unitSessions(),
+      testRates(),
+    );
+    expect(
+      await controller.getMyBoards(
+        stub(request),
+        undefined,
+        undefined,
+        'open',
+        {
+          view: 'all',
+          page: '2',
+          role: 'readonly',
+          phase: 'open',
+          sort: 'oldest',
+        },
+      ),
+    ).toEqual({ columns, capacity: { free: 30 } });
+    expect(service.getBoardsByUser).toHaveBeenCalledWith(
+      request.auth.user,
+      undefined,
+      undefined,
+      expect.anything(),
+      'open',
+      { view: 'all', page: 2, role: 'readonly', phase: 'open', sort: 'oldest' },
+    );
+    service.getBoardsByUser.mockClear();
+    for (const query of [
+      { view: 'owner' },
+      { view: 'all', role: 'admin' },
+      { view: 'all', page: ['1', '2'] },
+      { view: 'all', sort: 'asc' },
+      { sort: ['oldest', 'newest'] },
+      { phase: 'OPEN' },
+    ])
+      await expect(
+        controller.getMyBoards(
+          stub(request),
+          undefined,
+          undefined,
+          undefined,
+          query,
+        ),
+      ).rejects.toThrow('VALIDATION_ERROR');
+    expect(service.getBoardsByUser).not.toHaveBeenCalled();
     expect(gateway.capacitySnapshot).toHaveBeenCalledTimes(1);
   });
 });

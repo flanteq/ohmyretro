@@ -22,31 +22,47 @@ import {
   formatActionDate,
   actionItemOverdue,
   actionItemMatchesFilter,
+  actionItemRowProjection,
 } from '../lib/action-items';
-import { t, locale, formatDate } from '../lib/i18n';
+import { t, locale } from '../lib/i18n';
 import Icon from '../components/Icon.vue';
 import ActionItemDetails from '../components/ActionItemDetails.vue';
 import ChoiceDropdown from '../components/ChoiceDropdown.vue';
 const route = useRoute(),
   router = useRouter(),
   actor = captureSession();
-const items = ref([]),
+const emptySection = () => ({
+  items: [],
+  pagination: { total: 0, page: 1, pages: 1 },
+});
+const sections = ref({ overdue: emptySection(), tasks: emptySection() }),
+  items = computed(() => [
+    ...sections.value.overdue.items,
+    ...sections.value.tasks.items,
+  ]),
   loading = ref(true),
   loaded = ref(false),
   failed = ref(false),
   stale = ref(false),
-  page = ref(1),
-  pagination = ref({ total: 0, page: 1, pages: 1 });
-const filter = ref('all'),
+  overduePage = ref(1),
+  tasksPage = ref(1);
+const filter = ref('unfinished'),
   sort = ref('retro_date'),
   todayUtc = ref(''),
-  displayedQuery = ref('');
-const queryKey = computed(() => `${filter.value}:${sort.value}:${page.value}`);
+  displayedOverdue = ref(''),
+  displayedTasks = ref('');
+const overdueKey = computed(() => String(overduePage.value)),
+  tasksKey = computed(() => `${filter.value}:${sort.value}:${tasksPage.value}`),
+  queryKey = computed(() => `${overdueKey.value}:${tasksKey.value}`);
 const filters = computed(() =>
-  ['all', 'overdue', 'unfinished'].map((value) => ({
-    value,
-    label: t(`app.actionItems.personalFilter.${value}`),
-  })),
+  ['unfinished', 'all', 'open', 'in_progress', 'done', 'cancelled'].map(
+    (value) => ({
+      value,
+      label: ['unfinished', 'all'].includes(value)
+        ? t(`app.actionItems.personalFilter.${value}`)
+        : t(`app.actionItems.status.${value}`),
+    }),
+  ),
 );
 const sorts = computed(() =>
   ['retro_date', 'deadline'].map((value) => ({
@@ -55,9 +71,22 @@ const sorts = computed(() =>
   })),
 );
 const isOverdue = (item) => actionItemOverdue(item, todayUtc.value);
-const sectionStart = (index) =>
-  index === 0 ||
-  isOverdue(items.value[index]) !== isOverdue(items.value[index - 1]);
+const matchesTasks = (item, day = todayUtc.value) =>
+  filter.value === 'all' ||
+  (filter.value === 'unfinished'
+    ? actionItemMatchesFilter(item, 'unfinished', day)
+    : item.status === filter.value);
+const visibleSections = computed(() => [
+  ...(sections.value.overdue.pagination.total > 0
+    ? [{ key: 'overdue', ...sections.value.overdue }]
+    : []),
+  { key: 'tasks', ...sections.value.tasks },
+]);
+const sectionCurrent = (key) =>
+  key === 'overdue'
+    ? displayedOverdue.value === overdueKey.value
+    : displayedTasks.value === tasksKey.value;
+const projectedRow = (item) => actionItemRowProjection(item, detail.value);
 const selected = ref(null),
   detail = ref(null),
   detailLoading = ref(false),
@@ -129,7 +158,10 @@ function forgetItem(id) {
   loading.value = false;
   detailLoading.value = false;
   animateDetails.value = false;
-  items.value = items.value.filter((item) => item.id !== id);
+  redactLeavingDetails(id);
+  stale.value = true;
+  for (const section of Object.values(sections.value))
+    section.items = section.items.filter((item) => item.id !== id);
   if (detail.value?.id === id) detail.value = null;
   if (selected.value === id) {
     selected.value = null;
@@ -150,7 +182,9 @@ const people = computed(() =>
   items.value.map((item) => item.assignee).filter(Boolean),
 );
 function clear() {
-  items.value = [];
+  sections.value = { overdue: emptySection(), tasks: emptySection() };
+  ++selectionIntent;
+  afterDetailsLeave();
   detail.value = null;
   selected.value = null;
   pendingStatus.value = null;
@@ -196,12 +230,10 @@ async function readDetail() {
       epoch === accessEpoch &&
       query === queryKey.value
     ) {
+      const day = result.todayUtc || todayUtc.value;
       if (
-        !actionItemMatchesFilter(
-          result.actionItem,
-          filter.value,
-          todayUtc.value,
-        )
+        !actionItemOverdue(result.actionItem, day) &&
+        !matchesTasks(result.actionItem, day)
       ) {
         const nextQuery = { ...route.query };
         delete nextQuery.item;
@@ -227,7 +259,10 @@ async function readDetail() {
       animateDetails.value = false;
       detail.value = null;
       unavailable.value = true;
-      items.value = items.value.filter((item) => item.id !== id);
+      redactLeavingDetails(id);
+      stale.value = true;
+      for (const section of Object.values(sections.value))
+        section.items = section.items.filter((item) => item.id !== id);
     } else {
       stale.value = true;
       report(error);
@@ -249,7 +284,7 @@ async function load() {
   }
   try {
     const result = await api(
-      `/api/action-items/my?page=${page.value}&filter=${filter.value}&sort=${sort.value}`,
+      `/api/action-items/my?view=sections&tasksFilter=${filter.value}&sort=${sort.value}&overduePage=${overduePage.value}&tasksPage=${tasksPage.value}`,
     );
     if (
       !current() ||
@@ -258,11 +293,34 @@ async function load() {
       query !== queryKey.value
     )
       return;
-    items.value = result.items;
-    pagination.value = result.pagination;
-    page.value = result.pagination.page;
+    const placement = (value, id) =>
+      ['overdue', 'tasks'].find((key) =>
+        value[key].items.some((item) => item.id === id),
+      ) || 'fallback';
+    const id = selected.value,
+      intent = selectionIntent;
+    const moved =
+      id &&
+      detail.value &&
+      placement(sections.value, id) !== placement(result.sections, id);
+    if (moved) await collapseDetails();
+    if (
+      !current() ||
+      request !== sequence ||
+      epoch !== accessEpoch ||
+      query !== queryKey.value
+    )
+      return;
+    sections.value = result.sections;
+    overduePage.value = result.sections.overdue.pagination.page;
+    tasksPage.value = result.sections.tasks.pagination.page;
     todayUtc.value = result.todayUtc || '';
-    displayedQuery.value = queryKey.value;
+    displayedOverdue.value = overdueKey.value;
+    displayedTasks.value = tasksKey.value;
+    if (moved && intent === selectionIntent) {
+      selected.value = id;
+      animateDetails.value = true;
+    }
     stale.value = false;
     // An absent row can have moved to another page. Only strict personal detail
     // determines whether an open assignment is still available.
@@ -286,18 +344,60 @@ function select(id) {
   else query.item = id;
   router.push({ query });
 }
-watch([filter, sort], () => {
-  page.value = 1;
-  detailSequence++;
+watch([filter, sort], async () => {
+  tasksPage.value = 1;
+  const query = queryKey.value;
+  ++sequence;
+  const active =
+    detail.value || items.value.find((item) => item.id === selected.value);
+  // The lower section's criteria do not collapse an overdue assignment.
+  if (selected.value && (!active || !isOverdue(active))) {
+    const nextQuery = { ...route.query };
+    delete nextQuery.item;
+    if (route.query.item) await router.replace({ query: nextQuery });
+    await collapseDetails();
+  }
+  if (current() && query === queryKey.value) load();
+});
+let selectionIntent = 0,
+  collapsePromise = null,
+  finishCollapse = null;
+const leavingDetails = new Map();
+function afterDetailsLeave(element) {
+  if (!element) {
+    finishCollapse?.();
+    leavingDetails.clear();
+    return;
+  }
+  const leaving = leavingDetails.get(element);
+  leavingDetails.delete(element);
+  leaving?.finish?.();
+}
+function redactLeavingDetails(id) {
+  for (const [element, entry] of leavingDetails) {
+    if (entry.id !== id) continue;
+    leavingDetails.delete(element);
+    element.remove();
+    entry.finish?.();
+  }
+}
+async function collapseDetails() {
+  if (collapsePromise) return collapsePromise;
+  const visible = Boolean(selected.value && detail.value);
+  if (visible)
+    collapsePromise = new Promise((resolve) => {
+      finishCollapse = resolve;
+    });
+  animateDetails.value = true;
   selected.value = null;
   detail.value = null;
+  ++detailSequence;
   detailLoading.value = false;
-  unavailable.value = false;
-  const query = { ...route.query };
-  delete query.item;
-  if (route.query.item) router.replace({ query });
-  load();
-});
+  if (!visible) return;
+  await collapsePromise;
+  collapsePromise = null;
+  finishCollapse = null;
+}
 function enterDetails(element) {
   element.inert = false;
 }
@@ -309,17 +409,21 @@ function leaveDetails(element) {
       : document.querySelector('.my-action-items-page .page-heading button');
     target?.focus({ preventScroll: true });
   }
+  leavingDetails.set(element, {
+    id: element.dataset.leavingItemId,
+    finish: finishCollapse,
+  });
   element.inert = true;
 }
 watch(
   () => route.query.item,
-  (id) => {
-    detailSequence++;
-    detailLoading.value = false;
-    animateDetails.value = true;
-    detail.value = null;
+  async (id) => {
+    const intent = ++selectionIntent;
+    const target = isUuid(id) ? id.toLowerCase() : null;
+    await collapseDetails();
+    if (!current() || intent !== selectionIntent) return;
     unavailable.value = false;
-    selected.value = isUuid(id) ? id.toLowerCase() : null;
+    selected.value = target;
     if (selected.value) readDetail();
   },
   { immediate: true },
@@ -381,9 +485,10 @@ async function submitStatus() {
 function foreground() {
   if (current() && document.visibilityState !== 'hidden') load();
 }
-function changePage(value) {
+function changePage(section, value) {
   if (saving.value || deleting.value) return;
-  page.value = value;
+  if (section === 'overdue') overduePage.value = value;
+  else tasksPage.value = value;
   load();
 }
 onBeforeRouteLeave(
@@ -416,11 +521,11 @@ onBeforeUnmount(() => {
     class="workspace-page my-action-items-page"
     :aria-busy="loading || detailLoading || saving"
   >
-    <RouterLink to="/myboards" class="text-button"
-      ><Icon name="back" />{{ t('app.boards') }}</RouterLink
-    >
     <div class="page-heading">
       <div>
+        <span class="eyebrow">{{
+          t('app.identity.conversationToAction')
+        }}</span>
         <h1>{{ t('app.actionItems.myTitle') }}</h1>
         <p class="muted">{{ t('app.actionItems.myIntro') }}</p>
       </div>
@@ -433,150 +538,203 @@ onBeforeUnmount(() => {
         <Icon name="refresh" />{{ t('app.actionItems.refresh') }}
       </button>
     </div>
-    <div class="personal-action-item-tools action-item-list-toolbar">
-      <div class="choice-field">
-        <span>{{ t('app.actionItems.personalFilterLabel') }}</span
-        ><ChoiceDropdown
-          v-model="filter"
-          :label="t('app.actionItems.personalFilterLabel')"
-          :options="filters"
-          :disabled="saving"
-        />
-      </div>
-      <div class="choice-field">
-        <span>{{ t('app.sorting') }}</span
-        ><ChoiceDropdown
-          v-model="sort"
-          :label="t('app.sorting')"
-          :options="sorts"
-          :disabled="saving"
-        />
-      </div>
-    </div>
     <p v-if="stale" role="status" class="connection-banner">
       {{ t('app.actionItems.stale') }}
     </p>
-    <p v-if="loading && (!loaded || displayedQuery !== queryKey)" role="status">
-      {{ t('app.loading') }}
-    </p>
-    <div v-else-if="failed" class="empty-state">
+    <p v-if="loading && !loaded" role="status">{{ t('app.loading') }}</p>
+    <div v-if="failed && !items.length" class="empty-state">
       <h2>{{ t('app.unavailable') }}</h2>
       <button class="button secondary" @click="load">
         {{ t('app.retry') }}
       </button>
     </div>
     <template v-else>
-      <div v-if="!items.length" class="empty-state">
-        <Icon name="checklist" :size="32" />
-        <h2>
-          {{
-            t(
-              filter === 'all'
-                ? 'app.actionItems.myEmpty'
-                : 'app.actionItems.filteredItemsEmpty',
-            )
-          }}
-        </h2>
-        <p>{{ t('app.actionItems.myEmptyHint') }}</p>
-      </div>
-      <ul v-else class="action-item-list personal-action-item-list">
-        <template v-for="(item, index) in items" :key="item.id">
-          <li v-if="sectionStart(index)" class="action-item-section-heading">
-            <h2 :class="{ 'danger-text': isOverdue(item) }">
-              {{
-                t(
-                  isOverdue(item)
-                    ? 'app.actionItems.overdueSection'
-                    : 'app.actionItems.otherSection',
-                )
-              }}
-            </h2>
-          </li>
-          <li :class="{ 'is-overdue': isOverdue(item) }">
-            <p class="hint">
-              {{ item.board.name
-              }}<time
-                v-if="item.board.createdAt"
-                :datetime="item.board.createdAt"
-              >
-                · {{ formatDate(item.board.createdAt) }}</time
-              >
-            </p>
-            <button
-              type="button"
-              class="action-item-row"
-              :aria-expanded="selected === item.id"
-              @click="select(item.id)"
+      <section
+        v-for="section in visibleSections"
+        :key="section.key"
+        class="personal-action-item-section"
+        :class="`personal-section-${section.key}`"
+        :aria-labelledby="`personal-${section.key}-heading`"
+        :aria-busy="loading && !sectionCurrent(section.key)"
+      >
+        <div class="personal-section-heading">
+          <h2 :id="`personal-${section.key}-heading`">
+            {{
+              t(
+                section.key === 'overdue'
+                  ? 'app.actionItems.overdueSection'
+                  : 'app.actionItems.otherSection',
+              )
+            }}
+          </h2>
+          <div
+            v-if="section.key === 'tasks'"
+            class="personal-action-item-tools"
+          >
+            <ChoiceDropdown
+              v-model="filter"
+              :label="t('app.actionItems.statusLabel')"
+              :options="filters"
+              :disabled="saving || deleting"
+              show-label
+              icon="checklist"
+            />
+            <ChoiceDropdown
+              v-model="sort"
+              :label="t('app.sorting')"
+              :options="sorts"
+              :disabled="saving || deleting"
+              show-label
+              icon="sort"
+            />
+          </div>
+        </div>
+        <p
+          v-if="loading && loaded && !sectionCurrent(section.key)"
+          role="status"
+        >
+          {{ t('app.loading') }}
+        </p>
+        <template v-if="section.items.length">
+          <div
+            class="action-items-columns personal-action-items-columns"
+            aria-hidden="true"
+          >
+            <span>{{ t('app.actionItems.taskColumn') }}</span
+            ><span>{{ t('app.actionItems.statusLabel') }}</span
+            ><span>{{ t('app.actionItems.retroColumn') }}</span
+            ><span>{{ t('app.actionItems.dueDate') }}</span>
+          </div>
+          <ul class="action-item-list personal-action-item-list">
+            <li
+              v-for="item in section.items.map(projectedRow)"
+              :key="item.id"
+              :class="{
+                'is-overdue': section.key === 'overdue' && isOverdue(item),
+              }"
             >
-              <Icon
-                :name="selected === item.id ? 'down' : 'right'"
-                :size="16"
-              /><strong>{{ item.title }}</strong
-              ><span class="action-item-status" :data-status="item.status">{{
-                t(`app.actionItems.status.${item.status}`)
-              }}</span
-              ><time
-                v-if="item.dueDate"
-                :datetime="item.dueDate"
-                :class="{ 'action-item-due-overdue': isOverdue(item) }"
-                ><span class="action-item-calendar-date">{{
-                  formatActionDate(item.dueDate, locale)
-                }}</span></time
-              ><span v-else>{{ t('app.actionItems.noDue') }}</span>
-            </button>
-            <Transition
-              name="action-item-expansion"
-              :css="animateDetails"
-              @before-enter="enterDetails"
-              @before-leave="leaveDetails"
-            >
-              <div
-                v-if="selected === item.id && detail"
-                class="action-item-expansion"
+              <button
+                type="button"
+                class="action-item-row"
+                :aria-expanded="selected === item.id"
+                @click="select(item.id)"
               >
-                <div class="action-item-expansion-content">
-                  <ActionItemDetails
-                    :item="detail"
-                    :people="people"
-                    :disabled="
-                      stale ||
-                      saving ||
-                      deleting ||
-                      deleteUnknown ||
-                      detailLoading ||
-                      Boolean(pendingStatus)
-                    "
-                    personal
-                    :source-interactive="false"
-                    :today-utc="todayUtc"
-                    @status="status"
-                    @delete="removeItem"
-                  />
-                </div></div
-            ></Transition>
-          </li>
+                <Icon
+                  :name="selected === item.id ? 'down' : 'right'"
+                  :size="16"
+                /><strong>{{ item.title }}</strong
+                ><span class="action-item-status" :data-status="item.status">{{
+                  t(`app.actionItems.status.${item.status}`)
+                }}</span
+                ><span class="action-item-retro" :title="item.board.name"
+                  ><span class="personal-mobile-label"
+                    >{{ t('app.actionItems.retroColumn') }}: </span
+                  >{{ item.board.name }}</span
+                ><time
+                  v-if="item.dueDate"
+                  :datetime="item.dueDate"
+                  :class="{ 'action-item-due-overdue': isOverdue(item) }"
+                  ><span class="personal-mobile-label"
+                    >{{ t('app.actionItems.dueDate') }}: </span
+                  ><span class="action-item-calendar-date">{{
+                    formatActionDate(item.dueDate, locale)
+                  }}</span></time
+                ><span v-else>{{ t('app.actionItems.noDue') }}</span>
+              </button>
+              <Transition
+                name="action-item-expansion"
+                :css="animateDetails"
+                @before-enter="enterDetails"
+                @before-leave="leaveDetails"
+                @after-leave="afterDetailsLeave"
+              >
+                <div
+                  v-if="selected === item.id && detail"
+                  class="action-item-expansion"
+                  :data-leaving-item-id="item.id"
+                >
+                  <div class="action-item-expansion-content">
+                    <ActionItemDetails
+                      :item="detail"
+                      :hidden-metadata="['status', 'assignee', 'dueDate']"
+                      :people="people"
+                      :disabled="
+                        stale ||
+                        saving ||
+                        deleting ||
+                        deleteUnknown ||
+                        detailLoading ||
+                        Boolean(pendingStatus)
+                      "
+                      personal
+                      :source-interactive="false"
+                      :today-utc="todayUtc"
+                      @status="status"
+                      @delete="removeItem"
+                    />
+                  </div>
+                </div>
+              </Transition>
+            </li>
+          </ul>
         </template>
-      </ul>
-      <div v-if="pagination.pages > 1" class="pagination">
-        <button
-          type="button"
-          class="icon-button"
-          :aria-label="t('app.back')"
-          :disabled="page <= 1 || saving"
-          @click="changePage(page - 1)"
+        <div
+          v-else-if="
+            loaded && !loading && !stale && sectionCurrent(section.key)
+          "
+          class="empty-state compact"
         >
-          <Icon name="back" /></button
-        ><span>{{ page }} / {{ pagination.pages }}</span
-        ><button
-          type="button"
-          class="icon-button"
-          :aria-label="t('app.continue')"
-          :disabled="page >= pagination.pages || saving"
-          @click="changePage(page + 1)"
+          <h3>
+            {{
+              t(
+                filter === 'all'
+                  ? 'app.actionItems.myEmpty'
+                  : 'app.actionItems.filteredItemsEmpty',
+              )
+            }}
+          </h3>
+          <p>{{ t('app.actionItems.myEmptyHint') }}</p>
+        </div>
+        <div
+          v-if="section.pagination.pages > 1"
+          class="pagination"
+          :aria-label="
+            t(
+              section.key === 'overdue'
+                ? 'app.actionItems.overdueSection'
+                : 'app.actionItems.otherSection',
+            )
+          "
         >
-          <Icon name="next" />
-        </button>
-      </div>
+          <button
+            type="button"
+            class="icon-button"
+            :aria-label="t('app.back')"
+            :disabled="
+              section.pagination.page <= 1 || loading || saving || deleting
+            "
+            @click="changePage(section.key, section.pagination.page - 1)"
+          >
+            <Icon name="back" /></button
+          ><span
+            >{{ section.pagination.page }} /
+            {{ section.pagination.pages }}</span
+          ><button
+            type="button"
+            class="icon-button"
+            :aria-label="t('app.continue')"
+            :disabled="
+              section.pagination.page >= section.pagination.pages ||
+              loading ||
+              saving ||
+              deleting
+            "
+            @click="changePage(section.key, section.pagination.page + 1)"
+          >
+            <Icon name="next" />
+          </button>
+        </div>
+      </section>
     </template>
     <p v-if="detailLoading && !detail" role="status" class="visually-hidden">
       {{ t('app.actionItems.loadingDetails') }}
@@ -589,18 +747,16 @@ onBeforeUnmount(() => {
       :css="animateDetails"
       @before-enter="enterDetails"
       @before-leave="leaveDetails"
+      @after-leave="afterDetailsLeave"
     >
       <section
-        v-if="
-          loaded &&
-          displayedQuery === queryKey &&
-          detail &&
-          !items.some((item) => item.id === selected)
-        "
-        class="action-item-expansion"
+        v-if="loaded && detail && !items.some((item) => item.id === selected)"
+        class="action-item-expansion personal-action-item-fallback"
+        :class="{ 'is-overdue': isOverdue(detail) }"
+        :data-leaving-item-id="detail.id"
       >
         <div class="action-item-expansion-content">
-          <p class="hint">{{ detail.board?.name }}</p>
+          <p class="hint action-item-retro">{{ detail.board?.name }}</p>
           <button
             type="button"
             class="action-item-row action-item-fallback-row"
@@ -611,6 +767,7 @@ onBeforeUnmount(() => {
           </button>
           <ActionItemDetails
             :item="detail"
+            :hidden-metadata="['assignee']"
             :people="people"
             :disabled="
               stale ||
@@ -626,8 +783,9 @@ onBeforeUnmount(() => {
             @status="status"
             @delete="removeItem"
           />
-        </div></section
-    ></Transition>
+        </div>
+      </section>
+    </Transition>
     <div v-if="statusUnknown" class="action-item-notice" role="status">
       <p>
         {{

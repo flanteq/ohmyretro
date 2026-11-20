@@ -116,6 +116,7 @@ export async function r1Fixture(upgrade = true) {
       '011_action_items.sql',
       '012_board_member_qualification.sql',
       '013_action_item_cancellation.sql',
+      '014_retro_series.sql',
     ])
       await pool.query(
         readFileSync(join(__dirname, '../migrations', name), 'utf8'),

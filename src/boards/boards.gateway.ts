@@ -1,3 +1,4 @@
+import { continuationCapability } from './series/types';
 import { BoardMessage } from './board-message';
 import { boardShape, boardSemantic } from '../common/runtime-validation';
 import {
@@ -1743,6 +1744,8 @@ export class BoardsGateway {
         todayUtc: await this.actionItems.repo.todayUtc(db),
         board: {
           ...state.board,
+          isGuest: board.is_guest,
+          continuation: continuationCapability(board, role),
           actionItemCapabilities: actionItemBoardCapabilities(board, role),
         },
         actionItems: await this.actionItems.viewers(

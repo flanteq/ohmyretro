@@ -1,5 +1,6 @@
 import { ref, watch } from 'vue';
 import { actionItemMessages, actionItemErrors } from './action-items-i18n';
+import { retroSeriesMessages, retroSeriesErrors } from './retro-series-i18n';
 import en from '../../../src/i18n/lang/en.json';
 import ru from '../../../src/i18n/lang/ru.json';
 
@@ -8,6 +9,14 @@ export const locale = ref(
 );
 const extra = {
   ru: {
+    identity: {
+      reflectSpace: 'МЕСТО ДЛЯ РАЗМЫШЛЕНИЙ',
+      reflectTogether: 'ДУМАЕМ. ОБСУЖДАЕМ. ДЕЙСТВУЕМ.',
+      hello: 'О, ПРИВЕТ!',
+      teamSpace: 'МЕСТО ДЛЯ ВАШЕЙ КОМАНДЫ',
+      feelAtHome: 'БУДЬТЕ КАК ДОМА',
+      conversationToAction: 'ОТ РАЗГОВОРА К ДЕЛУ',
+    },
     export: {
       label: 'Экспорт отчёта',
       authors: 'Включать авторов',
@@ -18,6 +27,23 @@ const extra = {
     },
     capacity: {
       label: 'Доступность досок',
+      inlineFresh: 'Слоты: {free} свободно · Активных ретро: {used}',
+      slotsFree: 'Свободно: {free}',
+      slotsLimits: 'Лимит ретро: {max} · Подключений на доску: {perBoardMax}',
+      slotsUsed: 'Текущих ретро: {used}',
+      inlineHint: 'Доску можно создать заранее.',
+      slotsCounting:
+        'Учитываются открытые у участников доски и доски, ожидающие переподключения.',
+      slotsPerBoard: 'Лимит подключений на одну доску: {perBoardMax}.',
+      slotsPerBoardUnknown: 'Лимит подключений на одну доску пока неизвестен.',
+      slotsCreate: 'Доску можно создать даже при отсутствии свободных слотов.',
+      inlineFull: 'Слоты: {free} свободно · Активных ретро: {used} · мест нет',
+      inlineStale:
+        'Слоты: {free} свободно · Активных ретро: {used} · данные устарели',
+      inlineError:
+        'Слоты: {free} свободно · Активных ретро: {used} · обновить не удалось',
+      inlineLoading: 'Проверяем доступность…',
+      inlineUnknown: 'Доступность неизвестна',
       summary: 'Сейчас открыто досок: {used} из {max} · свободно мест: {free}',
       formSummary: 'Свободно мест для досок: {free} из {max}.',
       full: 'Сейчас открыто досок: {used} из {max}. Все места заняты.',
@@ -179,6 +205,14 @@ const extra = {
     account: 'Аккаунт',
   },
   en: {
+    identity: {
+      reflectSpace: 'A LITTLE SPACE TO REFLECT',
+      reflectTogether: 'REFLECT. CONNECT. MOVE FORWARD.',
+      hello: 'OH, HELLO!',
+      teamSpace: 'YOUR TEAM, YOUR SPACE',
+      feelAtHome: 'MAKE YOURSELF AT HOME',
+      conversationToAction: 'FROM CONVERSATION TO ACTION',
+    },
     export: {
       label: 'Export report',
       authors: 'Include authors',
@@ -189,6 +223,22 @@ const extra = {
     },
     capacity: {
       label: 'Board availability',
+      inlineFresh: 'Free: {free} · Current retros: {used}',
+      slotsFree: 'Free: {free}',
+      slotsLimits: 'Retro limit: {max} · Connections per board: {perBoardMax}',
+      slotsUsed: 'Current retros: {used}',
+      inlineHint: 'You can create a board in advance.',
+      slotsCounting:
+        'Includes boards open for participants and boards waiting to reconnect.',
+      slotsPerBoard: 'Connections per board: up to {perBoardMax}.',
+      slotsPerBoardUnknown: 'The connections limit is not yet known.',
+      slotsCreate: 'You can create a board even when no free slots remain.',
+      inlineFull: 'Free: {free} · Current retros: {used} · no room left',
+      inlineStale: 'Last known: free {free} · current retros {used} · outdated',
+      inlineError:
+        'Refresh failed · last known: free {free}, current retros {used}',
+      inlineLoading: 'Checking availability…',
+      inlineUnknown: 'Availability unknown',
       summary: 'Boards open now: {used} of {max} · room for {free} more',
       formSummary: 'Room for more boards: {free} of {max}.',
       full: 'Boards open now: {used} of {max}. No room for another board.',
@@ -456,6 +506,10 @@ const clientErrors = {
 };
 export function t(key) {
   const lang = locale.value;
+  if (key.startsWith('app.series.'))
+    return retroSeriesMessages[lang]?.[key.slice(11)] ?? key;
+  if (key.startsWith('errors.') && retroSeriesErrors[lang]?.[key.slice(7)])
+    return retroSeriesErrors[lang][key.slice(7)];
   if (key.startsWith('app.actionItems.'))
     return (
       key

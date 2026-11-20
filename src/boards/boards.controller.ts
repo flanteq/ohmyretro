@@ -1,3 +1,4 @@
+import { myBoardsQuery } from './my-boards-query';
 import { pick, projectBoard, projectRefs } from './board-projections';
 import type { DurableSuccess } from './boards.gateway';
 import { object, uuid, password, page } from '../common/runtime-validation';
@@ -189,12 +190,14 @@ export class BoardsController {
     @Query('ownerPage') ownerPage?: string,
     @Query('participantPage') participantPage?: string,
     @Query('actionItems') actionItems?: string,
+    @Query() query?: Record<string, unknown>,
   ) {
     const auth = req.auth;
     if (!auth?.isAuthenticated) {
       throw new UnauthorizedException();
     }
     const user = auth.user!;
+    const filters = myBoardsQuery(query ?? {});
     page(ownerPage, 'ownerPage');
     page(participantPage, 'participantPage');
     const result = await this.sessions.read(user, (client) =>
@@ -204,6 +207,7 @@ export class BoardsController {
         participantPage,
         client,
         actionItems,
+        filters,
       ),
     );
     return { ...result, capacity: this.boardsGateway.capacitySnapshot() };

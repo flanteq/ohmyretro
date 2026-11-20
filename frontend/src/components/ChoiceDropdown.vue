@@ -7,6 +7,8 @@ const props = defineProps({
   label: { type: String, required: true },
   options: { type: Array, required: true },
   disabled: Boolean,
+  showLabel: Boolean,
+  icon: String,
 });
 const dropdown = ref(null);
 const selected = computed(() =>
@@ -22,15 +24,22 @@ function choose(option) {
   <Dropdown
     ref="dropdown"
     class="choice-dropdown"
+    :class="{ 'choice-with-label': showLabel }"
     trigger-class="choice-trigger"
     :label="`${label}: ${selected?.label || model}`"
     :disabled="disabled"
     preserve-focus
   >
     <template #trigger
-      ><span :title="selected?.label || model">{{
-        selected?.label || model
-      }}</span
+      ><Icon v-if="icon" :name="icon" :size="15" /><span
+        :title="
+          showLabel
+            ? `${label}: ${selected?.label || model}`
+            : selected?.label || model
+        "
+        ><template v-if="showLabel"
+          ><strong>{{ label }}:</strong>{{ ' ' }}</template
+        >{{ selected?.label || model }}</span
       ><Icon name="down" :size="14"
     /></template>
     <button

@@ -17,6 +17,7 @@ import { commandError, errorStatus } from '../boards/board-command.types';
 import { BoardsGateway } from '../boards/boards.gateway';
 import { object, uuid } from '../common/runtime-validation';
 import { ActionItemsService } from './service';
+import { personalActionItemSectionsQuery } from './validation';
 
 @Controller('api')
 export class ActionItemsController {
@@ -46,10 +47,16 @@ export class ActionItemsController {
     @Query('page') page?: unknown,
     @Query('filter') filter?: unknown,
     @Query('sort') sort?: unknown,
+    @Query() query?: Record<string, unknown>,
   ) {
-    return this.run(req, (user) =>
-      this.items.personal(user, page, undefined, filter, sort),
-    );
+    return this.run(req, async (user) => {
+      if (query?.view !== undefined)
+        return this.items.personalSections(
+          user,
+          personalActionItemSectionsQuery(query),
+        );
+      return this.items.personal(user, page, undefined, filter, sort);
+    });
   }
   @Get('action-items/my/:itemId')
   @Header('Cache-Control', 'no-store')

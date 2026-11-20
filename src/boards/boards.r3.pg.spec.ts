@@ -856,7 +856,7 @@ r3Describe('R3 durable commands, repair and activity on PostgreSQL', () => {
             last_activity_at: Date;
             row: Record<string, unknown>;
           }>(
-            "SELECT to_jsonb(b)-'last_activity_at'-'commit_revision' AS row,last_activity_at FROM boards b",
+            "SELECT to_jsonb(b)-'last_activity_at'-'commit_revision'-'series_id' AS row,last_activity_at FROM boards b",
           )
         ).rows;
         expect(after.map((row) => ({ row: row.row }))).toEqual(before);
@@ -874,7 +874,7 @@ r3Describe('R3 durable commands, repair and activity on PostgreSQL', () => {
               'SELECT count(*)::int AS n FROM schema_migrations',
             )
           ).rows[0].n,
-        ).toBe(13);
+        ).toBe(14);
         const ledger = (
           await db.query<Record<string, unknown>>(
             'SELECT * FROM schema_migrations ORDER BY version',

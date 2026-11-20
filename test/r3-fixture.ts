@@ -41,6 +41,7 @@ export async function r3Fixture(
   upgrade = true,
   unifiedParticipation = true,
   cancellationClock = true,
+  series = true,
 ) {
   let target: URL;
   try {
@@ -127,6 +128,7 @@ export async function r3Fixture(
         ? [
             '012_board_member_qualification.sql',
             ...(cancellationClock ? ['013_action_item_cancellation.sql'] : []),
+            ...(series ? ['014_retro_series.sql'] : []),
           ]
         : []),
     ])

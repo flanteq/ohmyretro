@@ -1,5 +1,6 @@
 import { createApp } from 'vue';
 import { createRouter, createWebHistory } from 'vue-router';
+import PrimeVue from 'primevue/config';
 import App from './App.vue';
 import Login from './pages/Login.vue';
 import MyBoards from './pages/MyBoards.vue';
@@ -43,4 +44,4 @@ router.onError(() => {
     root.append(button);
   }
 });
-createApp(App).use(router).mount('#app');
+createApp(App).use(PrimeVue, { unstyled: true }).use(router).mount('#app');

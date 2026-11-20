@@ -24,6 +24,8 @@ function allowlisted(state: State) {
     'phase',
     'max_likes',
     'is_guest',
+    'isGuest',
+    'series',
     'expires_at',
     'board_type',
     'timers',

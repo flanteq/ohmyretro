@@ -7,6 +7,8 @@ import {
   Metadata,
   PersonalActionItemRow,
   PersonalActionItemQuery,
+  PersonalActionItemSectionsQuery,
+  PersonalActionItemSectionRow,
 } from './types';
 
 const SELECT = `id,source_board_id AS "boardId",source_card_id AS "sourceCardId",title,description,
@@ -191,5 +193,49 @@ export class ActionItemsRepository {
         [sub, query.page, query.filter],
       )
     ).rows[0];
+  }
+
+  async personalSections(
+    sub: string,
+    query: PersonalActionItemSectionsQuery,
+    db: PoolClient,
+  ) {
+    const order = (alias: string) =>
+      `CASE WHEN p.section='overdue' OR $5::text='deadline' THEN ${alias}.due_date END ASC NULLS LAST,${alias}.board_created_at DESC,${alias}.source_board_id DESC,${alias}.created_at DESC,${alias}.id DESC`;
+    return (
+      await db.query<PersonalActionItemSectionRow>(
+        `WITH utc AS MATERIALIZED (SELECT (statement_timestamp() AT TIME ZONE 'UTC')::date AS today),
+      accessible AS MATERIALIZED (
+        SELECT a.*,a.version::text AS wire_version,b.name AS board_name,b.phase AS board_phase,b.is_guest,
+          to_char(b.created_at,'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS board_created_at,
+          COALESCE(a.status IN ('open','in_progress') AND a.due_date<utc.today,false) AS overdue,
+          COALESCE((SELECT role::text FROM board_members m WHERE m.board_id=b.id AND m.user_id=$1),'participant') AS viewer_role,
+          u.name AS assignee_name
+        FROM action_items a JOIN boards b ON b.id=a.source_board_id
+        LEFT JOIN users u ON u.id=a.assignee_id CROSS JOIN utc
+        WHERE a.assignee_id=$1 AND ${ACCESSIBLE}),
+      visible AS MATERIALIZED (
+        SELECT *,CASE WHEN overdue THEN 'overdue' ELSE 'tasks' END AS section FROM accessible
+        WHERE overdue OR $4::text='all' OR ($4='unfinished' AND status IN ('open','in_progress')) OR status::text=$4),
+      totals AS (
+        SELECT g.section,count(v.id)::int AS total,GREATEST(1,ceil(count(v.id)/20.0)::int) AS pages
+        FROM (VALUES('overdue'),('tasks')) g(section)
+        LEFT JOIN visible v ON v.section=g.section GROUP BY g.section),
+      paging AS (
+        SELECT *,LEAST(CASE WHEN section='overdue' THEN $2::int ELSE $3::int END,pages) AS page FROM totals)
+      SELECT p.*,(SELECT today::text FROM utc) AS today_utc,
+        COALESCE((SELECT json_agg(r ORDER BY ${order('r')}) FROM (
+          SELECT * FROM visible v WHERE v.section=p.section ORDER BY ${order('v')}
+          LIMIT 20 OFFSET (p.page-1)*20
+        ) r),'[]'::json) AS items FROM paging p ORDER BY p.section`,
+        [
+          sub,
+          query.overduePage,
+          query.tasksPage,
+          query.tasksFilter,
+          query.sort,
+        ],
+      )
+    ).rows;
   }
 }

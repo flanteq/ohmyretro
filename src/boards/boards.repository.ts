@@ -7,6 +7,7 @@ import type {
   BoardTimerSnapshot,
   BoardTimerRow,
 } from './boards.types';
+import type { MyBoardsQuery } from './my-boards-query';
 import type { BoardRole } from './boards.policy';
 import { Inject, Injectable } from '@nestjs/common';
 import { Pool, PoolClient } from 'pg';
@@ -15,6 +16,7 @@ import { RetroPhase } from './boards.policy';
 import { BoardTransaction } from './board-transaction';
 
 export const MY_BOARDS_PAGE_SIZE = 8;
+const MY_BOARDS_UNIFIED_PAGE_SIZE = 12;
 
 @Injectable()
 export class BoardsRepository {
@@ -189,7 +191,8 @@ export class BoardsRepository {
         ORDER BY b.created_at DESC,b.id DESC LIMIT $3 OFFSET $4
       ) SELECT page.*,u.id AS owner_id,u.name AS owner_name,
         (SELECT count(*)::text FROM board_columns c WHERE c.board_id=page.id) AS columns_count,
-        (SELECT count(*)::text FROM column_cards c JOIN board_columns col ON col.id=c.column_id WHERE col.board_id=page.id) AS cards_count
+        (SELECT count(*)::text FROM column_cards c JOIN board_columns col ON col.id=c.column_id WHERE col.board_id=page.id) AS cards_count,
+        (SELECT count(*)::text FROM board_members members WHERE members.board_id=page.id) AS members_count
       FROM page LEFT JOIN board_members owner ON owner.board_id=page.id AND owner.role='owner'
       LEFT JOIN users u ON u.id=owner.user_id ORDER BY page.created_at DESC,page.id DESC`,
         [user.sub, role, limit, offset],
@@ -203,10 +206,13 @@ export class BoardsRepository {
     participantPage: number,
     filter: string,
     db: PoolClient,
+    query: MyBoardsQuery = {},
   ) {
+    const direction = query.sort === 'oldest' ? 'ASC' : 'DESC';
     return (
       await db.query<{
-        group_role: 'owner' | 'participant';
+        series_options: import('./series/types').SeriesSummary[];
+        group_role: 'all' | 'owner' | 'participant';
         total: number;
         pages: number;
         page: number;
@@ -215,26 +221,45 @@ export class BoardsRepository {
         `WITH related AS (
       SELECT board_id FROM board_members WHERE user_id=$1 AND qualified_at IS NOT NULL),
       counts AS (SELECT a.source_board_id,count(*)::int AS total,count(*) FILTER(WHERE a.status IN ('open','in_progress'))::int AS open,count(*) FILTER(WHERE a.status='done')::int AS done FROM action_items a JOIN related r ON r.board_id=a.source_board_id GROUP BY a.source_board_id),
-      visible AS MATERIALIZED (SELECT b.*,COALESCE(m.role::text,'participant') AS role,u.id AS owner_id,u.name AS owner_name,
+      accessible AS MATERIALIZED (SELECT b.*,CASE WHEN s.id IS NULL THEN NULL ELSE json_build_object('id',s.id,'name',s.name) END AS series,COALESCE(m.role::text,'participant') AS role,u.id AS owner_id,u.name AS owner_name,
         COALESCE(a.total,0) AS "actionItemsTotal",COALESCE(a.open,0) AS "actionItemsOpen",COALESCE(a.done,0) AS "actionItemsDone",
         CASE WHEN m.role='owner' THEN 'owner' ELSE 'participant' END AS group_role
-        FROM related r JOIN boards b ON b.id=r.board_id LEFT JOIN board_members m ON m.board_id=b.id AND m.user_id=$1
+        FROM related r JOIN boards b ON b.id=r.board_id LEFT JOIN retro_series s ON s.id=b.series_id LEFT JOIN board_members m ON m.board_id=b.id AND m.user_id=$1
         LEFT JOIN board_members own ON own.board_id=b.id AND own.role='owner' LEFT JOIN users u ON u.id=own.user_id LEFT JOIN counts a ON a.source_board_id=b.id
-        WHERE (NULLIF(b.password_hash,'') IS NULL OR m.role IS NOT NULL) AND ($4='all' OR ($4='any' AND COALESCE(a.total,0)>0) OR ($4='open' AND COALESCE(a.open,0)>0))),
-      totals AS (SELECT g.group_role,count(v.id)::int AS total,GREATEST(1,ceil(count(v.id)::numeric/$5::int)::int) AS pages FROM (VALUES('owner'),('participant')) g(group_role) LEFT JOIN visible v ON v.group_role=g.group_role GROUP BY g.group_role),
-      paging AS (SELECT *,LEAST(CASE WHEN group_role='owner' THEN $2::int ELSE $3::int END,pages) AS page FROM totals)
-      SELECT p.*,COALESCE((SELECT json_agg(row ORDER BY row.created_at DESC,row.id DESC) FROM (
+        WHERE (NULLIF(b.password_hash,'') IS NULL OR m.role IS NOT NULL)),
+      visible AS MATERIALIZED (SELECT * FROM accessible WHERE ($4='all' OR ($4='any' AND "actionItemsTotal">0) OR ($4='open' AND "actionItemsOpen">0))
+       AND ($6::text IS NULL OR name ILIKE $6 ESCAPE E'\\\\')
+       AND ($7::text IS NULL OR created_at>=$7::date::timestamp)
+       AND ($8::text IS NULL OR created_at<($8::date+1)::timestamp)
+       AND ($9::text IS NULL OR ($9='open' AND phase::text<>'closed') OR phase::text=$9)
+       AND ($10::text IS NULL OR ($10='none' AND series_id IS NULL) OR series_id::text=$10)
+       AND ($13::text IS NULL OR role=$13)),
+      totals AS (SELECT g.group_role,count(v.id)::int AS total,GREATEST(1,ceil(count(v.id)::numeric/$5::int)::int) AS pages FROM (VALUES('all'),('owner'),('participant')) g(group_role) LEFT JOIN visible v ON g.group_role='all' OR v.group_role=g.group_role
+        WHERE CASE WHEN $11::text='all' THEN g.group_role='all' ELSE g.group_role<>'all' END GROUP BY g.group_role),
+      paging AS (SELECT *,LEAST(CASE WHEN group_role='all' THEN $12::int WHEN group_role='owner' THEN $2::int ELSE $3::int END,pages) AS page FROM totals)
+      SELECT p.*,(SELECT COALESCE(json_agg(o ORDER BY o.name,o.id),'[]'::json) FROM (SELECT DISTINCT s.id,s.name FROM accessible a JOIN retro_series s ON s.id=a.series_id) o) AS series_options,COALESCE((SELECT json_agg(row ORDER BY row.created_at ${direction},row.id ${direction}) FROM (
         SELECT selected.*,
           (SELECT count(*)::text FROM board_columns c WHERE c.board_id=selected.id) AS columns_count,
-          (SELECT count(*)::text FROM column_cards c JOIN board_columns col ON col.id=c.column_id WHERE col.board_id=selected.id) AS cards_count
-        FROM (SELECT v.* FROM visible v WHERE v.group_role=p.group_role ORDER BY created_at DESC,id DESC LIMIT $5::int OFFSET (p.page-1)*$5::int) selected
+          (SELECT count(*)::text FROM column_cards c JOIN board_columns col ON col.id=c.column_id WHERE col.board_id=selected.id) AS cards_count,
+          (SELECT count(*)::text FROM board_members members WHERE members.board_id=selected.id) AS members_count
+        FROM (SELECT v.* FROM visible v WHERE p.group_role='all' OR v.group_role=p.group_role ORDER BY created_at ${direction},id ${direction} LIMIT $5::int OFFSET (p.page-1)*$5::int) selected
       ) row),'[]'::json) AS boards FROM paging p ORDER BY CASE WHEN p.group_role='owner' THEN 0 ELSE 1 END`,
         [
           user.sub,
           Math.min(ownerPage, 2147483647),
           Math.min(participantPage, 2147483647),
           filter,
-          MY_BOARDS_PAGE_SIZE,
+          query.view === 'all'
+            ? MY_BOARDS_UNIFIED_PAGE_SIZE
+            : MY_BOARDS_PAGE_SIZE,
+          query.q ? `%${query.q.replace(/[\\%_]/g, '\\$&')}%` : null,
+          query.createdFrom ?? null,
+          query.createdTo ?? null,
+          query.phase ?? null,
+          query.series ?? null,
+          query.view ?? null,
+          Math.min(query.page ?? 1, 2147483647),
+          query.role ?? null,
         ],
       )
     ).rows;
@@ -300,12 +325,14 @@ export class BoardsRepository {
       `
       SELECT
         b.*,
+        CASE WHEN s.id IS NULL THEN NULL ELSE json_build_object('id',s.id,'name',s.name) END AS series,
         json_build_object(
           'duration_minutes', t.duration_minutes,
           'started_at', t.started_at,
           'is_running', t.is_running
         ) AS timer
       FROM boards b
+      LEFT JOIN retro_series s ON s.id=b.series_id
       LEFT JOIN board_timer t ON t.board_id = b.id
       WHERE b.id = $1
       `,

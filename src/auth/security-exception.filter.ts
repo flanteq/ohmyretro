@@ -210,6 +210,18 @@ export class SecurityExceptionFilter implements ExceptionFilter {
 function safeIssues(value: unknown) {
   const fields = new Set([
     'body',
+    'q',
+    'createdFrom',
+    'createdTo',
+    'phase',
+    'series',
+    'seriesName',
+    'expectedContinuationVersion',
+    'board.name',
+    'board.columns',
+    'columns.name',
+    'columns.color',
+    'access.mode',
     'boardId',
     'joinRequestId',
     'requestId',
@@ -246,6 +258,9 @@ function safeIssues(value: unknown) {
     'OUT_OF_RANGE',
     'TEXT_TOO_LONG',
     'INVALID_VALUE',
+    'INVALID_DATE',
+    'INVALID_RANGE',
+    'UNKNOWN_FIELD',
   ]);
   const issues = (value as { issues?: unknown }).issues;
   if (!Array.isArray(issues)) return undefined;

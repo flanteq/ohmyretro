@@ -1,11 +1,13 @@
 <script setup>
 import {
   ref,
+  reactive,
   computed,
   onMounted,
   onBeforeUnmount,
   watch,
   nextTick,
+  useId,
 } from 'vue';
 import { api, createBoardApiScope } from '../lib/api';
 import { boardCommandApplied, boardCommandError } from '../lib/board-command';
@@ -16,17 +18,27 @@ import {
   captureSession,
   isSessionCurrent,
 } from '../lib/session';
-import { t, formatDate } from '../lib/i18n';
+import { t, formatDate, locale } from '../lib/i18n';
 import Icon from '../components/Icon.vue';
 import CreateBoard from '../components/CreateBoard.vue';
 import BoardCapacity from '../components/BoardCapacity.vue';
+import DateRangePicker from '../components/DateRangePicker.vue';
 import { createBoardCapacity } from '../lib/board-capacity';
 import {
   createdBoardNotice,
   dismissCreatedBoardNotice,
 } from '../lib/board-creation';
-import Dropdown from '../components/Dropdown.vue';
+import MyBoardsActionsMenu from '../components/MyBoardsActionsMenu.vue';
 import ExportMenu from '../components/ExportMenu.vue';
+import ContinueRetro from '../components/ContinueRetro.vue';
+import SeriesHistoryDialog from '../components/SeriesHistoryDialog.vue';
+import {
+  emptyBoardSearch,
+  normalizeBoardDateRange,
+  validBoardSearchDates,
+  myBoardsPath,
+  formatBoardTileDate,
+} from '../lib/my-boards-search';
 import { confirmAction } from '../lib/confirmation';
 import { boardNotice, dismissBoardNotice } from '../lib/board-notice';
 import { createBoardDeletion } from '../lib/board-delete';
@@ -39,14 +51,165 @@ const groups = ref([]),
   failed = ref(false),
   creating = ref(false),
   actionId = ref(null);
-const actionItemsBoard = ref(null);
-const pages = { owner: 1, participant: 1 };
-const actionItemsFilter = ref('all');
-const actionItemFilters = computed(() => [
-  { value: 'all', label: t('app.actionItems.filterAll') },
-  { value: 'any', label: t('app.actionItems.filterAny') },
-  { value: 'open', label: t('app.actionItems.filterOpen') },
+const actionItemsBoard = ref(null),
+  actionItemsSeries = ref(null),
+  continuingBoard = ref(null),
+  historyBoard = ref(null);
+const filtersOpen = ref(false),
+  filtersButton = ref(null),
+  filtersId = useId(),
+  sortOrder = ref('newest'),
+  pageTarget = ref('1'),
+  actionItemsFilter = ref('all');
+const search = reactive(emptyBoardSearch()),
+  appliedSearch = ref(emptyBoardSearch()),
+  seriesOptions = ref([]);
+let searchTimer;
+const validDates = computed(() => validBoardSearchDates(search));
+const hasFilters = computed(
+  () =>
+    Object.values(search).some(Boolean) || actionItemsFilter.value !== 'all',
+);
+const phaseOptions = computed(() => [
+  { value: '', label: t('app.series.allStates') },
+  ...['created', 'brainstorm', 'voting', 'discussion', 'closed'].map(
+    (value) => ({
+      value,
+      label:
+        value === 'closed'
+          ? t('app.series.closedPhase')
+          : t(`ui.phase.${value}`),
+    }),
+  ),
 ]);
+const sortChoices = computed(() => [
+  { value: 'newest', label: t('app.series.newest') },
+  { value: 'oldest', label: t('app.series.oldest') },
+]);
+const roleLabel = (role) =>
+  role === 'readonly' ? t('app.series.observer') : t(`ui.roles.${role}`);
+const roleChoices = computed(() => [
+  { value: '', label: t('app.series.allRoleFilters') },
+  ...['owner', 'moderator', 'participant', 'readonly'].map((value) => ({
+    value,
+    label: roleLabel(value),
+  })),
+]);
+const seriesChoices = computed(() => [
+  { value: '', label: t('app.series.allSeries') },
+  { value: 'none', label: t('app.series.noSeries') },
+  ...seriesOptions.value.map((item) => ({
+    value: item.id,
+    label:
+      seriesOptions.value.filter((other) => other.name === item.name).length > 1
+        ? `${item.name} · ${item.id}`
+        : item.name,
+  })),
+]);
+function applySearch() {
+  clearTimeout(searchTimer);
+  if (!validDates.value) return;
+  appliedSearch.value = { ...search, q: search.q.trim() };
+  pages.all = 1;
+  capacity.invalidateReads();
+  load();
+}
+watch(
+  () => [
+    search.q,
+    search.createdFrom,
+    search.createdTo,
+    search.phase,
+    search.series,
+    search.role,
+    actionItemsFilter.value,
+    sortOrder.value,
+  ],
+  (next, previous) => {
+    clearTimeout(searchTimer);
+    if (next.slice(1).some((value, index) => value !== previous[index + 1]))
+      applySearch();
+    else searchTimer = setTimeout(applySearch, 250);
+  },
+);
+function resetSearch() {
+  Object.assign(search, emptyBoardSearch());
+  actionItemsFilter.value = 'all';
+}
+onBeforeUnmount(() => clearTimeout(searchTimer));
+const pages = { all: 1 };
+const actionItemFilters = computed(() => [
+  { value: 'all', label: t('app.series.actionsAll') },
+  { value: 'any', label: t('app.series.actionsAny') },
+  { value: 'open', label: t('app.series.actionsOpen') },
+]);
+const activeFilterChips = computed(() => [
+  ...(search.q.trim()
+    ? [{ key: 'q', label: `${t('app.series.search')}: ${search.q.trim()}` }]
+    : []),
+  ...(search.phase
+    ? [
+        {
+          key: 'phase',
+          label: `${t('app.series.state')}: ${phaseOptions.value.find((option) => option.value === search.phase)?.label || search.phase}`,
+        },
+      ]
+    : []),
+  ...(search.series
+    ? [
+        {
+          key: 'series',
+          label: `${t('app.series.series')}: ${seriesChoices.value.find((option) => option.value === search.series)?.label || search.series}`,
+        },
+      ]
+    : []),
+  ...(search.role
+    ? [
+        {
+          key: 'role',
+          label: `${t('app.series.roleFilter')}: ${roleLabel(search.role)}`,
+        },
+      ]
+    : []),
+  ...['createdFrom', 'createdTo']
+    .filter((key) => search[key])
+    .map((key) => ({
+      key,
+      label: `${t(`app.series.${key}`)}: ${search[key]}`,
+    })),
+  ...(actionItemsFilter.value !== 'all'
+    ? [
+        {
+          key: 'actionItems',
+          label: `${t('app.series.actions')}: ${actionItemFilters.value.find((option) => option.value === actionItemsFilter.value)?.label}`,
+        },
+      ]
+    : []),
+]);
+function changeDateRange(key, value) {
+  Object.assign(search, normalizeBoardDateRange({ ...search, [key]: value }));
+}
+function toggleFilters() {
+  filtersOpen.value = !filtersOpen.value;
+}
+function filtersEscape(event) {
+  if (event.key !== 'Escape' || event.defaultPrevented || !filtersOpen.value)
+    return;
+  event.preventDefault();
+  event.stopPropagation();
+  filtersOpen.value = false;
+  filtersButton.value?.focus({ preventScroll: true });
+}
+function jumpToPage(group) {
+  const page = Number(pageTarget.value);
+  if (Number.isSafeInteger(page) && page > 0) load(group.id, page);
+}
+function removeFilter(key) {
+  if (key === 'actionItems') actionItemsFilter.value = 'all';
+  else if (key === 'createdFrom' || key === 'createdTo')
+    changeDateRange(key, '');
+  else search[key] = '';
+}
 const itemSummary = (board) => {
   const { done, total } = actionItemSummaryCounts(board);
   return `${t('app.actionItems.title')}: ${t('app.actionItems.done')} ${done} / ${t('app.actionItems.total')} ${total}`;
@@ -74,12 +237,12 @@ const mutate = createBoardApiScope(actorId, isCurrent);
 const deleteBoard = createBoardDeletion({ mutate, isCurrent });
 const capacity = createBoardCapacity({ request: api, isCurrent });
 const boardsPath = () =>
-  `/api/boards/my?ownerPage=${pages.owner}&participantPage=${pages.participant}&actionItems=${actionItemsFilter.value}`;
-watch(actionItemsFilter, () => {
-  pages.owner = 1;
-  pages.participant = 1;
-  load();
-});
+  myBoardsPath(
+    pages,
+    actionItemsFilter.value,
+    appliedSearch.value,
+    sortOrder.value,
+  );
 let loadSequence = 0,
   accessEpoch = 0;
 async function closeActionItems() {
@@ -102,7 +265,7 @@ async function actionItemsDenied(id) {
   await nextTick();
   if (document.activeElement === document.body)
     document
-      .querySelector('.myboards-action-item-filter .choice-trigger')
+      .querySelector('.myboards-filters-trigger')
       ?.focus({ preventScroll: true });
 }
 async function refreshCapacity() {
@@ -144,9 +307,11 @@ async function load(group, page) {
     const result = await capacity.read(boardsPath());
     if (isCurrent() && sequence === loadSequence && epoch === accessEpoch) {
       groups.value = result.columns;
+      seriesOptions.value = result.seriesOptions || [];
       loaded.value = true;
       for (const column of result.columns)
         pages[column.id] = column.pagination.page;
+      pageTarget.value = String(pages.all);
     }
   } catch (error) {
     if (!isCurrent() || sequence !== loadSequence) return;
@@ -232,7 +397,7 @@ onBeforeUnmount(() => {
 });
 </script>
 <template>
-  <div class="workspace-page">
+  <div class="workspace-page myboards-page">
     <div
       v-if="boardNotice?.actorId === actorId"
       class="connection-banner board-exit-notice"
@@ -273,25 +438,165 @@ onBeforeUnmount(() => {
     </div>
     <div class="page-heading">
       <div>
-        <span class="eyebrow">YOUR TEAM, YOUR SPACE</span>
+        <span class="eyebrow">{{ t('app.identity.teamSpace') }}</span>
         <h1>{{ t('app.boards') }}</h1>
         <p class="muted">{{ t('ui.hints.appDescription') }}</p>
       </div>
-      <button class="button primary" @click="creating = true">
-        <Icon name="plus" />{{ t('app.newBoard') }}
-      </button>
-    </div>
-    <BoardCapacity :state="capacity.state" @refresh="refreshCapacity" />
-    <div class="action-item-list-toolbar myboards-action-items-tools">
-      <div class="myboards-action-item-filter">
-        <span>{{ t('app.actionItems.filter') }}</span
-        ><ChoiceDropdown
-          v-model="actionItemsFilter"
-          :label="t('app.actionItems.filter')"
-          :options="actionItemFilters"
-        />
+      <div class="myboards-heading-actions">
+        <button
+          class="button secondary myboards-refresh"
+          :disabled="loading"
+          :aria-label="t('ui.buttons.refreshBoards')"
+          @click="load()"
+        >
+          <Icon name="refresh" :size="16" /><span>{{
+            t('app.capacity.refresh')
+          }}</span>
+        </button>
+        <button class="button primary" @click="creating = true">
+          <Icon name="plus" />{{ t('app.newBoard') }}
+        </button>
       </div>
     </div>
+    <BoardCapacity
+      :state="capacity.state"
+      :show-refresh="false"
+      inline-summary
+    />
+    <section
+      class="myboards-search-panel board-search-tools"
+      :aria-label="t('app.series.searchPanel')"
+      @keydown="filtersEscape"
+    >
+      <div class="myboards-search-row">
+        <label class="myboards-title-search">
+          <span class="visually-hidden">{{ t('app.series.search') }}</span>
+          <Icon name="search" :size="16" />
+          <input
+            v-model="search.q"
+            type="search"
+            maxlength="150"
+            :placeholder="t('app.series.searchPlaceholder')"
+          />
+        </label>
+        <div
+          class="myboards-primary-filters"
+          :class="{ 'is-open': filtersOpen }"
+        >
+          <div class="form-field">
+            <ChoiceDropdown
+              v-model="search.role"
+              show-label
+              :icon="search.role || 'users'"
+              :label="t('app.series.roleFilter')"
+              :options="roleChoices"
+            />
+          </div>
+          <div class="form-field">
+            <ChoiceDropdown
+              v-model="search.phase"
+              show-label
+              icon="clock"
+              :label="t('app.series.state')"
+              :options="phaseOptions"
+            />
+          </div>
+        </div>
+        <button
+          ref="filtersButton"
+          type="button"
+          class="button secondary myboards-filters-trigger"
+          :aria-expanded="filtersOpen"
+          :aria-controls="filtersOpen ? filtersId : undefined"
+          @click="toggleFilters"
+        >
+          <Icon name="sort" :size="16" />{{ t('app.series.moreFilters') }}
+          <Icon
+            name="down"
+            :size="14"
+            :class="{ 'filters-chevron-open': filtersOpen }"
+          />
+        </button>
+      </div>
+      <Transition
+        name="myboards-filters"
+        @before-leave="(element) => (element.inert = true)"
+      >
+        <div
+          v-if="filtersOpen"
+          :id="filtersId"
+          class="myboards-filter-expansion"
+        >
+          <div class="myboards-filter-expansion-inner">
+            <div class="myboards-advanced-filters">
+              <div class="form-field myboards-action-item-filter">
+                <ChoiceDropdown
+                  v-model="actionItemsFilter"
+                  show-label
+                  icon="checklist"
+                  :label="t('app.series.actions')"
+                  :options="actionItemFilters"
+                />
+              </div>
+              <div class="form-field">
+                <ChoiceDropdown
+                  v-model="search.series"
+                  show-label
+                  icon="link"
+                  :label="t('app.series.series')"
+                  :options="seriesChoices"
+                />
+              </div>
+              <div class="form-field myboards-created-range">
+                <DateRangePicker
+                  :model-value="{
+                    createdFrom: search.createdFrom,
+                    createdTo: search.createdTo,
+                  }"
+                  :language="locale"
+                  :compact-label="t('app.series.dateFilter')"
+                  :label="t('app.series.createdRange')"
+                  @update:model-value="
+                    Object.assign(search, normalizeBoardDateRange($event))
+                  "
+                />
+              </div>
+            </div>
+            <p v-if="!validDates" class="action-item-notice" role="alert">
+              {{ t('app.series.invalidDates') }}
+            </p>
+          </div>
+        </div>
+      </Transition>
+    </section>
+    <div v-if="hasFilters" class="myboards-filter-chips">
+      <button
+        v-for="chip in activeFilterChips"
+        :key="chip.key"
+        type="button"
+        class="myboards-filter-chip"
+        :title="chip.label"
+        :aria-label="`${t('app.series.removeFilter')}: ${chip.label}`"
+        @click="removeFilter(chip.key)"
+      >
+        <span>{{ chip.label }}</span
+        ><Icon name="close" :size="13" />
+      </button>
+      <button
+        type="button"
+        class="text-button board-search-reset"
+        @click="resetSearch"
+      >
+        {{ t('app.series.reset') }}
+      </button>
+    </div>
+    <p
+      v-if="!validDates && !filtersOpen"
+      class="action-item-notice"
+      role="alert"
+    >
+      {{ t('app.series.invalidDates') }}
+    </p>
     <div v-if="loading && !loaded" class="loading-state" role="status">
       {{ t('app.loading') }}
     </div>
@@ -303,33 +608,27 @@ onBeforeUnmount(() => {
     </div>
     <template v-else
       ><section v-for="group in groups" :key="group.id" class="board-section">
-        <div class="section-heading">
+        <div class="section-heading myboards-results-heading">
           <h2>
-            {{ t(`pages.myboards.columns.${group.id}`) }}
+            {{ t('app.series.boards') }}
             <span class="count">{{ group.pagination.total }}</span>
           </h2>
-          <button
-            class="icon-button"
-            :aria-label="t('ui.buttons.refreshBoards')"
-            @click="load()"
-          >
-            <Icon name="refresh" />
-          </button>
+          <div class="myboards-sort">
+            <ChoiceDropdown
+              v-model="sortOrder"
+              show-label
+              icon="sort"
+              :label="t('app.series.sort')"
+              :options="sortChoices"
+            />
+          </div>
         </div>
         <div v-if="!group.boards.length" class="empty-state compact">
           <Icon name="boards" :size="32" />
           <p>
-            {{
-              t(
-                actionItemsFilter === 'all'
-                  ? 'app.empty'
-                  : 'app.actionItems.filteredEmpty',
-              )
-            }}
+            {{ t(hasFilters ? 'app.series.noMatches' : 'app.empty') }}
           </p>
-          <span v-if="actionItemsFilter === 'all'" class="hint">{{
-            t('app.emptyHint')
-          }}</span>
+          <span v-if="!hasFilters" class="hint">{{ t('app.emptyHint') }}</span>
         </div>
         <div v-else class="boards-grid">
           <article
@@ -343,7 +642,18 @@ onBeforeUnmount(() => {
                 class="phase-label"
                 :class="{ 'phase-closed': board.phase === 'closed' }"
                 >{{ t(`ui.phase.${board.phase}`) }}</span
-              ><Icon
+              >
+              <button
+                v-if="board.series"
+                type="button"
+                class="text-button series-link"
+                :title="board.series.name"
+                :aria-label="`${t('app.series.history')}: ${board.series.name}`"
+                @click="historyBoard = board.id"
+              >
+                {{ board.series.name }}
+              </button>
+              <Icon
                 v-if="board.board_type === 'protected'"
                 name="lock"
                 :size="16"
@@ -352,30 +662,73 @@ onBeforeUnmount(() => {
             <RouterLink :to="`/board/${board.id}`" class="board-tile-title">{{
               board.name
             }}</RouterLink>
+            <span
+              class="board-tile-role"
+              :data-role="board.role"
+              :aria-label="`${t('app.series.roleFilter')}: ${roleLabel(board.role)}`"
+              ><Icon :name="board.role" :size="12" />{{
+                roleLabel(board.role)
+              }}</span
+            >
             <div class="tile-meta">
-              <span>{{ board.cards_count }} {{ t('app.cards') }}</span
-              ><span>{{ formatDate(board.created_at) }}</span>
-              <button
-                v-if="board.actionItemsTotal > 0"
-                type="button"
-                :data-action-items-board="board.id"
-                class="board-item-summary"
-                aria-haspopup="dialog"
-                :aria-label="itemSummary(board)"
-                :title="itemSummary(board)"
-                @click="actionItemsBoard = board.id"
+              <span
+                class="tile-meta-slot tile-meta-members"
+                :aria-label="`${t('app.series.members')}: ${board.members_count ?? '—'}`"
+                :title="`${t('app.series.members')}: ${board.members_count ?? '—'}`"
               >
-                <Icon name="checklist" :size="15" /><span
-                  >{{ actionItemSummaryCounts(board).done }}/{{
-                    actionItemSummaryCounts(board).total
-                  }}</span
+                <Icon name="users" :size="14" /><span>{{
+                  board.members_count ?? '—'
+                }}</span>
+              </span>
+              <span
+                class="tile-meta-slot tile-meta-cards"
+                :aria-label="`${t('app.series.cards')}: ${board.cards_count}`"
+                :title="`${t('app.series.cards')}: ${board.cards_count}`"
+              >
+                <Icon name="cards" :size="14" /><span>{{
+                  board.cards_count
+                }}</span>
+              </span>
+              <span
+                class="tile-meta-slot tile-meta-date"
+                :aria-label="`${t('app.series.createdRange')}: ${formatBoardTileDate(board.created_at, locale)}`"
+                :title="`${t('app.series.createdRange')}: ${formatBoardTileDate(board.created_at, locale)}`"
+              >
+                <Icon name="calendar" :size="14" /><time
+                  :datetime="board.created_at"
+                  >{{ formatBoardTileDate(board.created_at, locale) }}</time
                 >
-              </button>
+              </span>
+              <span class="tile-meta-slot tile-meta-tasks">
+                <button
+                  v-if="board.actionItemsTotal > 0"
+                  type="button"
+                  :data-action-items-board="board.id"
+                  class="board-item-summary"
+                  aria-haspopup="dialog"
+                  :aria-label="itemSummary(board)"
+                  :title="itemSummary(board)"
+                  @click="
+                    actionItemsBoard = board.id;
+                    actionItemsSeries = board.series;
+                  "
+                >
+                  <Icon name="checklist" :size="14" /><span
+                    >{{ actionItemSummaryCounts(board).done }}/{{
+                      actionItemSummaryCounts(board).total
+                    }}</span
+                  >
+                </button>
+              </span>
             </div>
             <div class="tile-footer">
               <span>{{ board.owner_name || session.user.name }}</span>
               <div
-                v-if="board.phase === 'closed' || board.role === 'owner'"
+                v-if="
+                  board.phase === 'closed' ||
+                  board.role === 'owner' ||
+                  board.continuation?.canContinue
+                "
                 class="tile-actions"
               >
                 <ExportMenu
@@ -388,17 +741,32 @@ onBeforeUnmount(() => {
                   lazy
                   compact
                 />
-                <Dropdown
-                  v-if="board.role === 'owner'"
-                  trigger-class="icon-button"
-                  :label="t('app.actions')"
-                  align="end"
+                <MyBoardsActionsMenu
+                  v-if="
+                    board.role === 'owner' || board.continuation?.canContinue
+                  "
+                  :board-id="board.id"
+                  :is-current="isCurrent"
+                  :disabled="loading"
+                  :continuation-eligible="
+                    board.continuation?.canContinue && !board.isGuest
+                  "
+                  :has-other-actions="board.role === 'owner'"
                 >
-                  <template #trigger>
-                    <Icon name="more" />
-                  </template>
-                  <template #default="{ close }">
+                  <template #default="{ close, canContinue }">
                     <button
+                      v-if="canContinue"
+                      type="button"
+                      role="menuitem"
+                      @click="
+                        close(true);
+                        continuingBoard = board.id;
+                      "
+                    >
+                      {{ t('app.series.continue') }}
+                    </button>
+                    <button
+                      v-if="board.role === 'owner'"
                       type="button"
                       role="menuitem"
                       :disabled="actionId === board.id"
@@ -418,6 +786,7 @@ onBeforeUnmount(() => {
                     ><button
                       type="button"
                       role="menuitem"
+                      v-if="board.role === 'owner'"
                       class="danger-text"
                       :disabled="actionId === board.id"
                       @click="
@@ -428,7 +797,7 @@ onBeforeUnmount(() => {
                       <Icon name="delete" :size="16" />{{ t('app.delete') }}
                     </button>
                   </template>
-                </Dropdown>
+                </MyBoardsActionsMenu>
               </div>
             </div>
             <p v-if="board.expires_at" class="hint">
@@ -437,25 +806,52 @@ onBeforeUnmount(() => {
             </p>
           </article>
         </div>
-        <div v-if="group.pagination.pages > 1" class="pagination">
+        <nav
+          v-if="group.pagination.pages > 1"
+          class="pagination myboards-pagination"
+          :aria-label="t('app.series.pagination')"
+        >
           <button
+            type="button"
             class="icon-button"
-            :disabled="group.pagination.page <= 1"
+            :disabled="loading || group.pagination.page <= 1"
             :aria-label="t('app.back')"
             @click="load(group.id, group.pagination.page - 1)"
           >
-            <Icon name="back" /></button
-          ><span
+            <Icon name="back" />
+          </button>
+          <span class="myboards-page-position"
             >{{ group.pagination.page }} / {{ group.pagination.pages }}</span
-          ><button
+          >
+          <button
+            type="button"
             class="icon-button"
-            :disabled="group.pagination.page >= group.pagination.pages"
+            :disabled="
+              loading || group.pagination.page >= group.pagination.pages
+            "
             :aria-label="t('app.continue')"
             @click="load(group.id, group.pagination.page + 1)"
           >
             <Icon name="next" />
           </button>
-        </div></section></template
+          <form class="myboards-page-jump" @submit.prevent="jumpToPage(group)">
+            <label
+              >{{ t('app.series.pageNumber')
+              }}<input
+                v-model="pageTarget"
+                type="number"
+                min="1"
+                step="1"
+                inputmode="numeric"
+                required
+                :disabled="loading"
+            /></label>
+            <button type="submit" class="button secondary" :disabled="loading">
+              {{ t('app.series.goToPage') }}
+            </button>
+          </form>
+        </nav>
+      </section></template
     ><CreateBoard
       v-if="creating"
       :capacity="capacity.state"
@@ -466,9 +862,31 @@ onBeforeUnmount(() => {
       v-if="actionItemsBoard"
       :key="actionItemsBoard"
       :board-id="actionItemsBoard"
+      :series="actionItemsSeries"
       @close="closeActionItems"
       @denied="actionItemsDenied"
       @changed="actionItemsChanged"
+    />
+    <ContinueRetro
+      v-if="continuingBoard"
+      :key="continuingBoard"
+      :board-id="continuingBoard"
+      @close="continuingBoard = null"
+      @changed="load()"
+      @denied="
+        continuingBoard = null;
+        load();
+      "
+    />
+    <SeriesHistoryDialog
+      v-if="historyBoard"
+      :key="historyBoard"
+      :board-id="historyBoard"
+      @close="historyBoard = null"
+      @denied="
+        historyBoard = null;
+        load();
+      "
     />
   </div>
 </template>

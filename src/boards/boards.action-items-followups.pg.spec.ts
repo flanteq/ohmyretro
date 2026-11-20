@@ -5,6 +5,7 @@ import type { BoardsRepository } from './boards.repository';
 import { r3Describe, r3Fixture, commandIntent } from '../../test/r3-fixture';
 import { ExportRepository } from './export/export.repository';
 import { exportOptions } from './export/export.types';
+import * as developmentPolicy from '../action-items/development-policy';
 
 r3Describe(
   'AI followups deletion, continuous cancellation age and migration013',
@@ -32,6 +33,27 @@ r3Describe(
     });
     const get = (s: Setup, id: string) =>
       f.actionItems.detail(s.board.id, id, s.owner).then((v) => v.actionItem);
+    const dueState = async (s: Setup, id: string) =>
+      (
+        await f.pool.query<{
+          dueDate: string | null;
+          version: string;
+          revision: string;
+        }>(
+          `SELECT a.due_date::text AS "dueDate",a.version::text,b.commit_revision::text AS revision
+          FROM action_items a JOIN boards b ON b.id=a.source_board_id
+          WHERE a.source_board_id=$1 AND a.id=$2`,
+          [s.board.id, id],
+        )
+      ).rows[0];
+    const actionEvents = (s: Setup) =>
+      f.events.filter(
+        (event) =>
+          event.boardId === s.board.id &&
+          ['event:action-item:upsert', 'event:action-item:delete'].includes(
+            event.event,
+          ),
+      );
     async function seed(s: Setup, dueDate: string | null = null) {
       return f.sessions.read(s.owner, (db) =>
         f.actionItems.repo.create(
@@ -383,7 +405,299 @@ r3Describe(
       expect(await f.service.purgeCancelledActionItems()).toBe(0);
     });
 
+    it('temporarily permits past dates in WS create/update and HTTP update without duplicate writes or events', async () => {
+      expect(developmentPolicy.DEV_ALLOW_PAST_ACTION_ITEM_DUE_DATES).toBe(true);
+      const s = await setup();
+      expect(
+        '2026-01-03' <
+          (await f.sessions.read(s.owner, (db) =>
+            f.actionItems.repo.todayUtc(db),
+          )),
+      ).toBe(true);
+      const create = {
+        ...commandIntent(),
+        ...binding(s),
+        title: 'Past due date for testing',
+        description: '',
+        dueDate: '2026-01-03',
+      };
+      f.events.length = 0;
+      const created = await f.gateway.handleActionItemCreate(create, s.socket);
+      expect(created).toMatchObject({
+        ok: true,
+        status: 'applied',
+        replayed: false,
+      });
+      if (!created.ok) throw new Error(created.code);
+      const id = created.result.refs.actionItemId!;
+      expect(await dueState(s, id)).toMatchObject({
+        dueDate: create.dueDate,
+        version: '1',
+      });
+      expect(actionEvents(s)).toHaveLength(1);
+      expect(actionEvents(s)[0].payload).toMatchObject({
+        id,
+        dueDate: create.dueDate,
+        version: '1',
+      });
+      expect(
+        (await f.boards.getBoardById(s.board.id))!.created_at
+          .toISOString()
+          .slice(0, 10) > create.dueDate,
+      ).toBe(true);
+      const createdState = await dueState(s, id);
+      expect(
+        await f.gateway.handleActionItemCreate(create, s.socket),
+      ).toMatchObject({ ok: true, replayed: true });
+      expect(await dueState(s, id)).toEqual(createdState);
+      expect(actionEvents(s)).toHaveLength(1);
+
+      const update = {
+        ...commandIntent(),
+        expectedVersion: '1',
+        patch: { dueDate: '2026-01-02' },
+      };
+      expect(
+        await f.gateway.httpActionItemUpdate(s.board.id, id, s.owner, update),
+      ).toMatchObject({
+        ok: true,
+        replayed: false,
+        value: { id, dueDate: update.patch.dueDate, version: '2' },
+      });
+      const httpState = await dueState(s, id);
+      expect(httpState).toMatchObject({
+        dueDate: update.patch.dueDate,
+        version: '2',
+      });
+      expect(actionEvents(s)).toHaveLength(2);
+      expect(actionEvents(s)[1].payload).toMatchObject({
+        id,
+        dueDate: update.patch.dueDate,
+        version: '2',
+      });
+      expect(
+        await f.gateway.handleActionItemUpdate(
+          { ...update, ...binding(s), actionItemId: id },
+          s.socket,
+        ),
+      ).toMatchObject({ ok: true, replayed: true });
+      expect(await dueState(s, id)).toEqual(httpState);
+      expect(actionEvents(s)).toHaveLength(2);
+
+      const wsUpdate = {
+        ...commandIntent(),
+        ...binding(s),
+        actionItemId: id,
+        expectedVersion: '2',
+        patch: { dueDate: '2026-01-01' },
+      };
+      expect(
+        await f.gateway.handleActionItemUpdate(wsUpdate, s.socket),
+      ).toMatchObject({ ok: true, status: 'applied', replayed: false });
+      const wsState = await dueState(s, id);
+      expect(wsState).toMatchObject({
+        dueDate: wsUpdate.patch.dueDate,
+        version: '3',
+      });
+      expect(actionEvents(s)).toHaveLength(3);
+      expect(actionEvents(s)[2].payload).toMatchObject({
+        id,
+        dueDate: wsUpdate.patch.dueDate,
+        version: '3',
+      });
+      expect(
+        await f.gateway.handleActionItemUpdate(wsUpdate, s.socket),
+      ).toMatchObject({ ok: true, replayed: true });
+      expect(await dueState(s, id)).toEqual(wsState);
+      expect(actionEvents(s)).toHaveLength(3);
+      expect((await f.actionItems.repo.counts(s.board.id)).total).toBe(1);
+    });
+
+    it('keeps malformed dates, stale versions, phase restrictions and current ACL authoritative with the temporary policy enabled', async () => {
+      const s = await setup(),
+        item = await seed(s, '2026-01-03');
+      const update = () => ({
+        ...commandIntent(),
+        expectedVersion: '1',
+        patch: { dueDate: '2026-01-02' },
+      });
+      const denied = async (
+        operation: () => Promise<unknown>,
+        code: string,
+      ) => {
+        const before = await dueState(s, item.id);
+        const counts = await f.actionItems.repo.counts(s.board.id);
+        f.events.length = 0;
+        expect(await operation()).toMatchObject({ ok: false, code });
+        expect(await dueState(s, item.id)).toEqual(before);
+        expect(await f.actionItems.repo.counts(s.board.id)).toEqual(counts);
+        expect(actionEvents(s)).toEqual([]);
+      };
+      await denied(
+        () =>
+          f.gateway.handleActionItemCreate(
+            {
+              ...commandIntent(),
+              ...binding(s),
+              title: 'Invalid date',
+              description: '',
+              dueDate: '2026-02-30',
+            },
+            s.socket,
+          ),
+        'VALIDATION_ERROR',
+      );
+      await denied(
+        () =>
+          f.gateway.httpActionItemUpdate(s.board.id, item.id, s.owner, {
+            ...update(),
+            patch: { dueDate: '2026-02-30' },
+          }),
+        'VALIDATION_ERROR',
+      );
+      await denied(
+        () =>
+          f.gateway.httpActionItemUpdate(s.board.id, item.id, s.owner, {
+            ...update(),
+            expectedVersion: '2',
+          }),
+        'ACTION_ITEM_VERSION_CONFLICT',
+      );
+      const reader = await f.user('github');
+      await f.boards.roleSet(s.board.id, reader.sub, 'readonly', 'public');
+      const readerSocket = f.socket(reader, s.board.id);
+      await denied(
+        () =>
+          f.gateway.handleActionItemUpdate(
+            {
+              ...update(),
+              boardId: s.board.id,
+              joinRequestId: readerSocket.data.boardBinding!.joinRequestId,
+              actionItemId: item.id,
+            },
+            readerSocket,
+          ),
+        'ACTION_ITEM_UPDATE_FORBIDDEN',
+      );
+      await f.boards.changePhase(s.board.id, 'created');
+      await denied(
+        () =>
+          f.gateway.httpActionItemUpdate(
+            s.board.id,
+            item.id,
+            s.owner,
+            update(),
+          ),
+        'ACTION_NOT_ALLOWED_IN_PHASE',
+      );
+      await denied(
+        () =>
+          f.gateway.handleActionItemCreate(
+            {
+              ...commandIntent(),
+              ...binding(s),
+              title: 'Forbidden phase',
+              description: '',
+              dueDate: '2026-01-02',
+            },
+            s.socket,
+          ),
+        'ACTION_NOT_ALLOWED_IN_PHASE',
+      );
+      await f.boards.changePhase(s.board.id, 'discussion');
+      await f.pool.query(
+        "UPDATE boards SET password_hash='isolated-only' WHERE id=$1",
+        [s.board.id],
+      );
+      const revoked = await f.user('github');
+      await f.boards.roleSet(s.board.id, revoked.sub, 'moderator', 'protected');
+      const revokedSocket = f.socket(revoked, s.board.id);
+      await f.pool.query(
+        'UPDATE board_members SET role=NULL WHERE board_id=$1 AND user_id=$2',
+        [s.board.id, revoked.sub],
+      );
+      await denied(
+        () =>
+          f.gateway.httpActionItemUpdate(
+            s.board.id,
+            item.id,
+            revoked,
+            update(),
+          ),
+        'ACCESS_DENIED',
+      );
+      await denied(
+        () =>
+          f.gateway.handleActionItemUpdate(
+            {
+              ...update(),
+              boardId: s.board.id,
+              joinRequestId: revokedSocket.data.boardBinding!.joinRequestId,
+              actionItemId: item.id,
+            },
+            revokedSocket,
+          ),
+        'ACCESS_DENIED',
+      );
+    });
+
+    it('rolls back a failing past-date update without an event and allows the original intent to retry', async () => {
+      const s = await setup(),
+        item = await seed(s, '2026-01-03');
+      const input = {
+        ...commandIntent(),
+        expectedVersion: '1',
+        patch: { dueDate: '2026-01-02' },
+      };
+      const before = await dueState(s, item.id);
+      await f.pool.query(
+        "CREATE FUNCTION af_due_date_fail() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'Isolated due date update fault'; END $$",
+      );
+      await f.pool.query(
+        'CREATE TRIGGER af_due_date_failure AFTER UPDATE ON action_items FOR EACH ROW EXECUTE FUNCTION af_due_date_fail()',
+      );
+      f.events.length = 0;
+      try {
+        expect(
+          await f.gateway.httpActionItemUpdate(
+            s.board.id,
+            item.id,
+            s.owner,
+            input,
+          ),
+        ).toMatchObject({ ok: false, code: 'SERVER_ERROR' });
+        expect(await dueState(s, item.id)).toEqual(before);
+        expect(actionEvents(s)).toEqual([]);
+      } finally {
+        await f.pool.query(
+          'DROP TRIGGER af_due_date_failure ON action_items; DROP FUNCTION af_due_date_fail()',
+        );
+      }
+      expect(
+        await f.gateway.httpActionItemUpdate(
+          s.board.id,
+          item.id,
+          s.owner,
+          input,
+        ),
+      ).toMatchObject({
+        ok: true,
+        replayed: false,
+        value: { dueDate: input.patch.dueDate, version: '2' },
+      });
+      expect(await dueState(s, item.id)).toMatchObject({
+        dueDate: input.patch.dueDate,
+        version: '2',
+      });
+      expect(actionEvents(s)).toHaveLength(1);
+    });
+
     it('rejects newly selected past days, preserves explicit unchanged past and replays an accepted original intent after the calendar advances', async () => {
+      jest.replaceProperty(
+        developmentPolicy,
+        'DEV_ALLOW_PAST_ACTION_ITEM_DUE_DATES',
+        false,
+      );
       const s = await setup(),
         item = await seed(s, '2000-01-01');
       expect(

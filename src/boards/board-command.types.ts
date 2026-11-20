@@ -97,6 +97,11 @@ export function businessInput(input: object): Record<string, unknown> {
   );
 }
 const SAFE_CODES = new Set([
+  'SERIES_GUEST_FORBIDDEN',
+  'SERIES_CONTINUE_FORBIDDEN',
+  'SERIES_PARENT_NOT_CLOSED',
+  'SERIES_CONTINUATION_STALE',
+  'SERIES_CONTINUATION_CONFLICT',
   'ACTION_ITEM_NOT_FOUND',
   'ACTION_ITEM_VERSION_CONFLICT',
   'ACTION_ITEM_CREATE_FORBIDDEN',
@@ -240,6 +245,9 @@ export function errorStatus(code: string): number {
   if (code === 'ACTION_ITEM_NOT_FOUND') return 404;
   if (
     [
+      'SERIES_PARENT_NOT_CLOSED',
+      'SERIES_CONTINUATION_STALE',
+      'SERIES_CONTINUATION_CONFLICT',
       'ACTION_ITEM_VERSION_CONFLICT',
       'ACTION_ITEM_LIMIT',
       'BOARD_DELETE_CONFIRMATION_REQUIRED',

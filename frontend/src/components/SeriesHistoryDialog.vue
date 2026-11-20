@@ -1,0 +1,104 @@
+<script setup>
+import { ref, computed, onMounted, onBeforeUnmount } from 'vue';
+import Modal from './Modal.vue';
+import Icon from './Icon.vue';
+import { t, locale } from '../lib/i18n';
+import { captureSession, isSessionCurrent } from '../lib/session';
+import { createSeriesResource } from '../lib/retro-series';
+import { formatCreatedDate } from '../lib/my-boards-search';
+const props = defineProps({ boardId: { type: String, required: true } });
+const emit = defineEmits(['close', 'denied']);
+const actor = captureSession(),
+  page = ref(1);
+const resource = createSeriesResource({
+  isCurrent: () => isSessionCurrent(actor),
+  onDenied: () => emit('denied'),
+});
+const title = computed(() =>
+  resource.state.data?.series?.name?.trim()
+    ? `${t('app.series.series')}: ${resource.state.data.series.name}`
+    : t('app.series.history'),
+);
+async function read(next = page.value) {
+  page.value = next;
+  const result = await resource.read(
+    `/api/boards/${props.boardId}/series/history?page=${next}`,
+  );
+  if (result) page.value = result.pagination.page;
+}
+function foreground() {
+  if (document.visibilityState !== 'hidden') read();
+}
+onMounted(() => {
+  read();
+  window.addEventListener('focus', foreground);
+  window.addEventListener('online', foreground);
+  document.addEventListener('visibilitychange', foreground);
+});
+onBeforeUnmount(() => {
+  resource.dispose();
+  window.removeEventListener('focus', foreground);
+  window.removeEventListener('online', foreground);
+  document.removeEventListener('visibilitychange', foreground);
+});
+</script>
+<template>
+  <Modal :title="title" class="series-history-dialog" @close="emit('close')">
+    <p v-if="resource.state.loading" role="status">{{ t('app.loading') }}</p>
+    <p v-if="resource.state.error" role="status">{{ t('app.unavailable') }}</p>
+    <ul v-if="resource.state.data?.items.length" class="series-history-list">
+      <li v-for="board in resource.state.data.items" :key="board.id">
+        <time class="history-date" :datetime="board.createdAt">{{
+          formatCreatedDate(board.createdAt, locale)
+        }}</time>
+        <RouterLink class="history-meeting-title" :to="`/board/${board.id}`">{{
+          board.name
+        }}</RouterLink>
+        <div class="history-meeting-state">
+          <span class="phase-label">{{ t(`ui.phase.${board.phase}`) }}</span
+          ><span v-if="board.id === boardId" class="history-current">{{
+            t('app.series.currentMeeting')
+          }}</span>
+        </div>
+      </li>
+    </ul>
+    <p
+      v-else-if="!resource.state.loading && !resource.state.error"
+      class="hint"
+    >
+      {{ t('app.series.noHistory') }}
+    </p>
+    <footer class="series-history-footer">
+      <button
+        type="button"
+        class="text-button"
+        :disabled="resource.state.loading"
+        @click="read()"
+      >
+        <Icon name="refresh" :size="16" />{{ t('app.series.refresh') }}
+      </button>
+      <div v-if="resource.state.data?.pagination.pages > 1" class="pagination">
+        <button
+          class="icon-button"
+          :disabled="resource.state.loading || page <= 1"
+          :aria-label="t('app.back')"
+          @click="read(page - 1)"
+        >
+          <Icon name="back" />
+        </button>
+        <span>{{ page }} / {{ resource.state.data.pagination.pages }}</span>
+        <button
+          class="icon-button"
+          :disabled="
+            resource.state.loading ||
+            page >= resource.state.data.pagination.pages
+          "
+          :aria-label="t('app.continue')"
+          @click="read(page + 1)"
+        >
+          <Icon name="next" />
+        </button>
+      </div>
+    </footer>
+  </Modal>
+</template>

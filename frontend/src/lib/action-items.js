@@ -1,4 +1,5 @@
 import { boardTime } from './board-command';
+import { DEV_ALLOW_PAST_ACTION_ITEM_DUE_DATES } from '../../../src/action-items/development-policy.ts';
 
 export const ACTION_ITEM_STATUSES = [
   'open',
@@ -35,11 +36,52 @@ export function actionItemToday(todayUtc, now = boardTime()) {
     : observed;
 }
 export function actionItemDueDateError(form, initial, todayUtc) {
+  if (DEV_ALLOW_PAST_ACTION_ITEM_DUE_DATES) return '';
   return form.dueDate &&
     form.dueDate !== initial?.dueDate &&
     form.dueDate < todayUtc
     ? 'dateInPast'
     : '';
+}
+export function actionItemDueDateMinimum(form, initial, todayUtc) {
+  if (DEV_ALLOW_PAST_ACTION_ITEM_DUE_DATES) return '2000-01-01';
+  return form.dueDate &&
+    form.dueDate === initial?.dueDate &&
+    form.dueDate < todayUtc
+    ? form.dueDate
+    : todayUtc;
+}
+// Presentation only: never project routing, authority, source text or draft data.
+export function actionItemRowProjection(summary, ...candidates) {
+  const validVersion = (value) =>
+    typeof value === 'string' && /^[1-9]\d*$/.test(value);
+  if (summary.missing || !summary.boardId || !validVersion(summary.version))
+    return summary;
+  let latest = summary;
+  for (const candidate of candidates) {
+    if (
+      !candidate ||
+      candidate.id !== summary.id ||
+      candidate.boardId !== summary.boardId ||
+      !validVersion(candidate.version)
+    )
+      continue;
+    if (
+      validVersion(latest.version) &&
+      BigInt(candidate.version) < BigInt(latest.version)
+    )
+      continue;
+    latest = candidate;
+  }
+  if (latest === summary) return summary;
+  return {
+    ...summary,
+    title: latest.title,
+    status: latest.status,
+    assignee: latest.assignee,
+    dueDate: latest.dueDate,
+    version: latest.version,
+  };
 }
 export const isUuid = (value) =>
   typeof value === 'string' &&

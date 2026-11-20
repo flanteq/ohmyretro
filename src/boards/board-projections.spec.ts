@@ -111,6 +111,7 @@ describe('R5 public allowlists', () => {
     const board = {
       id: randomUUID(),
       name: 'Retro',
+      members_count: '5',
       timers: {
         duration_minutes: null,
         started_at: null,
@@ -150,6 +151,7 @@ describe('R5 public allowlists', () => {
     });
     expect(projectBoard({ ...board, timers: [] })).toMatchObject({
       timers: [],
+      members_count: '5',
     });
   });
   it.each([

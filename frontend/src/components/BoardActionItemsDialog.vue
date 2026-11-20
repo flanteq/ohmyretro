@@ -3,7 +3,10 @@ import { ref, onMounted, onBeforeUnmount, watch, nextTick } from 'vue';
 import { captureSession, isSessionCurrent, session } from '../lib/session';
 import { createHttpActionItems } from '../lib/http-action-items';
 import ActionItemsDialog from './ActionItemsDialog.vue';
-const props = defineProps({ boardId: { type: String, required: true } });
+const props = defineProps({
+  boardId: { type: String, required: true },
+  series: Object,
+});
 const emit = defineEmits(['close', 'denied', 'changed']);
 const actor = captureSession(),
   dialog = ref(null);
@@ -51,8 +54,11 @@ onBeforeUnmount(() => {
   <ActionItemsDialog
     ref="dialog"
     :board="board"
+    :series="series"
     offboard
     @close="emit('close')"
     @board-denied="board.deny"
+    @changed="(id) => emit('changed', id)"
+    @source-denied="(id) => emit('denied', id)"
   />
 </template>

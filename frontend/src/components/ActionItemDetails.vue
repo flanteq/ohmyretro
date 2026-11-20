@@ -18,6 +18,7 @@ const props = defineProps({
   personal: Boolean,
   sourceInteractive: { type: Boolean, default: true },
   todayUtc: String,
+  hiddenMetadata: { type: Array, default: () => [] },
 });
 const emit = defineEmits(['status', 'edit', 'source', 'delete']);
 // Keep controls in place during an authority refresh. This is presentation only:
@@ -46,11 +47,14 @@ const options = computed(() =>
   })),
 );
 const inactive = computed(() => props.disabled || !props.item.capabilities);
-const preview = computed(() => props.source || props.item.sourceCard);
-const sourceLabel = computed(() =>
-  props.item.sourceCardId && !('sourceCard' in props.item)
-    ? 'app.actionItems.linkedSource'
-    : 'app.actionItems.noSource',
+const preview = computed(() => {
+  const value = props.source || props.item.sourceCard;
+  return value && typeof value.text === 'string' ? value : null;
+});
+const hasMetadata = computed(() =>
+  ['status', 'assignee', 'dueDate'].some(
+    (key) => !props.hiddenMetadata.includes(key),
+  ),
 );
 const overdue = computed(() => actionItemOverdue(props.item, props.todayUtc));
 function changeStatus(status) {
@@ -71,46 +75,56 @@ function remove() {
 </script>
 <template>
   <div class="action-item-detail" :data-action-item-id="item.id">
-    <div class="action-item-meta">
-      <span class="action-item-status" :data-status="item.status">{{
-        t(`app.actionItems.status.${item.status}`)
-      }}</span>
-      <span>{{
+    <div
+      v-if="hasMetadata"
+      class="action-item-meta"
+      :class="{ 'action-item-meta-partial': hiddenMetadata.length }"
+    >
+      <span
+        v-if="!hiddenMetadata.includes('status')"
+        class="action-item-status"
+        :data-status="item.status"
+        >{{ t(`app.actionItems.status.${item.status}`) }}</span
+      >
+      <span v-if="!hiddenMetadata.includes('assignee')">{{
         item.assignee
           ? assigneeLabel(item.assignee, people)
           : t('app.actionItems.unassigned')
       }}</span>
-      <time
-        v-if="item.dueDate"
-        :datetime="item.dueDate"
-        :class="{ 'action-item-due-overdue': overdue }"
-        ><span class="action-item-calendar-date">{{
-          formatActionDate(item.dueDate, locale)
-        }}</span
-        ><span v-if="overdue" class="action-item-overdue-label">
-          · {{ t('app.actionItems.overdue') }}</span
-        ></time
+      <template v-if="!hiddenMetadata.includes('dueDate')"
+        ><time
+          v-if="item.dueDate"
+          :datetime="item.dueDate"
+          :class="{ 'action-item-due-overdue': overdue }"
+          ><span class="action-item-calendar-date">{{
+            formatActionDate(item.dueDate, locale)
+          }}</span
+          ><span v-if="overdue" class="action-item-overdue-label">
+            · {{ t('app.actionItems.overdue') }}</span
+          ></time
+        >
+        <span v-else>{{ t('app.actionItems.noDue') }}</span></template
       >
-      <span v-else>{{ t('app.actionItems.noDue') }}</span>
     </div>
     <p v-if="item.description" class="action-item-description">
       {{ item.description }}
     </p>
-    <div class="action-item-source">
-      <Icon name="link" :size="16" />
+    <section v-if="preview" class="action-item-source">
+      <div class="action-item-source-heading">
+        <Icon name="link" :size="16" /><strong>{{
+          t('app.actionItems.linkedCard')
+        }}</strong>
+      </div>
       <button
         v-if="source && sourceInteractive"
         type="button"
-        class="text-button"
+        class="text-button action-item-source-text"
         @click="emit('source', source)"
       >
-        {{ source.text }}
+        {{ preview.text }}
       </button>
-      <span v-else-if="preview" class="action-item-source-text">{{
-        preview.text
-      }}</span>
-      <span v-else>{{ t(sourceLabel) }}</span>
-    </div>
+      <p v-else class="action-item-source-text">{{ preview.text }}</p>
+    </section>
     <div class="action-item-controls action-item-edit-controls">
       <div v-if="allowed.length" class="action-item-status-control">
         <span>{{ t('app.actionItems.statusLabel') }}</span

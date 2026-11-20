@@ -8,6 +8,7 @@ import type { BoardRole } from '../boards/boards.policy';
 import type { BoardRow } from '../boards/boards.types';
 import { personalActionItemQuery } from './validation';
 import { InputError } from '../common/runtime-validation';
+import { DEV_ALLOW_PAST_ACTION_ITEM_DUE_DATES } from './development-policy';
 import { ActionItemsRepository } from './repository';
 import { actionItemCapabilities, actionItemBoardCapabilities } from './policy';
 import {
@@ -16,6 +17,8 @@ import {
   ActionItemOperation,
   ActionItemCommand,
   Metadata,
+  PersonalActionItemRow,
+  PersonalActionItemSectionsQuery,
 } from './types';
 
 @Injectable()
@@ -149,6 +152,7 @@ export class ActionItemsService {
       item.status !== status;
     if (!changed) return { item, changed: false, deleted: false as const };
     if (
+      !DEV_ALLOW_PAST_ACTION_ITEM_DUE_DATES &&
       fields.dueDate !== null &&
       fields.dueDate !== item?.dueDate &&
       fields.dueDate < (await this.repo.todayUtc(context.client))
@@ -313,41 +317,7 @@ export class ActionItemsService {
       // Authorization, totals, rows and capabilities linearize at this one SQL
       // statement snapshot. No locks on all historical assigned boards.
       const result = await this.repo.personal(user.sub, query, db);
-      const items = result.items.map((row) => {
-        const item: ActionItemCore = {
-          id: row.id,
-          boardId: row.source_board_id,
-          sourceCardId: row.source_card_id,
-          title: row.title,
-          description: row.description,
-          assigneeId: row.assignee_id,
-          dueDate: row.due_date,
-          status: row.status,
-          version: row.wire_version,
-          createdAt: row.created_at,
-          updatedAt: row.updated_at,
-        };
-        return {
-          ...item,
-          assignee: {
-            id: user.sub,
-            name: row.assignee_name,
-            discriminator: user.sub,
-          },
-          capabilities: actionItemCapabilities(
-            { phase: row.board_phase, is_guest: row.is_guest },
-            row.viewer_role,
-            user.sub,
-            item,
-          ),
-          board: {
-            id: item.boardId,
-            name: row.board_name,
-            phase: row.board_phase,
-            createdAt: row.board_created_at,
-          },
-        };
-      });
+      const items = result.items.map((row) => this.personalItem(row, user));
       await this.sessions.final(db, user);
       return {
         items,
@@ -359,5 +329,65 @@ export class ActionItemsService {
         },
       };
     });
+  }
+
+  async personalSections(
+    user: AuthUser,
+    query: PersonalActionItemSectionsQuery,
+  ) {
+    return this.boards.transaction(async (db) => {
+      await this.sessions.lock(db, user);
+      // Both sections, counts, UTC date and capability inputs share one SQL snapshot.
+      const rows = await this.repo.personalSections(user.sub, query, db);
+      const section = (id: 'overdue' | 'tasks') => {
+        const row = rows.find((entry) => entry.section === id)!;
+        return {
+          items: row.items.map((item) => this.personalItem(item, user)),
+          pagination: { total: row.total, page: row.page, pages: row.pages },
+        };
+      };
+      const result = {
+        todayUtc: rows[0].today_utc,
+        sections: { overdue: section('overdue'), tasks: section('tasks') },
+      };
+      await this.sessions.final(db, user);
+      return result;
+    });
+  }
+
+  private personalItem(row: PersonalActionItemRow, user: AuthUser) {
+    const item: ActionItemCore = {
+      id: row.id,
+      boardId: row.source_board_id,
+      sourceCardId: row.source_card_id,
+      title: row.title,
+      description: row.description,
+      assigneeId: row.assignee_id,
+      dueDate: row.due_date,
+      status: row.status,
+      version: row.wire_version,
+      createdAt: row.created_at,
+      updatedAt: row.updated_at,
+    };
+    return {
+      ...item,
+      assignee: {
+        id: user.sub,
+        name: row.assignee_name,
+        discriminator: user.sub,
+      },
+      capabilities: actionItemCapabilities(
+        { phase: row.board_phase, is_guest: row.is_guest },
+        row.viewer_role,
+        user.sub,
+        item,
+      ),
+      board: {
+        id: item.boardId,
+        name: row.board_name,
+        phase: row.board_phase,
+        createdAt: row.board_created_at,
+      },
+    };
   }
 }

@@ -142,7 +142,7 @@ async function remove() {
   <div class="workspace-page profile-page">
     <div class="page-heading">
       <div>
-        <span class="eyebrow">MAKE YOURSELF AT HOME</span>
+        <span class="eyebrow">{{ t('app.identity.feelAtHome') }}</span>
         <h1>{{ t('app.profile') }}</h1>
       </div>
     </div>

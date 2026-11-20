@@ -44,6 +44,13 @@ export type PersonalActionItemQuery = {
   filter: 'all' | 'overdue' | 'unfinished';
   sort: 'retro_date' | 'deadline';
 };
+export type PersonalActionItemSectionsQuery = {
+  view: 'sections';
+  tasksFilter: 'unfinished' | 'all' | ActionItemStatus;
+  sort: PersonalActionItemQuery['sort'];
+  overduePage: number;
+  tasksPage: number;
+};
 export type Metadata = Pick<
   ActionItemCore,
   'title' | 'description' | 'assigneeId' | 'dueDate'
@@ -88,4 +95,12 @@ export type PersonalActionItemRow = {
   board_phase: RetroPhase;
   board_created_at: string;
   is_guest: boolean;
+};
+export type PersonalActionItemSectionRow = {
+  section: 'overdue' | 'tasks';
+  total: number;
+  page: number;
+  pages: number;
+  items: PersonalActionItemRow[];
+  today_utc: string;
 };

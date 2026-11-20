@@ -80,7 +80,7 @@ function oauth(provider) {
 <template>
   <div class="login-page">
     <section class="login-story">
-      <span class="eyebrow">A LITTLE SPACE TO REFLECT</span>
+      <span class="eyebrow">{{ t('app.identity.reflectSpace') }}</span>
       <h1>{{ t('app.welcome') }}</h1>
       <p>{{ t('app.welcomeHint') }}</p>
       <div class="illustration" aria-hidden="true">
@@ -94,10 +94,10 @@ function oauth(provider) {
           <span>03</span><Icon name="next" :size="36" /><i></i><i></i>
         </div>
       </div>
-      <span class="story-foot">REFLECT. CONNECT. MOVE FORWARD.</span>
+      <span class="story-foot">{{ t('app.identity.reflectTogether') }}</span>
     </section>
     <section class="login-panel panel">
-      <span class="eyebrow">OH, HELLO!</span>
+      <span class="eyebrow">{{ t('app.identity.hello') }}</span>
       <h2>{{ t('app.enter') }}</h2>
       <div v-if="session.config?.providers.ldap" class="segmented">
         <button :class="{ active: mode === 'guest' }" @click="mode = 'guest'">

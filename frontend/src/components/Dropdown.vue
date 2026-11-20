@@ -7,16 +7,19 @@ const props = defineProps({
   disabled: Boolean,
   preserveFocus: Boolean,
   align: { type: String, default: 'start' },
+  beforeOpen: Function,
 });
 const emit = defineEmits(['open', 'close']);
 const root = ref(null),
   trigger = ref(null),
   menu = ref(null),
-  open = ref(false);
+  open = ref(false),
+  pending = ref(false);
 const target = ref('body'),
   position = ref({}),
   id = useId();
-let observer;
+let observer,
+  openIntent = 0;
 function inside(node) {
   return (
     node instanceof Node &&
@@ -24,7 +27,9 @@ function inside(node) {
   );
 }
 function close(restoreFocus = false) {
-  if (!open.value) return;
+  if (!open.value && !pending.value) return;
+  ++openIntent;
+  pending.value = false;
   open.value = false;
   if (restoreFocus) trigger.value?.focus({ preventScroll: true });
   emit('close');
@@ -46,7 +51,9 @@ function place() {
   };
 }
 function focusFirst() {
+  const intent = openIntent;
   nextTick(() => {
+    if (!open.value || props.disabled || intent !== openIntent) return;
     place();
     (
       menu.value?.querySelector('[aria-checked="true"]:not(:disabled)') ||
@@ -62,11 +69,25 @@ function items() {
 }
 async function toggle() {
   if (open.value) return close();
-  if (props.disabled) return;
+  if (props.disabled || pending.value) return;
+  const intent = ++openIntent;
+  if (props.beforeOpen) {
+    pending.value = true;
+    let prepared = false;
+    try {
+      prepared = await props.beforeOpen();
+    } catch {
+      /* Preparation owns its feedback. */
+    }
+    if (intent !== openIntent) return;
+    pending.value = false;
+    if (!prepared || props.disabled) return;
+  }
   target.value = root.value.closest('dialog') || 'body';
   open.value = true;
   emit('open');
   await nextTick();
+  if (!open.value || props.disabled || intent !== openIntent) return;
   place();
   focusFirst();
   observer = new ResizeObserver(place);
@@ -79,7 +100,7 @@ function scroll(event) {
   if (!menu.value?.contains(event.target)) close();
 }
 function triggerEscape(event) {
-  if (!open.value) return;
+  if (!open.value && !pending.value) return;
   event.preventDefault();
   event.stopPropagation();
   close(true);
@@ -115,7 +136,7 @@ function closeOnResize() {
   close();
 }
 watch(
-  open,
+  () => open.value || pending.value,
   (value) => {
     cleanup();
     if (!value) return;
@@ -132,7 +153,10 @@ watch(
     if (disabled) close(props.preserveFocus && inside(document.activeElement));
   },
 );
-onBeforeUnmount(cleanup);
+onBeforeUnmount(() => {
+  ++openIntent;
+  cleanup();
+});
 defineExpose({ close, focusFirst });
 </script>
 <template>
@@ -146,6 +170,7 @@ defineExpose({ close, focusFirst });
       :aria-disabled="disabled || undefined"
       aria-haspopup="menu"
       :aria-expanded="open"
+      :aria-busy="pending || undefined"
       :aria-controls="open ? id : undefined"
       @click="toggle"
       @keydown.down.prevent="!open && toggle()"

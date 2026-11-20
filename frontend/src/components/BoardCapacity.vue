@@ -1,11 +1,15 @@
 <script setup>
-import { computed } from 'vue';
+import { computed, ref, useId } from 'vue';
 import { t, locale } from '../lib/i18n';
 const props = defineProps({
   state: { type: Object, required: true },
   compact: Boolean,
+  inlineSummary: Boolean,
+  showRefresh: { type: Boolean, default: true },
 });
 defineEmits(['refresh']);
+const detailsOpen = ref(false),
+  detailsId = useId();
 const text = (key, values = {}) =>
   t(`app.capacity.${key}`).replace(
     /\{(\w+)\}/g,
@@ -13,6 +17,19 @@ const text = (key, values = {}) =>
   );
 const summary = computed(() => {
   const { snapshot, loading, stale, failed } = props.state;
+  if (props.inlineSummary) {
+    if (!snapshot) return text(loading ? 'inlineLoading' : 'inlineUnknown');
+    return text(
+      failed
+        ? 'inlineError'
+        : stale || loading
+          ? 'inlineStale'
+          : snapshot.free === 0
+            ? 'inlineFull'
+            : 'inlineFresh',
+      snapshot,
+    );
+  }
   if (!snapshot) return text(loading ? 'loading' : 'unknown');
   if (stale || failed || loading) return text('stale', snapshot);
   return text(
@@ -33,43 +50,75 @@ const asOf = computed(() =>
     class="board-capacity"
     :class="{
       'board-capacity-form': compact,
+      'board-capacity-inline': inlineSummary,
       'board-capacity-full': state.snapshot?.free === 0,
     }"
     :aria-label="text('label')"
   >
-    <div class="capacity-top">
-      <p role="status" aria-live="polite">{{ summary }}</p>
-      <button
-        type="button"
-        class="text-button"
-        :disabled="state.loading"
-        @click="$emit('refresh')"
-      >
-        {{ text(state.loading ? 'refreshing' : 'refresh') }}
-      </button>
+    <div v-if="inlineSummary" class="capacity-inline-content">
+      <div class="capacity-inline-row">
+        <p class="capacity-inline-summary" role="status" aria-live="polite">
+          {{ summary }}
+        </p>
+        <p class="capacity-inline-limits">
+          {{
+            state.snapshot
+              ? text('slotsLimits', state.snapshot)
+              : text('slotsPerBoardUnknown')
+          }}
+        </p>
+        <button
+          type="button"
+          class="text-button capacity-info-trigger"
+          :aria-expanded="detailsOpen"
+          :aria-controls="detailsOpen ? detailsId : undefined"
+          @click="detailsOpen = !detailsOpen"
+        >
+          {{ text('details') }}
+        </button>
+      </div>
+      <div v-if="detailsOpen" :id="detailsId" class="capacity-slot-description">
+        <p>{{ text('slotsCounting') }}</p>
+        <p>{{ text('slotsCreate') }}</p>
+        <p v-if="asOf">{{ text('asOf', { time: asOf }) }}</p>
+      </div>
     </div>
-    <p class="hint">
-      {{
-        text(
-          state.snapshot?.free === 0
-            ? compact
-              ? 'formFull'
-              : 'fullHint'
-            : compact
-              ? 'formHint'
-              : 'hint',
-        )
-      }}
-    </p>
-    <p v-if="state.failed && state.snapshot" class="hint">
-      {{ text('refreshFailed') }}
-    </p>
-    <details class="capacity-details">
-      <summary>{{ text('details') }}</summary>
-      <p>{{ text('counting') }}</p>
-      <p v-if="state.snapshot">{{ text('perBoard', state.snapshot) }}</p>
-      <p v-if="asOf">{{ text('asOf', { time: asOf }) }}</p>
-    </details>
+    <template v-else>
+      <div class="capacity-top">
+        <p role="status" aria-live="polite">{{ summary }}</p>
+        <button
+          v-if="showRefresh"
+          type="button"
+          class="text-button"
+          :disabled="state.loading"
+          @click="$emit('refresh')"
+        >
+          {{ text(state.loading ? 'refreshing' : 'refresh') }}
+        </button>
+      </div>
+      <p class="hint">
+        {{
+          text(
+            state.snapshot?.free === 0
+              ? compact
+                ? 'formFull'
+                : 'fullHint'
+              : compact
+                ? 'formHint'
+                : 'hint',
+          )
+        }}
+      </p>
+      <p v-if="state.failed && state.snapshot" class="hint">
+        {{ text('refreshFailed') }}
+      </p>
+      <details class="capacity-details">
+        <summary>{{ text('details') }}</summary>
+        <p>{{ text('counting') }}</p>
+        <p v-if="state.snapshot">{{ text('perBoard', state.snapshot) }}</p>
+        <p v-if="asOf">{{ text('asOf', { time: asOf }) }}</p>
+      </details>
+    </template>
   </section>
 </template>
 <style scoped>
@@ -119,5 +168,48 @@ p {
 }
 .capacity-details p {
   margin-top: 6px;
+}
+.board-capacity-inline {
+  margin: -8px 0 22px;
+  padding: 12px 0;
+  border: 0;
+  border-block: 1px solid var(--line);
+  font-size: 12px;
+}
+.capacity-inline-row {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 6px 18px;
+}
+.capacity-inline-row > p {
+  min-width: 0;
+}
+.capacity-inline-summary {
+  font-weight: 600;
+}
+.capacity-inline-limits {
+  color: var(--muted);
+}
+.capacity-info-trigger {
+  margin-left: auto;
+  font-size: 12px;
+}
+.capacity-slot-description {
+  margin-top: 10px;
+  display: grid;
+  gap: 4px;
+  color: var(--muted);
+}
+@media (max-width: 760px) {
+  .capacity-inline-row {
+    gap: 6px 12px;
+  }
+  .capacity-inline-summary {
+    flex-basis: 100%;
+  }
+  .capacity-info-trigger {
+    margin-left: 0;
+  }
 }
 </style>
