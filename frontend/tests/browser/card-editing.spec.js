@@ -101,7 +101,7 @@ async function rawSocket(page, boardId) {
   const snapshot = await new Promise((resolve) => {
     socket.once('board:state', resolve);
     socket.emit('board:join', {
-      boardProtocol: 'presentation-v2',
+      boardProtocol: 'visibility-v2',
       boardId,
       joinRequestId,
       requestId: protocolUuid(),

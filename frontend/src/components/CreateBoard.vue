@@ -6,6 +6,7 @@ import BoardCapacity from './BoardCapacity.vue';
 import { rememberCreatedBoard } from '../lib/board-creation';
 import Icon from './Icon.vue';
 import SelectMenu from './SelectMenu.vue';
+import VisibilityOptions from './VisibilityOptions.vue';
 import { createBoardApiScope } from '../lib/api';
 import { boardCommandApplied, boardCommandError } from '../lib/board-command';
 import {
@@ -36,6 +37,7 @@ onBeforeUnmount(() => mutate.dispose());
 const template = ref('classic_scrum'),
   name = ref(''),
   password = ref(''),
+  blindMode = ref(false),
   busy = ref(false);
 const templates = computed(() => t('pages.myboards.templates'));
 const columns = ref([]);
@@ -91,6 +93,8 @@ async function create() {
         column_names: columns.value.map((column) => column.name.trim()),
         column_colors: columns.value.map((column) => column.color),
         password: password.value || null,
+        hide_ideas: blindMode.value,
+        hide_votes: blindMode.value,
       },
     });
     if (!boardCommandApplied(board)) {
@@ -178,6 +182,7 @@ async function create() {
           />
         </div>
       </fieldset>
+      <VisibilityOptions v-model="blindMode" :disabled="busy" />
       <label
         >{{ t('app.access')
         }}<input

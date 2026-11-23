@@ -21,6 +21,10 @@ const harness = vi.hoisted(() => ({
           participant: ['card:edit:own'],
         },
         phase: {
+          brainstorm: {
+            'card:edit': ['owner', 'moderator'],
+            'card:edit:own': ['participant'],
+          },
           voting: {
             'card:edit': ['owner', 'moderator'],
             'card:edit:own': ['participant'],
@@ -119,7 +123,7 @@ class Socket {
   }
 }
 const state = () => ({
-  boardProtocol: 'presentation-v2',
+  boardProtocol: 'visibility-v2',
   presentation: {
     version: 0,
     sessionId: null,
@@ -172,7 +176,7 @@ function sync(fixture, patch = {}) {
   });
   request.reply({
     ok: true,
-    boardProtocol: 'presentation-v2',
+    boardProtocol: 'visibility-v2',
     ...cursor,
     requestId: request.data.requestId,
   });
@@ -1499,6 +1503,271 @@ it.each(['AUTH_UNAUTHORIZED', 'SESSION_CHANGED'])(
 );
 
 const presentationSession = '11111111-1111-4111-8111-111111111111';
+const visibilityFlags = (patch = {}) => ({
+  hide_ideas: false,
+  hide_votes: false,
+  ...patch,
+});
+function visibilityControl(f, patch) {
+  batch(f, [
+    {
+      event: 'state:board:visibility',
+      payload: { id: 'board', ...visibilityFlags(patch) },
+    },
+  ]);
+}
+it.each([true, false])(
+  'allowed populated reveal retains raw state, no sync and the editor (ideas=%s)',
+  async (ideas) => {
+    const f = mount({ snapshot: false });
+    sync(f, {
+      board: {
+        ...state().board,
+        phase: 'brainstorm',
+        ...visibilityFlags(ideas ? { hide_ideas: true } : { hide_votes: true }),
+      },
+      cards: [
+        ...state().cards,
+        {
+          id: 'foreign',
+          author: 'other',
+          text: 'Foreign text',
+          likes: ideas ? [] : ['me', 'other'],
+        },
+      ],
+    });
+    const cardId = ideas ? 'one' : 'foreign';
+    const started = f.board.beginEdit(
+      f.board.rawState.cards.find((card) => card.id === cardId),
+    );
+    const edit = { cardId, editId: 'blind-lease', userId: 'me', name: 'Me' };
+    batch(f, [{ event: 'event:card:editing', payload: edit }]);
+    ack(f, commands(f).at(-1), { edit });
+    await started;
+    const editor = f.board.activeEdit.value;
+    editor.text = 'Preserved allowed draft';
+    const readsBefore = f.socket.calls.filter((call) =>
+      ['board:join', 'board:sync'].includes(call.event),
+    ).length;
+    if (ideas) {
+      expect(f.board.state.cards.map((card) => card.id)).toEqual(['one']);
+      batch(f, [
+        {
+          event: 'event:card:update',
+          payload: { id: 'foreign', text: 'Fresh hidden text' },
+        },
+      ]);
+      expect(f.board.state.cards).toHaveLength(1);
+      expect(
+        f.board.rawState.cards.find((card) => card.id === 'foreign').text,
+      ).toBe('Fresh hidden text');
+    } else {
+      expect(
+        f.board.state.cards.find((card) => card.id === 'foreign').likes,
+      ).toBeNull();
+    }
+    visibilityControl(f, {});
+    await flush();
+    expect(f.board.activeEdit.value).toBe(editor);
+    expect(editor.text).toBe('Preserved allowed draft');
+    expect(f.board.activeEdit.value.editId).toBe(edit.editId);
+    expect(f.board.state.cards.find((card) => card.id === 'foreign').text).toBe(
+      ideas ? 'Fresh hidden text' : 'Foreign text',
+    );
+    expect(
+      f.board.rawState.cards.find((card) => card.id === 'foreign').likes,
+    ).toEqual(ideas ? [] : ['me', 'other']);
+    expect(f.board.usedLikes.value).toBe(ideas ? 0 : 1);
+    expect(
+      f.socket.calls.filter((call) =>
+        ['board:join', 'board:sync'].includes(call.event),
+      ),
+    ).toHaveLength(readsBefore);
+    expect(
+      f.socket.calls.some((call) => call.event === 'card:edit:cancel'),
+    ).toBe(false);
+  },
+);
+it.each(['created', 'brainstorm'])(
+  'initial Blind %s snapshot never exposes foreign cards in the display projection',
+  async (phase) => {
+    const f = mount({ snapshot: false });
+    const seen = [];
+    const stop = (await import('vue')).watch(
+      () => f.board.state.cards.map((card) => card.id),
+      (ids) => seen.push(ids),
+      { flush: 'sync' },
+    );
+    sync(f, {
+      board: {
+        ...state().board,
+        phase,
+        hide_ideas: true,
+        hide_votes: true,
+      },
+      cards: [
+        ...state().cards.map((card) => ({ ...card, likes: ['me', 'other'] })),
+        {
+          id: 'foreign',
+          author: 'other',
+          text: 'Full transport data',
+          likes: [],
+        },
+      ],
+    });
+    expect(f.board.rawState.cards).toHaveLength(2);
+    expect(f.board.state.cards.map((card) => card.id)).toEqual(['one']);
+    expect(seen.flat()).not.toContain('foreign');
+    expect(f.board.state.cards[0].likes).toBeNull();
+    expect(f.board.state.cards[0].likedByMe).toBe(true);
+    expect(f.board.usedLikes.value).toBe(1);
+    expect(
+      f.board.state.cards.find((card) => card.id === 'foreign'),
+    ).toBeUndefined();
+    expect(
+      f.board.rawState.cards.find((card) => card.id === 'foreign').text,
+    ).toBe('Full transport data');
+    stop();
+  },
+);
+
+it('reveals a populated preparation view from ordinary flags without a new snapshot', async () => {
+  const f = mount({ snapshot: false });
+  sync(f, {
+    board: {
+      ...state().board,
+      phase: 'created',
+      hide_ideas: true,
+      hide_votes: true,
+    },
+    cards: [
+      ...state().cards,
+      {
+        id: 'foreign',
+        author: 'other',
+        text: 'Retained source',
+        likes: ['other'],
+      },
+    ],
+  });
+  const readsBefore = f.socket.calls.filter((call) =>
+    ['board:join', 'board:sync'].includes(call.event),
+  ).length;
+  expect(f.board.state.cards.map((card) => card.id)).toEqual(['one']);
+  visibilityControl(f, { hide_ideas: false, hide_votes: false });
+  await flush();
+  expect(f.board.state.cards).toBe(f.board.rawState.cards);
+  expect(
+    f.board.state.cards.find((card) => card.id === 'foreign'),
+  ).toMatchObject({ text: 'Retained source', likes: ['other'] });
+  expect(
+    f.socket.calls.filter((call) =>
+      ['board:join', 'board:sync'].includes(call.event),
+    ),
+  ).toHaveLength(readsBefore);
+});
+it('Blind vote view masks full ordinary updates while quota and reveal use the live backing state', () => {
+  const f = mount({ snapshot: false });
+  sync(f, { board: { ...state().board, hide_votes: true } });
+  batch(f, [
+    {
+      event: 'event:card:like',
+      payload: { id: 'one', likes: ['me', 'other'] },
+    },
+  ]);
+  expect(f.board.rawState.cards[0].likes).toEqual(['me', 'other']);
+  expect(f.board.state.cards[0].likes).toBeNull();
+  expect(f.board.state.cards[0].likedByMe).toBe(true);
+  expect(f.board.usedLikes.value).toBe(1);
+  visibilityControl(f, {});
+  expect(f.board.state.cards[0].likes).toEqual(['me', 'other']);
+});
+it('a permitted vote reveal preserves a late foreign START when ideas are public', async () => {
+  const f = mount({ snapshot: false });
+  sync(f, {
+    board: { ...state().board, phase: 'brainstorm', hide_votes: true },
+  });
+  f.board.rawState.cards[0].author = 'other';
+  const started = f.board.beginEdit(f.board.rawState.cards[0]);
+  const request = commands(f).at(-1);
+  const edit = {
+    cardId: 'one',
+    editId: 'late-lease',
+    userId: 'me',
+    name: 'Me',
+  };
+  batch(f, [{ event: 'event:card:editing', payload: edit }]);
+  visibilityControl(f, {});
+  ack(f, request, { edit });
+  expect(await started).toBe(true);
+  expect(f.board.activeEdit.value.editId).toBe(edit.editId);
+  expect(f.socket.calls.some((call) => call.event === 'card:edit:cancel')).toBe(
+    false,
+  );
+});
+it('a queued foreign UI intent remains eligible during an allowed vote reveal', async () => {
+  const f = mount({ snapshot: false });
+  sync(f, { board: { ...state().board, hide_votes: true } });
+  f.board.rawState.cards.push({
+    id: 'foreign',
+    author: 'other',
+    text: 'Foreign',
+    likes: [],
+  });
+  const first = like(f);
+  const firstCall = commands(f).at(-1);
+  const pendingDelete = f.board.command('card:delete', { cardId: 'foreign' });
+  visibilityControl(f, {});
+  ack(f, firstCall);
+  await first;
+  const actual = commands(f).at(-1);
+  expect(actual.event).toBe('card:delete');
+  ack(f, actual);
+  expect((await pendingDelete).status).toBe('applied');
+});
+it('a queued own UI intent remains eligible through an allowed vote reveal', async () => {
+  const f = mount({ snapshot: false });
+  sync(f, { board: { ...state().board, hide_votes: true } });
+  const first = like(f);
+  const firstCall = commands(f).at(-1);
+  const ownDelete = f.board.command('card:delete', { cardId: 'one' });
+  visibilityControl(f, {});
+  ack(f, firstCall);
+  await first;
+  const actual = commands(f).at(-1);
+  expect(actual.event).toBe('card:delete');
+  ack(f, actual);
+  expect((await ownDelete).status).toBe('applied');
+});
+it('Blind view retains comment actions on visible cards instead of interpreting a comment id as a card id', () => {
+  const f = mount({ snapshot: false });
+  sync(f, {
+    board: { ...state().board, phase: 'brainstorm', hide_ideas: true },
+  });
+  const global = harness.session.config.policies.global;
+  harness.session.config.policies.global = {
+    ...global,
+    'comment:delete': ['owner'],
+  };
+  try {
+    expect(
+      f.board.can('comment:delete', {
+        id: 'comment',
+        card: 'one',
+        author: 'me',
+      }),
+    ).toBe(true);
+    expect(
+      f.board.can('comment:delete', {
+        id: 'comment',
+        card: 'foreign',
+        author: 'me',
+      }),
+    ).toBe(false);
+  } finally {
+    harness.session.config.policies.global = global;
+  }
+});
 const presentationTarget = '22222222-2222-4222-8222-222222222222';
 const presentation = (version, sessionId = presentationSession) => ({
   version,
@@ -1513,17 +1782,20 @@ function discussion() {
   sync(f, { board: { ...state().board, phase: 'discussion' } });
   return f;
 }
-it('presentation protocol is explicit and an old server echo pauses admission without changing the identity', () => {
-  const f = mount({ snapshot: false });
-  expect(latestJoin(f).data.boardProtocol).toBe('presentation-v2');
-  sync(f, { boardProtocol: undefined });
-  expect(f.board.ready.value).toBe(false);
-  expect(f.board.failure.value.message).toBe('PROTOCOL_MISMATCH');
-  expect(f.socket.connected).toBe(false);
-  expect(f.board.state.cards).toEqual([]);
-  expect(harness.session.sessionId).toBe('session-one');
-  expect(harness.logout).not.toHaveBeenCalled();
-});
+it.each([undefined, 'visibility-v1', 'presentation-v2'])(
+  'Prep-capable protocol rejects old %s snapshots without changing the identity',
+  (boardProtocol) => {
+    const f = mount({ snapshot: false });
+    expect(latestJoin(f).data.boardProtocol).toBe('visibility-v2');
+    sync(f, { boardProtocol });
+    expect(f.board.ready.value).toBe(false);
+    expect(f.board.failure.value.message).toBe('PROTOCOL_MISMATCH');
+    expect(f.socket.connected).toBe(false);
+    expect(f.board.state.cards).toEqual([]);
+    expect(harness.session.sessionId).toBe('session-one');
+    expect(harness.logout).not.toHaveBeenCalled();
+  },
+);
 it('authoritative start before a missing ACK frees Stop without pretending this caller won the same-target race', async () => {
   const f = discussion();
   const start = f.board.startPresentation(presentationTarget);

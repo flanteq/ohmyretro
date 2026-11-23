@@ -4,6 +4,7 @@ import { useRouter, onBeforeRouteLeave } from 'vue-router';
 import Modal from './Modal.vue';
 import Icon from './Icon.vue';
 import SelectMenu from './SelectMenu.vue';
+import VisibilityOptions from './VisibilityOptions.vue';
 import { createBoardApiScope } from '../lib/api';
 import { createSeriesResource } from '../lib/retro-series';
 import { captureSession, isSessionCurrent, report } from '../lib/session';
@@ -29,6 +30,7 @@ const name = ref(''),
   seriesName = ref(''),
   columns = ref([]),
   password = ref('');
+const blindMode = ref(false);
 const busy = ref(false),
   unknown = ref(false),
   expired = ref(false),
@@ -86,6 +88,8 @@ async function create() {
     submitted.value = {
       expectedContinuationVersion: data.value.continuation.version,
       board: {
+        hide_ideas: blindMode.value,
+        hide_votes: blindMode.value,
         name: name.value.trim(),
         columns: columns.value.map((column) => ({
           name: column.name.trim(),
@@ -262,6 +266,7 @@ onBeforeUnmount(() => {
               <Icon name="plus" :size="16" />{{ t('app.columns') }}
             </button>
           </fieldset>
+          <VisibilityOptions v-model="blindMode" :disabled="locked" />
           <label
             >{{ t('app.access')
             }}<input

@@ -19,6 +19,8 @@ type ImmutableJson<T> = T extends Date
 function allowlisted(state: State) {
   const board = pick(state.board, [
     'id',
+    'hide_ideas',
+    'hide_votes',
     'name',
     'created_at',
     'phase',

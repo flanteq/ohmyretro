@@ -10,7 +10,7 @@ import {
   validateUnseen,
 } from './board-command.types';
 
-export const BOARD_PROTOCOL = 'presentation-v2';
+export { BOARD_PROTOCOL } from './board-protocol';
 export const PRESENTATION_GRACE_MS = 15000;
 export const PRESENTATION_MEMO_LIMIT = 128;
 export const PRESENTATION_REACTION_COOLDOWN_MS = 8000;

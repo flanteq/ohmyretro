@@ -1,24 +1,40 @@
 <script setup>
-import { computed, ref, nextTick, onMounted, onBeforeUnmount } from 'vue';
+import {
+  computed,
+  ref,
+  nextTick,
+  onMounted,
+  onBeforeUnmount,
+  watch,
+} from 'vue';
 import { t } from '../lib/i18n';
 import Icon from './Icon.vue';
 const model = defineModel({ type: String, default: 'time' });
+const props = defineProps({ hideVotes: Boolean });
 const root = ref(null),
   trigger = ref(null),
   open = ref(false),
   menuOffset = ref(0);
-const options = [
-  { value: 'time', label: 'app.byTime' },
-  { value: 'like', label: 'app.byLikes' },
-  { value: 'comments', label: 'app.byComments' },
-];
+const options = computed(() =>
+  [
+    { value: 'time', label: 'app.byTime' },
+    { value: 'like', label: 'app.byLikes' },
+    { value: 'comments', label: 'app.byComments' },
+  ].filter((option) => !props.hideVotes || option.value !== 'like'),
+);
 const selected = computed(
-  () => options.find((option) => option.value === model.value) || options[0],
+  () =>
+    options.value.find((option) => option.value === model.value) ||
+    options.value[0],
 );
 function close(restoreFocus = false) {
   open.value = false;
   if (restoreFocus) trigger.value?.focus();
 }
+watch(
+  () => props.hideVotes,
+  () => close(open.value),
+);
 async function toggle() {
   if (open.value) return close();
   menuOffset.value = 0;
@@ -110,11 +126,15 @@ onBeforeUnmount(() => {
         :key="option.value"
         type="button"
         role="menuitemradio"
-        :aria-checked="model === option.value"
+        :aria-checked="selected.value === option.value"
         @click="choose(option.value)"
       >
         {{ t(option.label)
-        }}<Icon v-if="model === option.value" name="check" :size="15" />
+        }}<Icon
+          v-if="selected.value === option.value"
+          name="check"
+          :size="15"
+        />
       </button>
     </div>
   </div>

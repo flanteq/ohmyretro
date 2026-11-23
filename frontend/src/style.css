@@ -831,6 +831,72 @@ fieldset {
   padding: 0;
   margin: 0;
 }
+.visibility-options label {
+  display: flex;
+  flex-direction: row;
+  align-items: flex-start;
+  gap: 8px;
+  line-height: 1.4;
+}
+.visibility-options input[type='checkbox'] {
+  flex: 0 0 auto;
+  margin-top: 0;
+}
+.visibility-options .blind-switch {
+  appearance: none;
+  position: relative;
+  width: 34px;
+  height: 20px;
+  min-width: 34px;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface-soft);
+  cursor: pointer;
+  transition:
+    background-color 160ms,
+    border-color 160ms,
+    opacity 160ms;
+}
+.visibility-options .blind-switch::before {
+  content: '';
+  position: absolute;
+  width: 12px;
+  height: 12px;
+  top: 3px;
+  left: 3px;
+  border-radius: 50%;
+  background: var(--muted);
+  transition:
+    transform 160ms,
+    background-color 160ms;
+}
+.visibility-options .blind-switch:checked {
+  background: var(--primary);
+  border-color: var(--primary);
+}
+.visibility-options .blind-switch:checked::before {
+  transform: translateX(14px);
+  background: var(--surface);
+}
+.visibility-options .blind-switch:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 3px;
+}
+.visibility-options .blind-switch:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+.visibility-options > .hint {
+  margin-top: 7px;
+}
+.visibility-options label + label,
+.visibility-setting + .visibility-setting {
+  margin-top: 10px;
+}
+.visibility-setting .hint {
+  margin: 5px 0 0;
+}
 legend {
   padding: 0;
   margin: 0 0 10px;
@@ -2062,6 +2128,7 @@ svg {
   margin: 0;
 }
 .board-title-line {
+  position: relative;
   display: flex;
   align-items: center;
   flex-wrap: wrap;
@@ -2071,6 +2138,55 @@ svg {
 .board-title-line .phase-label {
   flex-shrink: 0;
   white-space: nowrap;
+  min-inline-size: 112px;
+  justify-content: center;
+}
+.phase-status-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+.blind-badge-slot {
+  flex: 0 0 58px;
+  inline-size: 58px;
+  display: inline-flex;
+  align-items: center;
+}
+.blind-phase-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 5px 6px;
+  border-radius: var(--radius-control);
+  color: var(--primary);
+  background: var(--primary-soft);
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 12px;
+  white-space: nowrap;
+}
+.blind-phase-badge:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 3px;
+}
+.blind-badge-tooltip {
+  position: fixed;
+  z-index: 60;
+  width: min(280px, calc(100vw - 16px));
+  max-width: calc(100vw - 16px);
+  box-sizing: border-box;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: var(--shadow);
+  font-size: 11px;
+  font-weight: 400;
+  line-height: 1.5;
+  white-space: normal;
+  pointer-events: none;
 }
 .board-toolbar-actions {
   display: flex;

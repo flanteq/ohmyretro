@@ -60,7 +60,7 @@ r3Describe('Capacity admissions and empty timer transactions', () => {
     const input = {
       boardId,
       admissionId,
-      boardProtocol: 'presentation-v2' as const,
+      boardProtocol: 'visibility-v2' as const,
       admissionMode: mode,
       joinRequestId: randomUUID(),
       requestId: randomUUID(),

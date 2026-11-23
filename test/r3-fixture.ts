@@ -42,6 +42,7 @@ export async function r3Fixture(
   unifiedParticipation = true,
   cancellationClock = true,
   series = true,
+  visibility = true,
 ) {
   let target: URL;
   try {
@@ -62,11 +63,16 @@ export async function r3Fixture(
     connectionTimeoutMillis: 5000,
   });
   const schema = `r3_${randomBytes(8).toString('hex')}`;
-  const identity = await admin.query<{ name: string; address: string | null }>(
-    'SELECT current_database() AS name, inet_server_addr() AS address',
+  const identity = await admin.query<{
+    name: string;
+    address: string | null;
+    port: number;
+  }>(
+    'SELECT current_database() AS name, inet_server_addr() AS address, inet_server_port() AS port',
   );
   expect(identity.rows[0].name).toBe('retro_r3_test_20261113');
   expect(identity.rows[0].address).not.toBeNull();
+  expect(identity.rows[0].port).toBe(5432);
   await admin.query<Record<string, unknown>>(
     'CREATE EXTENSION IF NOT EXISTS "uuid-ossp" WITH SCHEMA public',
   );
@@ -131,6 +137,7 @@ export async function r3Fixture(
             ...(series ? ['014_retro_series.sql'] : []),
           ]
         : []),
+      ...(visibility ? ['015_board_visibility.sql'] : []),
     ])
       await pool.query(
         readFileSync(join(__dirname, '../migrations', name), 'utf8'),
@@ -249,7 +256,7 @@ export async function r3Fixture(
     client.data.boardBinding = {
       boardId,
       joinRequestId,
-      boardProtocol: 'presentation-v2',
+      boardProtocol: 'visibility-v2',
     };
     const capacityToken = gatewayInternals(gateway).capacity.reserve({
       boardId,
@@ -452,7 +459,7 @@ export function bindUnitSocket(
   if (typeof client.emit !== 'function') client.emit = jest.fn();
   if (typeof client.leave !== 'function') client.leave = jest.fn();
   client.data.boardBinding ??= { boardId, joinRequestId: randomUUID() };
-  client.data.boardBinding.boardProtocol = 'presentation-v2';
+  client.data.boardBinding.boardProtocol = 'visibility-v2';
   gatewayInternals(gateway).socketToUser.set(
     client.id,
     `${boardId}:${client.data.user.sub}`,

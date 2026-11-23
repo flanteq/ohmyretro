@@ -97,6 +97,7 @@ export function businessInput(input: object): Record<string, unknown> {
   );
 }
 const SAFE_CODES = new Set([
+  'BOARD_VISIBILITY_LOCKED',
   'PRESENTATION_FORBIDDEN',
   'PRESENTATION_ALREADY_ACTIVE',
   'PRESENTATION_STALE',
@@ -252,6 +253,7 @@ export function errorStatus(code: string): number {
   if (code === 'ACTION_ITEM_NOT_FOUND') return 404;
   if (
     [
+      'BOARD_VISIBILITY_LOCKED',
       'SERIES_PARENT_NOT_CLOSED',
       'SERIES_CONTINUATION_STALE',
       'SERIES_CONTINUATION_CONFLICT',

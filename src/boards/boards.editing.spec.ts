@@ -371,7 +371,7 @@ describe('Card editing authorization and structural locks', () => {
       {
         boardId: FIXTURE_IDS.board,
         admissionId: randomUUID(),
-        boardProtocol: 'presentation-v2' as const,
+        boardProtocol: 'visibility-v2' as const,
         admissionMode: 'enter',
         joinRequestId: FIXTURE_IDS.joining,
         requestId: FIXTURE_IDS.snapshot,

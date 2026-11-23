@@ -109,12 +109,20 @@ export class BoardsRepository {
     expires_at: Date | null,
     password_hash: string | null,
     client?: PoolClient,
+    visibility: { hide_ideas?: boolean; hide_votes?: boolean } = {},
   ) {
     const { rows } = await (client ?? this.pool).query<BoardRow>(
       `
-      INSERT INTO boards (name, is_guest, expires_at, password_hash) VALUES ($1, $2, $3, $4) RETURNING *
+      INSERT INTO boards (name, is_guest, expires_at, password_hash,hide_ideas,hide_votes) VALUES ($1, $2, $3, $4,$5,$6) RETURNING *
       `,
-      [name, is_guest, expires_at, password_hash],
+      [
+        name,
+        is_guest,
+        expires_at,
+        password_hash,
+        visibility.hide_ideas ?? false,
+        visibility.hide_votes ?? false,
+      ],
     );
     return rows[0];
   }
@@ -420,9 +428,9 @@ export class BoardsRepository {
         return removed.rows[0] ?? null;
       }
       const changed = await client.query<BoardPhaseState>(
-        `UPDATE boards b SET phase='closed',commit_revision=commit_revision+1 WHERE b.id=$1 AND b.phase<>'closed'
+        `UPDATE boards b SET phase='closed',hide_ideas=false,hide_votes=false,commit_revision=commit_revision+1 WHERE b.id=$1 AND b.phase<>'closed'
         AND b.last_activity_at<now()-INTERVAL '12 hours'
-        RETURNING id,name,phase,max_likes,created_at,is_guest,expires_at,commit_revision`,
+        RETURNING id,name,phase,max_likes,created_at,is_guest,expires_at,commit_revision,hide_ideas,hide_votes`,
         [boardId],
       );
       if (!changed.rowCount) return null;
@@ -545,6 +553,27 @@ export class BoardsRepository {
     return rows[0];
   }
 
+  // Caller holds the board row lock. Keep this a separate statement after the
+  // lock wait so READ COMMITTED observes preceding card/like writers.
+  async hasVisibilityEntities(
+    boardId: string,
+    mode: 'ideas' | 'votes',
+    client: PoolClient,
+  ) {
+    const { rows } = await client.query<{ has_entities: boolean }>(
+      mode === 'ideas'
+        ? `SELECT EXISTS(SELECT 1 FROM board_columns col
+           JOIN column_cards c ON c.column_id=col.id
+           WHERE col.board_id=$1) AS has_entities`
+        : `SELECT EXISTS(SELECT 1 FROM board_columns col
+           JOIN column_cards c ON c.column_id=col.id
+           JOIN card_likes l ON l.card_id=c.id
+           WHERE col.board_id=$1) AS has_entities`,
+      [boardId],
+    );
+    return rows[0].has_entities;
+  }
+
   async setLikesLimit(boardId: string, limit: number, client?: PoolClient) {
     const value = limit > 0 ? limit : null;
     const { rows } = await (client ?? this.pool).query<
@@ -573,9 +602,11 @@ export class BoardsRepository {
       const { rows } = await client.query<BoardPhaseState>(
         `
           UPDATE boards
-          SET phase = $2
+          SET phase = $2,
+            hide_ideas = CASE WHEN $2::board_phase IN ('voting','discussion','closed') THEN false ELSE hide_ideas END,
+            hide_votes = CASE WHEN $2::board_phase IN ('discussion','closed') THEN false ELSE hide_votes END
           WHERE id = $1 AND ($3::board_phase IS NULL OR phase = $3)
-          RETURNING id, name, phase, max_likes, created_at, is_guest, expires_at
+          RETURNING id, name, phase, max_likes, created_at, is_guest, expires_at,hide_ideas,hide_votes
         `,
         [boardId, phase, expectedPhase ?? null],
       );
@@ -636,13 +667,16 @@ export class BoardsRepository {
       );
       if (!timers.length) return [];
       const { rows: boards } = await client.query<BoardPhaseState>(
-        `UPDATE boards SET commit_revision=commit_revision+1, phase = CASE phase
+        `UPDATE boards SET commit_revision=commit_revision+1,
+           hide_ideas=false,
+           hide_votes=CASE WHEN phase IN ('voting','discussion') THEN false ELSE hide_votes END,
+           phase = CASE phase
            WHEN 'brainstorm' THEN 'voting'::board_phase
            WHEN 'voting' THEN 'discussion'::board_phase
            WHEN 'discussion' THEN 'closed'::board_phase
          END
          WHERE id = ANY($1::uuid[])
-         RETURNING id, name, phase, max_likes, created_at, is_guest, expires_at, commit_revision`,
+         RETURNING id, name, phase, max_likes, created_at, is_guest, expires_at,hide_ideas,hide_votes, commit_revision`,
         [timers.map((timer) => timer.board_id)],
       );
       const byBoard = new Map(

@@ -2,6 +2,7 @@
 import { computed, ref } from 'vue';
 import { t } from '../lib/i18n';
 import { sortCards } from '../lib/board-state';
+import { effectiveSort, votesHidden, voteCount } from '../lib/board-visibility';
 import { columnColor } from '../../../src/columns/column-colors';
 import SortMenu from './SortMenu.vue';
 import Icon from './Icon.vue';
@@ -21,7 +22,7 @@ const groups = computed(() =>
         props.board.state.cards.filter(
           (card) => !card.parent && card.column === column.id,
         ),
-        sort.value,
+        effectiveSort(sort.value, props.board.state.board),
       )
         .map((card) => {
           const children = props.board.state.cards.filter(
@@ -99,7 +100,7 @@ const current = computed(() =>
         type="search"
         :placeholder="t('app.presentation.searchHint')"
     /></label>
-    <SortMenu v-model="sort" />
+    <SortMenu v-model="sort" :hide-votes="votesHidden(board.state.board)" />
     <div class="presentation-card-list">
       <section
         v-for="group in groups"
@@ -132,7 +133,12 @@ const current = computed(() =>
         >
           <span class="presentation-choice-text">{{ item.card.text }}</span
           ><span class="hint"
-            >{{ t('app.byLikes') }}: {{ item.card.likes?.length || 0 }} ·
+            ><template
+              v-if="
+                !votesHidden(board.state.board) && voteCount(item.card) !== null
+              "
+              >{{ t('app.byLikes') }}: {{ voteCount(item.card) }} ·
+            </template>
             {{ t('app.comments') }}: {{ item.card.comments || 0
             }}<template v-if="item.children">
               · {{ t('app.presentation.stack') }}:

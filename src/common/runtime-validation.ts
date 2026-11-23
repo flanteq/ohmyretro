@@ -1,4 +1,5 @@
 import { COLUMN_COLORS } from '../columns/column-colors';
+import { BOARD_PROTOCOL } from '../boards/board-protocol';
 
 export type Issue = { field: string; code: string; max?: number };
 export class InputError extends Error {
@@ -90,13 +91,21 @@ export function password(value: unknown, fresh: boolean) {
       72,
     );
 }
+export function optionalBoolean(value: unknown, field: string) {
+  if (value !== undefined && typeof value !== 'boolean')
+    throw new InputError('VALIDATION_ERROR', field, 'INVALID_TYPE');
+}
 export function boardCreate(value: {
   name: string;
   columns: string[];
   column_names: string[];
   column_colors?: string[];
   password?: string | null;
+  hide_ideas?: boolean;
+  hide_votes?: boolean;
 }) {
+  optionalBoolean(value.hide_ideas, 'hide_ideas');
+  optionalBoolean(value.hide_votes, 'hide_votes');
   text(
     value.name,
     'board_name',
@@ -154,7 +163,7 @@ export function boardShape(event: string, value: unknown) {
   uuid(value.joinRequestId, 'joinRequestId');
   if (event.startsWith('board:')) uuid(value.requestId, 'requestId');
   if (event === 'board:join') {
-    if (value.boardProtocol !== 'presentation-v2')
+    if (value.boardProtocol !== BOARD_PROTOCOL)
       throw new InputError(
         'PROTOCOL_MISMATCH',
         'boardProtocol',
@@ -285,6 +294,12 @@ export function boardShape(event: string, value: unknown) {
   }
 }
 export function boardSemantic(event: string, value: Record<string, unknown>) {
+  if (event === 'visibility:set') {
+    if (!['ideas', 'votes'].includes(value.mode as string))
+      throw new InputError('VALIDATION_ERROR', 'mode', 'INVALID_VALUE');
+    if (typeof value.hidden !== 'boolean')
+      throw new InputError('VALIDATION_ERROR', 'hidden', 'INVALID_TYPE');
+  }
   if (event === 'card:create' || event === 'card:edit:save')
     text(value.text, 'text', 8000, 'CARD_EMPTY_TEXT', 'CARD_TEXT_TOO_LONG');
   if (event === 'comment:create')

@@ -1,5 +1,11 @@
 <script setup>
 import {
+  groupedChild,
+  likedByMe,
+  voteCount,
+  votesHidden,
+} from '../lib/board-visibility';
+import {
   ref,
   computed,
   watch,
@@ -117,7 +123,7 @@ const locked = computed(() => props.board.isCardLocked(props.card.id));
 const canMove = computed(() => can('card:move', props.card));
 const canGroup = computed(() => can('card:group', props.card));
 const canUngroup = computed(() =>
-  Boolean(props.card.parent && can('card:ungroup', props.card)),
+  Boolean(groupedChild(props.card) && can('card:ungroup', props.card)),
 );
 async function editCard() {
   if (await props.board.beginEdit(props.card)) {
@@ -261,6 +267,13 @@ watch(
 const children = computed(() =>
   state.cards.filter((card) => card.parent === props.card.id),
 );
+watch(
+  () => children.value.some((child) => child.id === activeEdit.value?.cardId),
+  (containsEdit) => {
+    if (containsEdit) expanded.value = true;
+  },
+  { immediate: true },
+);
 const comments = computed(() =>
   state.comments.filter((comment) => comment.card === props.card.id),
 );
@@ -287,21 +300,23 @@ const otherCards = computed(() =>
   state.cards.filter(
     (card) =>
       card.id !== props.card.id &&
-      !card.parent &&
+      !groupedChild(card) &&
       !props.board.isCardLocked(card.id),
   ),
 );
 const showActions = computed(
   () =>
-    !props.card.parent ||
-    props.card.likes?.length ||
+    !groupedChild(props.card) ||
+    voteCount(props.card) ||
+    likedByMe(props.card, session.user.id) ||
     comments.value.length ||
     children.value.length,
 );
 const showComments = computed(
   () =>
     effectiveCommentsOpen.value &&
-    (comments.value.length || (!props.card.parent && can('comment:create'))),
+    (comments.value.length ||
+      (!groupedChild(props.card) && can('comment:create', props.card))),
 );
 watch(
   () => comments.value.length,
@@ -335,7 +350,22 @@ onMounted(() => {
   unregisterView = props.board.registerCardView?.(props.card.id, localView);
 });
 onBeforeUnmount(() => unregisterView?.());
-const liked = computed(() => props.card.likes?.includes(session.user.id));
+const liked = computed(() => likedByMe(props.card, session.user.id));
+const hiddenVotes = computed(() => votesHidden(state.board));
+const visibilityChanging = ref(false);
+watch(
+  () => props.board.visibilityEpoch?.value,
+  () => {
+    visibilityChanging.value = true;
+    actionsMenu.value?.close();
+    authorOpen.value = false;
+    actionView.value = 'actions';
+    nextTick(() => {
+      visibilityChanging.value = false;
+    });
+  },
+  { flush: 'sync' },
+);
 const commentDraftKey = `retro-comment:${session.user.id}:${props.card.id}`;
 commentText.value = localStorage.getItem(commentDraftKey) || '';
 watch(commentText, (value) =>
@@ -411,7 +441,7 @@ async function removeComment(comment) {
 }
 async function move(columnId) {
   const allowed =
-    props.card.parent && columnId === props.card.column
+    groupedChild(props.card) && columnId === props.card.column
       ? canUngroup.value
       : canMove.value;
   if (columnId && allowed && !busy.value && !locked.value)
@@ -574,23 +604,48 @@ async function group(id) {
             class="card-actions"
           >
             <button
-              v-if="!presenting && (!card.parent || card.likes?.length)"
+              v-if="
+                !presenting && (!groupedChild(card) || voteCount(card) || liked)
+              "
               class="card-action"
               :class="{ selected: liked }"
               :disabled="
-                !can('card:like') || liking || Boolean(card.parent && !liked)
+                !can('card:like') ||
+                liking ||
+                Boolean(groupedChild(card) && !liked)
               "
-              :aria-label="t('ui.tooltips.btnLike')"
+              :aria-label="
+                hiddenVotes
+                  ? t(
+                      liked
+                        ? 'app.visibility.voteCounted'
+                        : 'app.visibility.voteAvailable',
+                    )
+                  : t('ui.tooltips.btnLike')
+              "
+              :title="
+                hiddenVotes
+                  ? t(
+                      liked
+                        ? 'app.visibility.voteCounted'
+                        : 'app.visibility.voteAvailable',
+                    )
+                  : undefined
+              "
               :aria-pressed="liked"
               @click="likeCard"
             >
-              <Icon name="like" :size="16" /><span>{{
-                card.likes?.length || 0
+              <Icon name="like" :size="16" /><Icon
+                v-if="hiddenVotes && liked"
+                name="check"
+                :size="13"
+              /><span v-else-if="!hiddenVotes && voteCount(card) !== null">{{
+                voteCount(card)
               }}</span></button
             ><button
               v-if="
                 !presenting
-                  ? !card.parent || comments.length
+                  ? !groupedChild(card) || comments.length
                   : presentationMode === 'child' && comments.length
               "
               class="card-action"
@@ -707,7 +762,7 @@ async function group(id) {
                     ><Icon name="right" :size="14" />
                   </button>
                   <button
-                    v-if="canGroup && !nested"
+                    v-if="canGroup && !groupedChild(card)"
                     type="button"
                     role="menuitem"
                     :disabled="busy || locked || !otherCards.length"
@@ -719,7 +774,7 @@ async function group(id) {
                     ><Icon name="right" :size="14" />
                   </button>
                   <button
-                    v-if="canUngroup && nested"
+                    v-if="canUngroup"
                     type="button"
                     role="menuitem"
                     :disabled="busy || locked"
@@ -762,7 +817,9 @@ async function group(id) {
                     type="button"
                     role="menuitem"
                     :disabled="
-                      busy || locked || (!nested && column.id === card.column)
+                      busy ||
+                      locked ||
+                      (!groupedChild(card) && column.id === card.column)
                     "
                     @click="runAction(() => move(column.id))"
                   >
@@ -791,7 +848,7 @@ async function group(id) {
         </div>
         <Transition
           name="card-group"
-          :css="!presenting && !presentationLayoutChange"
+          :css="!presenting && !presentationLayoutChange && !visibilityChanging"
           @before-enter="
             (element) => {
               element.inert = false;
@@ -821,7 +878,11 @@ async function group(id) {
         </Transition>
         <Transition
           name="card-comments"
-          :css="presentationMode !== 'root' && !presentationLayoutChange"
+          :css="
+            presentationMode !== 'root' &&
+            !presentationLayoutChange &&
+            !visibilityChanging
+          "
           @before-enter="
             (element) => {
               element.inert = false;
@@ -874,7 +935,7 @@ async function group(id) {
                 :disabled="presentationMode !== 'root' || !composerTarget"
               >
                 <form
-                  v-if="!card.parent && can('comment:create')"
+                  v-if="!groupedChild(card) && can('comment:create', card)"
                   class="comment-form"
                   @submit.prevent="addComment"
                 >

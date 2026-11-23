@@ -55,6 +55,8 @@ export class BoardsController {
       column_names: string[];
       column_colors?: string[];
       password?: string | null;
+      hide_ideas?: boolean;
+      hide_votes?: boolean;
       commandId: string;
       issuedAt: number;
     },
@@ -77,6 +79,8 @@ export class BoardsController {
           column_names: body['column_names'],
           column_colors: body.column_colors,
           password: body.password ?? null,
+          hide_ideas: body.hide_ideas,
+          hide_votes: body.hide_votes,
         },
         body,
       );

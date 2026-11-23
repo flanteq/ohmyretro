@@ -14,6 +14,8 @@ export function pick<T extends object, K extends keyof T>(
   return out;
 }
 const BOARD = [
+  'hide_ideas',
+  'hide_votes',
   'id',
   'name',
   'created_at',
@@ -435,6 +437,7 @@ export function projectEvent(event: string, value: unknown): unknown {
       return fields(value, ['boardId']);
     case 'event:board:delete':
       return fields(value, ['boardId']);
+    case 'state:board:visibility':
     case 'state:board:phase':
       return projectBoard(source);
     case 'state:likes:limit':

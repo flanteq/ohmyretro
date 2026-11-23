@@ -1,5 +1,6 @@
 import {
   object,
+  optionalBoolean,
   InputError,
   text,
   password,
@@ -32,7 +33,9 @@ export function continueInput(value: unknown): ContinueInput {
       'INVALID_VALUE',
     );
   object(value.board);
-  keys(value.board, ['name', 'columns', 'access']);
+  keys(value.board, ['name', 'columns', 'access', 'hide_ideas', 'hide_votes']);
+  optionalBoolean(value.board.hide_ideas, 'board.hide_ideas');
+  optionalBoolean(value.board.hide_votes, 'board.hide_votes');
   text(
     value.board.name,
     'board.name',

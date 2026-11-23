@@ -18,6 +18,7 @@ const props = defineProps({
   menuOnly: Boolean,
   disabled: Boolean,
   refreshKey: [String, Number],
+  quietLoading: Boolean,
 });
 const emit = defineEmits(['continue']);
 const actionButton = ref(null);
@@ -88,7 +89,15 @@ onBeforeUnmount(() => {
 });
 </script>
 <template>
-  <p v-if="context.state.loading" class="hint" role="status">
+  <p
+    v-if="context.state.loading"
+    class="hint"
+    :class="{
+      'visually-hidden':
+        quietLoading && !continuation?.canContinue && !nextBoard,
+    }"
+    role="status"
+  >
     {{ t('app.loading') }}
   </p>
   <template v-else-if="context.state.error">

@@ -66,6 +66,8 @@ export class SeriesService {
             color: columnColor(c.color, i),
           })),
           accessMode: r.board!.password_hash ? 'protected' : 'public',
+          hide_ideas: r.board!.hide_ideas ?? false,
+          hide_votes: r.board!.hide_votes ?? false,
         },
       };
     });
@@ -221,8 +223,15 @@ export class SeriesService {
               : null;
           // Actor authorizes the command; owner/membership and retention are independently server-resolved.
           await db.query(
-            'INSERT INTO boards(id,name,is_guest,expires_at,password_hash,series_id) VALUES($1,$2,false,NULL,$3,$4)',
-            [childId, input.board.name.trim(), hash, seriesId],
+            'INSERT INTO boards(id,name,is_guest,expires_at,password_hash,series_id,hide_ideas,hide_votes) VALUES($1,$2,false,NULL,$3,$4,$5,$6)',
+            [
+              childId,
+              input.board.name.trim(),
+              hash,
+              seriesId,
+              input.board.hide_ideas ?? board.hide_ideas ?? false,
+              input.board.hide_votes ?? board.hide_votes ?? false,
+            ],
           );
           const leaders = await this.boards.getBoardRoles(parentId, db);
           if (leaders.filter((m) => m.role === 'owner').length !== 1)

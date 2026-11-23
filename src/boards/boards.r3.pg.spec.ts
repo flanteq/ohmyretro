@@ -859,7 +859,11 @@ r3Describe('R3 durable commands, repair and activity on PostgreSQL', () => {
             "SELECT to_jsonb(b)-'last_activity_at'-'commit_revision'-'series_id' AS row,last_activity_at FROM boards b",
           )
         ).rows;
-        expect(after.map((row) => ({ row: row.row }))).toEqual(before);
+        expect(after.map((row) => ({ row: row.row }))).toEqual(
+          before.map(({ row }) => ({
+            row: { ...row, hide_ideas: false, hide_votes: false },
+          })),
+        );
         if (!fresh) {
           expect(after[0].last_activity_at.getTime()).toBeGreaterThanOrEqual(
             start - 1000,
@@ -874,12 +878,17 @@ r3Describe('R3 durable commands, repair and activity on PostgreSQL', () => {
               'SELECT count(*)::int AS n FROM schema_migrations',
             )
           ).rows[0].n,
-        ).toBe(14);
+        ).toBe(15);
         const ledger = (
           await db.query<Record<string, unknown>>(
             'SELECT * FROM schema_migrations ORDER BY version',
           )
         ).rows;
+        expect(ledger.at(-1)).toMatchObject({
+          version: 15,
+          name: '015_board_visibility.sql',
+          kind: 'applied',
+        });
         await runMigrations({ connectionString: url.href });
         expect(
           (

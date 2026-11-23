@@ -687,7 +687,7 @@ r1Describe(
                     joinRequestId: randomUUID(),
                     requestId: randomUUID(),
                     admissionId: randomUUID(),
-                    boardProtocol: 'presentation-v2' as const,
+                    boardProtocol: 'visibility-v2' as const,
                     admissionMode: 'enter',
                   },
                   socket,

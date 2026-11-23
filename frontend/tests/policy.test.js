@@ -17,6 +17,18 @@ const policies = {
   },
 };
 describe('permissions', () => {
+  it('does not allow comments on a physical child projected without its hidden parent', () => {
+    expect(
+      can(
+        { global: { 'comment:create': ['owner'] } },
+        'owner',
+        'brainstorm',
+        'u',
+        'comment:create',
+        { parent: null, groupedChild: true, author: 'u' },
+      ),
+    ).toBe(false);
+  });
   it('denies a missing role and unknown actions', () => {
     expect(can(policies, null, 'brainstorm', 'u', 'card:create')).toBe(false);
     expect(can(policies, 'participant', 'brainstorm', 'u', 'unknown')).toBe(

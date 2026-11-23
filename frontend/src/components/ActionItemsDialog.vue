@@ -39,6 +39,7 @@ import { boardActionItemsReadDenied } from '../lib/http-action-items';
 import { createActionItemDeletion } from '../lib/action-item-deletion';
 import { applyBoardEvent } from '../lib/board-state';
 import { actionItemToday, actionItemDueDateError } from '../lib/action-items';
+import { ideasHidden } from '../lib/board-visibility';
 const props = defineProps({
   board: Object,
   offboard: Boolean,
@@ -226,8 +227,20 @@ const source = computed(() =>
   ),
 );
 const editorSource = computed(() => {
+  if (sourceMasked.value) return null;
   const value = source.value || detail.value?.sourceCard;
   return value && typeof value.text === 'string' ? value : null;
+});
+const sourceMasked = computed(() => {
+  if (props.offboard || !ideasHidden(state.board)) return false;
+  const boardId = detail.value?.boardId || state.board.id;
+  const id =
+    view.value === 'editor' ? sourceId.value : detail.value?.sourceCardId;
+  return Boolean(
+    id &&
+    boardId === state.board.id &&
+    !state.cards.some((card) => card.id === id),
+  );
 });
 const authority = computed(
   () =>
@@ -930,6 +943,18 @@ watch([ready, authority, selectedItem], () => {
     readSequence++;
   } else if (opened.value && selectedId.value) readDetail();
 });
+watch(
+  () => props.board.visibilityEpoch?.value,
+  () => {
+    if (!sourceMasked.value) return;
+    for (const [element, leaving] of leavingDetails) {
+      element.remove();
+      leaving.finish?.();
+    }
+    leavingDetails.clear();
+  },
+  { flush: 'sync' },
+);
 watch(canEdit, (allowed) => {
   if (allowed && view.value === 'editor') loadCandidates();
   if (!allowed) {
@@ -1158,6 +1183,7 @@ defineExpose({
                   :hidden-metadata="hiddenMetadata"
                   :people="people"
                   :source="source"
+                  :hide-source="sourceMasked"
                   :source-interactive="!offboard"
                   :personal="offboard"
                   :disabled="
@@ -1347,6 +1373,7 @@ defineExpose({
                         :hidden-metadata="['status', 'assignee', 'dueDate']"
                         :people="people"
                         :source="source"
+                        :hide-source="sourceMasked"
                         :source-interactive="!offboard"
                         :personal="offboard"
                         :disabled="
@@ -1403,6 +1430,7 @@ defineExpose({
                   :item="detail"
                   :people="people"
                   :source="source"
+                  :hide-source="sourceMasked"
                   :source-interactive="!offboard"
                   :personal="offboard"
                   :disabled="

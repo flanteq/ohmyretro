@@ -20,6 +20,7 @@ import {
 } from './session';
 import { t } from './i18n';
 import { INPUT_LIMITS, validateText } from './input-validation';
+import { ideasHidden, votesHidden, projectBoardView } from './board-visibility';
 import { requestError } from './request-error';
 import { can as check } from './policy';
 import {
@@ -63,11 +64,23 @@ export function useBoard(boardId) {
     presentationHands: emptyPresentationHands(),
   });
   const status = ref('connecting'),
+    visibilityEpoch = ref(0),
+    ideaViewEpoch = ref(0),
     ready = ref(false),
     busy = ref(false),
     commentOnlyBusy = ref(false),
     failure = ref(null),
     readFailure = ref(null);
+  const visible = computed(() => projectBoardView(state, actorId));
+  // Components consume the display projection. Commands, snapshots and deltas
+  // always work on the complete ordinary state above.
+  const viewState = new Proxy(state, {
+    get(target, key, receiver) {
+      if (['cards', 'comments', 'edits'].includes(key))
+        return visible.value[key];
+      return Reflect.get(target, key, receiver);
+    },
+  });
   const grabbed = reactive(new Set());
   const activeEdit = ref(null),
     savingEdit = ref(false),
@@ -78,6 +91,28 @@ export function useBoard(boardId) {
     reactionPending = ref(false),
     reactionUntil = ref(0),
     reactions = ref([]);
+  const visibleCard = (id) =>
+    !ideasHidden(state.board) ||
+    state.cards.some((card) => card.id === id && card.author === actorId);
+  watch(
+    () => [ideasHidden(state.board), votesHidden(state.board)],
+    ([hiddenIdeas, hiddenVotes], [previousIdeas, previousVotes]) => {
+      if (hiddenIdeas === previousIdeas && hiddenVotes === previousVotes)
+        return;
+      visibilityEpoch.value++;
+      if (hiddenIdeas !== previousIdeas) ideaViewEpoch.value++;
+      const edit = activeEdit.value;
+      if (edit && !visibleCard(edit.cardId)) {
+        edit.text = '';
+        cancelEdit();
+      }
+      for (const lease of state.edits)
+        if (lease.userId === actorId && !visibleCard(lease.cardId))
+          cancelViewLease(lease);
+      clearGrabbed();
+    },
+    { flush: 'sync' },
+  );
   const seenReactions = new Map();
   let reactionCleanup;
   function clearReactions() {
@@ -120,7 +155,10 @@ export function useBoard(boardId) {
     const edit = activeEdit.value;
     activeEdit.value = null;
     editPaused.value = false;
-    if (edit && socket?.connected)
+    if (edit) cancelViewLease(edit);
+  }
+  function cancelViewLease(edit) {
+    if (socket?.connected)
       socket.emit('card:edit:cancel', {
         boardId,
         joinRequestId,
@@ -301,6 +339,7 @@ export function useBoard(boardId) {
     );
     commentOnlyBusy.value =
       busy.value &&
+      foreground.length > 0 &&
       foreground.every((entry) => entry.event === 'comment:create');
   }
   function settleEntry(entry, outcome) {
@@ -397,6 +436,28 @@ export function useBoard(boardId) {
       if (!entry) return;
       activeRequest = entry;
       updateBusy();
+    }
+    if (
+      !entry.run &&
+      [entry.intent?.payload.cardId, entry.intent?.payload.toCard]
+        .filter(Boolean)
+        .some(
+          (id) =>
+            !visibleCard(id) ||
+            (entry.ideaViewEpoch !== ideaViewEpoch.value &&
+              state.cards.find((card) => card.id === id)?.author !== actorId),
+        )
+    ) {
+      finishRequest(
+        entry,
+        boardCommandFailure(
+          'COMMAND_CANCELLED',
+          'cancelled',
+          entry.intent.commandId,
+        ),
+        true,
+      );
+      return;
     }
     if (entry.run) {
       entry.runningRest = true;
@@ -753,7 +814,7 @@ export function useBoard(boardId) {
         requestId,
         ...(initial
           ? {
-              boardProtocol: 'presentation-v2',
+              boardProtocol: 'visibility-v2',
               admissionId,
               admissionMode: admissionAttempted ? 'resume' : 'enter',
             }
@@ -771,7 +832,7 @@ export function useBoard(boardId) {
         if (
           initial &&
           response?.ok === true &&
-          response.boardProtocol !== 'presentation-v2'
+          response.boardProtocol !== 'visibility-v2'
         ) {
           admissionFailure({ code: 'PROTOCOL_MISMATCH' });
           return;
@@ -819,7 +880,7 @@ export function useBoard(boardId) {
       pending.binding !== joinRequestId
     )
       return;
-    if (snapshot.boardProtocol !== 'presentation-v2') {
+    if (snapshot.boardProtocol !== 'visibility-v2') {
       admissionFailure({ code: 'PROTOCOL_MISMATCH' });
       return;
     }
@@ -1020,20 +1081,30 @@ export function useBoard(boardId) {
   const myRole = computed(() => me.value?.role || null);
   const usedLikes = computed(() =>
     state.cards.reduce(
-      (count, card) => count + (card.likes?.includes(session.user?.id) ? 1 : 0),
+      (count, card) => count + (card.likes?.includes(actorId) ? 1 : 0),
       0,
     ),
   );
-  const can = (action, subject) =>
-    ready.value &&
-    check(
-      session.config?.policies,
-      myRole.value,
-      state.board.phase,
-      session.user?.id,
-      action,
-      subject,
+  const can = (action, subject) => {
+    const cardId =
+      action.startsWith('card:') || action === 'comment:create'
+        ? subject?.id
+        : action.startsWith('comment:')
+          ? subject?.card
+          : null;
+    return (
+      ready.value &&
+      (!cardId || visibleCard(cardId)) &&
+      check(
+        session.config?.policies,
+        myRole.value,
+        state.board.phase,
+        session.user?.id,
+        action,
+        subject,
+      )
     );
+  };
   const editUsable = computed(() => {
     const edit = activeEdit.value;
     return Boolean(
@@ -1387,6 +1458,7 @@ export function useBoard(boardId) {
       promise,
       resolve,
       durable: !['card:edit:start', 'icebreaker:renew'].includes(event),
+      ideaViewEpoch: ideaViewEpoch.value,
       autoAttempts: previous?.autoAttempts || 0,
       manualRemaining: previous ? 1 : 0,
     });
@@ -1405,11 +1477,22 @@ export function useBoard(boardId) {
   }
   async function beginEdit(card) {
     if (activeEdit.value) return false;
+    const viewEpoch = ideaViewEpoch.value;
     const response = await request('card:edit:start', { cardId: card.id });
+    if (
+      response?.edit &&
+      (!visibleCard(card.id) ||
+        (card.author !== actorId && viewEpoch !== ideaViewEpoch.value))
+    ) {
+      cancelViewLease(response.edit);
+      return false;
+    }
     if (
       !response?.ok ||
       !response.edit ||
       !ready.value ||
+      !visibleCard(card.id) ||
+      (card.author !== actorId && viewEpoch !== ideaViewEpoch.value) ||
       !state.edits.some((edit) => edit.editId === response.edit.editId)
     )
       return false;
@@ -1426,7 +1509,13 @@ export function useBoard(boardId) {
   }
   async function saveEdit() {
     const edit = activeEdit.value;
-    if (!edit || !editUsable.value || busy.value || savingEdit.value)
+    if (
+      !edit ||
+      !editUsable.value ||
+      busy.value ||
+      savingEdit.value ||
+      !visibleCard(edit.cardId)
+    )
       return false;
     const invalid = validateText(edit.text, {
       field: 'text',
@@ -1619,8 +1708,10 @@ export function useBoard(boardId) {
     socket?.disconnect();
   });
   return {
-    state,
+    state: viewState,
+    rawState: state,
     status,
+    visibilityEpoch,
     ready,
     busy,
     commentOnlyBusy: readonly(commentOnlyBusy),

@@ -24,16 +24,34 @@ function visibleBounds(element, viewport) {
 
 // FLIP for retained nodes; a floating copy bridges Vue's separate column lists.
 // Capture only when the rendered order changes, never for presence/busy updates.
-export function useCardMotion(root, layout, dragging) {
+export function useCardMotion(
+  root,
+  layout,
+  dragging,
+  visibilityEpoch = () => 0,
+) {
   const running = new Map();
   const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
   let generation = 0;
+  let visibilityChanging = false;
 
   function stop() {
     generation++;
     for (const entry of running.values()) entry.cancel();
     running.clear();
   }
+  // A visual clone may contain text/comments from a previous public view.
+  watch(
+    visibilityEpoch,
+    () => {
+      visibilityChanging = true;
+      stop();
+      nextTick(() => {
+        visibilityChanging = false;
+      });
+    },
+    { flush: 'sync' },
+  );
 
   function track(id, visual, animation, cleanup) {
     const entry = {
@@ -148,7 +166,7 @@ export function useCardMotion(root, layout, dragging) {
   watch(
     () => JSON.stringify(layout()),
     async () => {
-      if (reducedMotion.matches || dragging()) {
+      if (reducedMotion.matches || dragging() || visibilityChanging) {
         stop();
         return;
       }
@@ -234,4 +252,5 @@ export function useCardMotion(root, layout, dragging) {
     window.removeEventListener('resize', stop);
     reducedMotion.removeEventListener('change', stop);
   });
+  return { stop };
 }

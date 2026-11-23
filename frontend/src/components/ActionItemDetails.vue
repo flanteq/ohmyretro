@@ -15,6 +15,7 @@ const props = defineProps({
   disabled: Boolean,
   metadata: Boolean,
   source: Object,
+  hideSource: Boolean,
   personal: Boolean,
   sourceInteractive: { type: Boolean, default: true },
   todayUtc: String,
@@ -48,6 +49,7 @@ const options = computed(() =>
 );
 const inactive = computed(() => props.disabled || !props.item.capabilities);
 const preview = computed(() => {
+  if (props.hideSource) return null;
   const value = props.source || props.item.sourceCard;
   return value && typeof value.text === 'string' ? value : null;
 });

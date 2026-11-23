@@ -1,4 +1,5 @@
 import { emptyPresentationHands, isPresentationId } from './presentation-state';
+import { visibilityFields } from './board-visibility';
 export const emptyPresentation = () => ({
   version: 0,
   sessionId: null,
@@ -137,6 +138,9 @@ export function applyBoardEvent(state, event, payload) {
   }
   if (event === 'state:timer') state.board.timers = payload;
   if (event === 'state:likes:limit') state.board.max_likes = payload.max_likes;
+  if (['state:board:visibility', 'state:board:phase'].includes(event))
+    for (const key of visibilityFields)
+      if (typeof payload[key] === 'boolean') state.board[key] = payload[key];
   if (event === 'state:board:phase') {
     state.board.phase = payload.phase;
     if ('timers' in payload) state.board.timers = payload.timers;
@@ -163,6 +167,7 @@ export const boardEvents = [
   'event:role:set',
   'state:timer',
   'state:likes:limit',
+  'state:board:visibility',
   'state:board:phase',
   'event:icebreakers:renew',
 ];

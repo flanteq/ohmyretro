@@ -1,3 +1,4 @@
+import { VISIBILITY_FIELDS } from './board-visibility';
 import { continuationCapability } from './series/types';
 import { BoardMessage } from './board-message';
 import { boardShape, boardSemantic } from '../common/runtime-validation';
@@ -4011,6 +4012,52 @@ export class BoardsGateway {
       },
       data,
       'role:set',
+    );
+  }
+
+  @SubscribeMessage('visibility:set')
+  @BoardMessage('visibility:set')
+  async handleVisibilitySet(
+    @MessageBody()
+    data: BoardBinding &
+      CommandInput & { mode: 'ideas' | 'votes'; hidden: boolean },
+    @ConnectedSocket() client: BoardSocket,
+  ) {
+    return this.mutation(
+      data.boardId,
+      client,
+      async (context) => {
+        await this.permissionService.assertCan(
+          client.data.user!,
+          data.boardId,
+          'board:manage',
+          undefined,
+          context,
+        );
+        const field = data.mode === 'ideas' ? 'hide_ideas' : 'hide_votes';
+        context.changed = !!context.board[field] !== data.hidden;
+        if (!context.changed) return { ok: true };
+        if (
+          data.hidden &&
+          (await this.boardsRepo.hasVisibilityEntities(
+            data.boardId,
+            data.mode,
+            context.client,
+          ))
+        )
+          throw new Error('BOARD_VISIBILITY_LOCKED');
+        const changed = await context.client.query<BoardRow>(
+          `UPDATE boards SET ${field}=$2 WHERE id=$1 RETURNING *`,
+          [data.boardId, data.hidden],
+        );
+        context.emit(
+          'state:board:visibility',
+          pick(changed.rows[0], ['id', ...VISIBILITY_FIELDS]),
+        );
+        return { ok: true };
+      },
+      data,
+      'visibility:set',
     );
   }
 

@@ -54,7 +54,7 @@ r3Describe('R6 durable participation and export PostgreSQL barriers', () => {
       {
         boardId,
         admissionId,
-        boardProtocol: 'presentation-v2' as const,
+        boardProtocol: 'visibility-v2' as const,
         admissionMode,
         requestId: randomUUID(),
         joinRequestId: randomUUID(),

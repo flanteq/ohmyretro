@@ -9,6 +9,25 @@ export const locale = ref(
 );
 const extra = {
   ru: {
+    visibility: {
+      title: 'Blind-режимы',
+      creation: 'Слепой режим',
+      creationHint:
+        'Скрывать чужие идеи при сборе и итоги голосования до обсуждения. Визуальное скрытие без конфиденциальности.',
+      countHidden: 'Число карточек скрыто в Blind-режиме',
+      ideasStatus: 'Видны только свои идеи',
+      votesStatus: 'Общие итоги скрыты',
+      ideas: 'Скрывать чужие идеи',
+      votes: 'Скрывать итоги голосования',
+      formHint:
+        'Идеи скрываются при сборе, итоги — при сборе и голосовании. Это визуальный режим без конфиденциальности.',
+      ideasHint: 'В сборе идей видны свои карточки',
+      votesHint: 'В голосовании видны только свои голоса',
+      switchHint:
+        'Визуальное скрытие без конфиденциальности. Карточки автоматически раскрываются после сбора идей, голоса — после голосования. Повторно скрыть идеи можно, если на доске нет карточек, итоги — если нет голосов.',
+      voteCounted: 'Ваш голос учтён',
+      voteAvailable: 'Проголосовать. Общие итоги пока скрыты',
+    },
     presentation: {
       content: 'Текст, стопка и комментарии',
       newComments: 'Новые комментарии',
@@ -241,6 +260,25 @@ const extra = {
     account: 'Аккаунт',
   },
   en: {
+    visibility: {
+      title: 'Blind modes',
+      creation: 'Blind mode',
+      creationHint:
+        'Hide other people’s ideas during collection and voting results until discussion. Visual concealment without confidentiality.',
+      countHidden: 'Card count is hidden in Blind mode',
+      ideasStatus: 'Only your ideas are visible',
+      votesStatus: 'Overall results are hidden',
+      ideas: 'Hide other people’s ideas',
+      votes: 'Hide voting results',
+      formHint:
+        'Ideas are hidden during collection; results during collection and voting. This is visual concealment without confidentiality.',
+      ideasHint: 'During collection, only your cards are visible',
+      votesHint: 'During voting, only your own votes are visible',
+      switchHint:
+        'Visual concealment without confidentiality. Cards are revealed automatically after idea collection; votes after voting. Ideas can be hidden again when the board has no cards; results when it has no votes.',
+      voteCounted: 'Your vote is counted',
+      voteAvailable: 'Vote. Overall results are currently hidden',
+    },
     presentation: {
       content: 'Text, stack and comments',
       newComments: 'New comments',
@@ -475,6 +513,8 @@ const extra = {
 };
 const clientErrors = {
   ru: {
+    BOARD_VISIBILITY_LOCKED:
+      'Скрытие можно включить, только если на доске ещё нет соответствующих карточек или голосов.',
     PRESENTATION_FORBIDDEN: 'Нет прав на управление показом.',
     PRESENTATION_ALREADY_ACTIVE: 'Уже идёт показ. Сначала завершите его.',
     PRESENTATION_HAND_STALE:
@@ -537,6 +577,8 @@ const clientErrors = {
     PROTOCOL_MISMATCH: 'Версия соединения изменилась. Обновите страницу.',
   },
   en: {
+    BOARD_VISIBILITY_LOCKED:
+      'Hiding can only be enabled when the board has no corresponding cards or votes.',
     PRESENTATION_FORBIDDEN: 'You cannot control the presentation.',
     PRESENTATION_ALREADY_ACTIVE:
       'A presentation is already active. End it first.',

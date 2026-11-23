@@ -50,7 +50,7 @@ r3Describe('P1 unified qualification and admitted active presence', () => {
     const input = {
       boardId,
       admissionId,
-      boardProtocol: 'presentation-v2' as const,
+      boardProtocol: 'visibility-v2' as const,
       admissionMode: 'enter' as const,
       joinRequestId: randomUUID(),
       requestId: randomUUID(),
@@ -214,7 +214,7 @@ r3Describe('P1 unified qualification and admitted active presence', () => {
       await f.gateway.handleJoinBoard(
         {
           ...closed.input,
-          boardProtocol: 'presentation-v2' as const,
+          boardProtocol: 'visibility-v2' as const,
           admissionMode: 'resume',
           joinRequestId: randomUUID(),
           requestId: randomUUID(),

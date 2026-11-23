@@ -36,6 +36,16 @@ describe('pointer hit areas', () => {
   });
 });
 describe('drop target resolution', () => {
+  it('extracts projected own children without treating them as standalone group targets', () => {
+    const projected = [
+      ...cards,
+      { id: 'own-child', parent: null, groupedChild: true, column: 'one' },
+    ];
+    const target = dropTarget(projected, 'own-child', 'one');
+    expect(target).toEqual({ kind: 'column', columnId: 'one' });
+    expect(cardDropPermission(projected.at(-1), target)).toBe('card:ungroup');
+    expect(dropTarget(projected, 'b', 'one', 'own-child')).toBeNull();
+  });
   it('distinguishes moving, grouping and ungrouping in the same column', () => {
     expect(dropTarget(cards, 'a', 'two')).toEqual({
       kind: 'column',

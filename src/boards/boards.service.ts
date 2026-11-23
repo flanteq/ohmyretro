@@ -1,7 +1,8 @@
 import { continuationCapability } from './series/types';
 import type { MyBoardsQuery } from './my-boards-query';
 import { boardCreate, page } from '../common/runtime-validation';
-import { projectBoard } from './board-projections';
+import { projectBoard, pick } from './board-projections';
+import { VISIBILITY_FIELDS } from './board-visibility';
 import { SessionService } from '../auth/session.service';
 import type { BoardRow, CommandReceipt } from './boards.types';
 import type { BoardRole } from './boards.policy';
@@ -64,6 +65,8 @@ export class BoardsService {
       column_names: string[];
       column_colors?: string[];
       password?: string | null;
+      hide_ideas?: boolean;
+      hide_votes?: boolean;
     },
     command?: CommandInput,
   ) {
@@ -113,6 +116,10 @@ export class BoardsService {
         expires_at,
         passwordHash,
         client,
+        {
+          hide_ideas: board_data.hide_ideas,
+          hide_votes: board_data.hide_votes,
+        },
       );
       for (let i = 0; i < board_data.columns.length; i++) {
         await this.columnsRepo.createColumn(
@@ -385,6 +392,7 @@ export class BoardsService {
       client,
     );
     return {
+      ...pick(result!, VISIBILITY_FIELDS),
       phase: result!.phase,
       timers: result!.timers,
     };

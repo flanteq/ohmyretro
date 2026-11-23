@@ -161,6 +161,7 @@ describe('BoardsService.createBoard', () => {
       new Date(now + 7 * 24 * 60 * 60 * 1000),
       'hashed-password',
       client,
+      { hide_ideas: undefined, hide_votes: undefined },
     );
     expect(columns.createColumn.mock.calls).toEqual([
       ['created', 'Third', 'violet', 0, client],
@@ -195,6 +196,7 @@ describe('BoardsService.createBoard', () => {
       null,
       null,
       client,
+      { hide_ideas: undefined, hide_votes: undefined },
     );
     expect(columns.createColumn.mock.calls).toEqual([
       ['created', 'Second', DEFAULT_COLUMN_COLORS[1], 0, client],

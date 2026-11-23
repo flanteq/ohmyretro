@@ -22,6 +22,8 @@ export type ContinueInput = CommandInput & {
   expectedContinuationVersion: string;
   board: {
     name: string;
+    hide_ideas?: boolean;
+    hide_votes?: boolean;
     columns: { name: string; color: string }[];
     access: { mode: 'public' } | { mode: 'protected'; password: string };
   };

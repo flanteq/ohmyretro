@@ -1,4 +1,5 @@
 import { reactive, onMounted, onBeforeUnmount, watch } from 'vue';
+import { groupedChild } from './board-visibility';
 
 export const canPlaceCard = (can, source) =>
   Boolean(
@@ -12,7 +13,7 @@ export const canPlaceCard = (can, source) =>
 export function cardDropPermission(source, target) {
   if (!source || !target) return null;
   if (target.kind === 'card') return 'card:group';
-  return source.parent && source.column === target.columnId
+  return groupedChild(source) && source.column === target.columnId
     ? 'card:ungroup'
     : 'card:move';
 }
@@ -33,6 +34,7 @@ export function dropTarget(
   if (!source || locked(source.id)) return null;
   if (targetId) {
     let target = cards.find((card) => card.id === targetId);
+    if (groupedChild(target) && !target.parent) return null;
     if (target?.parent)
       target = cards.find((card) => card.id === target.parent);
     if (
@@ -44,7 +46,7 @@ export function dropTarget(
       return null;
     return { kind: 'card', columnId: target.column, cardId: target.id };
   }
-  if (source.column === columnId && !source.parent) return null;
+  if (source.column === columnId && !groupedChild(source)) return null;
   return { kind: 'column', columnId };
 }
 

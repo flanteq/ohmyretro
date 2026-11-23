@@ -27,7 +27,7 @@ export type BoardTimerSnapshot =
       is_running: null;
     };
 export type BoardTimerRow = BoardTimer & { board_id: string };
-export type BoardRow = {
+export type BoardRow = import('./board-visibility').BoardVisibility & {
   id: string;
   series_id?: string | null;
   series?: import('./series/types').SeriesSummary | null;
@@ -50,6 +50,8 @@ export type BoardPhaseState = Pick<
   | 'created_at'
   | 'is_guest'
   | 'expires_at'
+  | 'hide_ideas'
+  | 'hide_votes'
 > & {
   commit_revision?: string;
   last_activity_at?: Date;

@@ -7,6 +7,7 @@ import {
   onBeforeUnmount,
   watch,
   nextTick,
+  useId,
 } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { api, createBoardApiScope } from '../lib/api';
@@ -35,6 +36,12 @@ import ParticipantsPanel from '../components/ParticipantsPanel.vue';
 import PhaseControls from '../components/PhaseControls.vue';
 import SortMenu from '../components/SortMenu.vue';
 import { sortCards } from '../lib/board-state';
+import {
+  effectiveSort,
+  ideasHidden,
+  votesHidden,
+} from '../lib/board-visibility';
+import VisibilityControls from '../components/VisibilityControls.vue';
 import Icon from '../components/Icon.vue';
 import RetroCard from '../components/RetroCard.vue';
 import ExportMenu from '../components/ExportMenu.vue';
@@ -160,6 +167,70 @@ const boardName = ref(''),
   limit = ref(10),
   controls = ref(false),
   now = ref(Date.now());
+const blindHintId = useId();
+const blindBadgeHintId = useId();
+const blindHint = computed(() =>
+  [
+    ideasHidden(state.board) ? t('app.visibility.ideasStatus') : '',
+    votesHidden(state.board) ? t('app.visibility.votesStatus') : '',
+  ]
+    .filter(Boolean)
+    .join(' · '),
+);
+const blindBadgeHint = computed(() =>
+  state.board.phase === 'created'
+    ? blindHint.value
+    : state.board.phase === 'brainstorm' && state.board.hide_ideas
+      ? t('app.visibility.ideasHint')
+      : state.board.phase === 'voting' && state.board.hide_votes
+        ? t('app.visibility.votesHint')
+        : '',
+);
+const blindBadge = ref(null),
+  blindTooltip = ref(null),
+  blindTooltipOpen = ref(false),
+  blindTooltipPosition = ref({});
+function placeBlindTooltip() {
+  if (!blindBadge.value || !blindTooltip.value) return;
+  const box = blindBadge.value.getBoundingClientRect();
+  const width = Math.min(280, window.innerWidth - 16);
+  const height = blindTooltip.value.offsetHeight;
+  blindTooltipPosition.value = {
+    left: `${Math.max(8, Math.min(box.left, window.innerWidth - width - 8))}px`,
+    top: `${Math.max(8, box.bottom + height + 14 <= window.innerHeight ? box.bottom + 6 : box.top - height - 6)}px`,
+  };
+}
+async function showBlindTooltip() {
+  blindTooltipOpen.value = true;
+  await nextTick();
+  placeBlindTooltip();
+}
+function leaveBlindTooltip() {
+  if (!blindBadge.value?.matches(':focus-visible'))
+    blindTooltipOpen.value = false;
+}
+function blurBlindTooltip() {
+  if (!blindBadge.value?.matches(':hover')) blindTooltipOpen.value = false;
+}
+watch(blindBadgeHint, async () => {
+  if (!blindBadgeHint.value) blindTooltipOpen.value = false;
+  if (blindTooltipOpen.value) {
+    await nextTick();
+    placeBlindTooltip();
+  }
+});
+watch(blindTooltipOpen, (open) => {
+  window.removeEventListener('resize', placeBlindTooltip);
+  document.removeEventListener('scroll', placeBlindTooltip, true);
+  if (open) {
+    window.addEventListener('resize', placeBlindTooltip);
+    document.addEventListener('scroll', placeBlindTooltip, true);
+  }
+});
+onBeforeUnmount(() => {
+  window.removeEventListener('resize', placeBlindTooltip);
+  document.removeEventListener('scroll', placeBlindTooltip, true);
+});
 const sort = ref(localStorage.getItem('retro-sort') || 'time');
 watch(sort, (value) => localStorage.setItem('retro-sort', value));
 watch(
@@ -199,7 +270,7 @@ watch(
 const roots = (columnId) =>
   sortCards(
     state.cards.filter((card) => card.column === columnId && !card.parent),
-    sort.value,
+    effectiveSort(sort.value, state.board),
   );
 const presentationPanels = usePresentationPanels();
 const presentationBody = presentationPanels.body;
@@ -215,6 +286,9 @@ const boardRoot = ref(null),
 const presentationActive = computed(() =>
   Boolean(state.presentation?.sessionId),
 );
+watch(presentationActive, () => {
+  blindTooltipOpen.value = false;
+});
 const presentationCard = computed(() =>
   state.cards.find(
     (card) => card.id === state.presentation?.targetCardId && !card.parent,
@@ -497,6 +571,50 @@ useCardMotion(
       roots(column.id).map((card) => card.id),
     ]),
   () => drag.state.cardId || presentationActive.value,
+  () => board.visibilityEpoch.value,
+);
+watch(
+  board.visibilityEpoch,
+  () => {
+    drag.clear();
+    board.revealedSource.value = null;
+    savedView = null;
+    for (const id of cardViews.keys())
+      if (!state.cards.some((card) => card.id === id)) cardViews.delete(id);
+  },
+  { flush: 'sync' },
+);
+watch(
+  () => state.cards,
+  async () => {
+    const input = document.activeElement;
+    const edit = board.activeEdit.value;
+    if (
+      !edit ||
+      input?.tagName !== 'TEXTAREA' ||
+      input.closest('[data-card-id]')?.dataset.cardId !== edit.cardId
+    )
+      return;
+    const selection = [
+      input.selectionStart,
+      input.selectionEnd,
+      input.selectionDirection,
+    ];
+    await nextTick();
+    if (
+      board.activeEdit.value?.editId !== edit.editId ||
+      input.isConnected ||
+      (document.activeElement !== document.body &&
+        document.activeElement?.isConnected)
+    )
+      return;
+    const replacement = [...document.querySelectorAll('[data-card-id]')]
+      .find((element) => element.dataset.cardId === edit.cardId)
+      ?.querySelector('.card-edit-form textarea');
+    replacement?.focus({ preventScroll: true });
+    replacement?.setSelectionRange(...selection);
+  },
+  { flush: 'pre' },
 );
 const timerSeconds = computed(() => {
   const value = state.board.timers;
@@ -687,11 +805,50 @@ async function changeClosed() {
         /></RouterLink>
         <div class="board-title-line">
           <h1 tabindex="-1">{{ state.board.name || boardName }}</h1>
-          <span v-if="status !== 'paused'" class="phase-label">{{
-            state.board.phase
-              ? t(`ui.phase.${state.board.phase}`)
-              : t('app.loading')
-          }}</span>
+          <span v-if="status !== 'paused'" class="phase-status-group">
+            <span class="phase-label">{{
+              state.board.phase
+                ? t(`ui.phase.${state.board.phase}`)
+                : t('app.loading')
+            }}</span>
+            <span class="blind-badge-slot">
+              <span
+                v-if="blindBadgeHint"
+                ref="blindBadge"
+                class="blind-phase-badge"
+                tabindex="0"
+                :aria-describedby="blindBadgeHintId"
+                @pointerenter="showBlindTooltip"
+                @pointerleave="leaveBlindTooltip"
+                @focus="
+                  $event.target.matches(':focus-visible') && showBlindTooltip()
+                "
+                @blur="blurBlindTooltip"
+                @keydown.esc="blindTooltipOpen = false"
+              >
+                <Icon name="eye-off" :size="12" /><span>Blind</span>
+              </span>
+            </span>
+          </span>
+          <Teleport to="body">
+            <span
+              v-if="blindBadgeHint"
+              :id="blindBadgeHintId"
+              ref="blindTooltip"
+              class="blind-badge-tooltip"
+              role="tooltip"
+              :hidden="!blindTooltipOpen"
+              :style="blindTooltipPosition"
+              >{{ blindBadgeHint }}</span
+            >
+          </Teleport>
+          <span
+            :id="blindHintId"
+            class="visually-hidden"
+            role="status"
+            aria-live="polite"
+            >{{ blindHint }}</span
+          >
         </div>
       </div>
     </div>
@@ -896,7 +1053,7 @@ async function changeClosed() {
           :size="16"
         />{{ timer }}</span
       >
-      <SortMenu v-model="sort" />
+      <SortMenu v-model="sort" :hide-votes="votesHidden(state.board)" />
       <span
         v-if="state.board.phase === 'voting'"
         class="votes-pill"
@@ -1208,6 +1365,7 @@ async function changeClosed() {
                           ['owner', 'moderator'].includes(myRole)))
                     "
                     :board-id="boardId"
+                    quiet-loading
                     :is-current="board.isCurrent"
                     :disabled="!ready"
                     :refresh-key="`${state.board.phase}:${myRole}:${state.actionItemAuthority || 0}:${state.board.continuation?.canContinue}:${state.board.series?.id || ''}`"
@@ -1280,6 +1438,7 @@ async function changeClosed() {
                     {{ t('app.reopen') }}
                   </button>
                 </section>
+                <VisibilityControls :board="board" />
                 <section
                   class="control-section"
                   aria-labelledby="voting-controls-title"

@@ -40,6 +40,7 @@ import {
   formatBoardTileDate,
 } from '../lib/my-boards-search';
 import { confirmAction } from '../lib/confirmation';
+import { ideasHidden } from '../lib/board-visibility';
 import { boardNotice, dismissBoardNotice } from '../lib/board-notice';
 import { createBoardDeletion } from '../lib/board-delete';
 import ChoiceDropdown from '../components/ChoiceDropdown.vue';
@@ -682,11 +683,19 @@ onBeforeUnmount(() => {
               </span>
               <span
                 class="tile-meta-slot tile-meta-cards"
-                :aria-label="`${t('app.series.cards')}: ${board.cards_count}`"
-                :title="`${t('app.series.cards')}: ${board.cards_count}`"
+                :aria-label="
+                  ideasHidden(board)
+                    ? t('app.visibility.countHidden')
+                    : `${t('app.series.cards')}: ${board.cards_count ?? '—'}`
+                "
+                :title="
+                  ideasHidden(board)
+                    ? t('app.visibility.countHidden')
+                    : `${t('app.series.cards')}: ${board.cards_count ?? '—'}`
+                "
               >
                 <Icon name="cards" :size="14" /><span>{{
-                  board.cards_count
+                  ideasHidden(board) ? '—' : (board.cards_count ?? '—')
                 }}</span>
               </span>
               <span
