@@ -743,7 +743,7 @@ r3Describe(
     it.each(['own', 'foreign'] as const)(
       'preserves a %s lease on former-family sibling and allows the same editor to save after grouping is denied',
       async (mode) => {
-        const s = await setup(),
+        const s = await setup('brainstorm'),
           old = await card(s, 'Old'),
           child = await card(s, 'Child'),
           sibling = await card(s, 'Sibling'),

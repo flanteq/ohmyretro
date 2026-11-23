@@ -154,6 +154,12 @@ export function boardShape(event: string, value: unknown) {
   uuid(value.joinRequestId, 'joinRequestId');
   if (event.startsWith('board:')) uuid(value.requestId, 'requestId');
   if (event === 'board:join') {
+    if (value.boardProtocol !== 'presentation-v2')
+      throw new InputError(
+        'PROTOCOL_MISMATCH',
+        'boardProtocol',
+        'INVALID_VALUE',
+      );
     if (
       typeof value.admissionId !== 'string' ||
       !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(
@@ -166,6 +172,92 @@ export function boardShape(event: string, value: unknown) {
         'admissionId',
         'INVALID_ADMISSION',
       );
+  }
+  if (event.startsWith('presentation:')) {
+    const businessFields: Record<string, string[]> = {
+      'presentation:start': ['targetCardId', 'expectedVersion'],
+      'presentation:stop': ['sessionId', 'expectedTargetGeneration'],
+      'presentation:switch': [
+        'sessionId',
+        'expectedTargetGeneration',
+        'targetCardId',
+      ],
+      'presentation:reaction': [
+        'sessionId',
+        'expectedTargetGeneration',
+        'emoji',
+      ],
+      'presentation:hand:set': ['sessionId', 'raised', 'expectedHandRevision'],
+      'presentation:hand:lower': [
+        'sessionId',
+        'userId',
+        'expectedHandRevision',
+      ],
+    };
+    const allowed = new Set([
+      'boardId',
+      'joinRequestId',
+      'commandId',
+      'issuedAt',
+      'epoch',
+      ...(businessFields[event] ?? []),
+    ]);
+    for (const key of Object.keys(value))
+      if (!allowed.has(key))
+        throw new InputError('VALIDATION_ERROR', key, 'UNKNOWN_FIELD');
+    uuid(value.epoch, 'epoch');
+    if (event === 'presentation:start') {
+      uuid(value.targetCardId, 'targetCardId');
+      integer(
+        value.expectedVersion,
+        'expectedVersion',
+        0,
+        Number.MAX_SAFE_INTEGER,
+      );
+    } else {
+      uuid(value.sessionId, 'sessionId');
+      if (
+        [
+          'presentation:stop',
+          'presentation:switch',
+          'presentation:reaction',
+        ].includes(event)
+      )
+        integer(
+          value.expectedTargetGeneration,
+          'expectedTargetGeneration',
+          1,
+          Number.MAX_SAFE_INTEGER,
+        );
+      if (event === 'presentation:switch')
+        uuid(value.targetCardId, 'targetCardId');
+      if (
+        event === 'presentation:hand:set' ||
+        event === 'presentation:hand:lower'
+      ) {
+        if (
+          event === 'presentation:hand:lower' ||
+          value.expectedHandRevision !== null
+        )
+          uuid(value.expectedHandRevision, 'expectedHandRevision');
+        if (event === 'presentation:hand:lower') uuid(value.userId, 'userId');
+        else if (typeof value.raised !== 'boolean')
+          throw new InputError('VALIDATION_ERROR', 'raised');
+      }
+      if (
+        event === 'presentation:reaction' &&
+        ![
+          'like',
+          'dislike',
+          'heart',
+          'angry',
+          'celebrate',
+          'clap',
+          'think',
+        ].includes(value.emoji as string)
+      )
+        throw new InputError('VALIDATION_ERROR', 'emoji', 'INVALID_VALUE');
+    }
   }
   const fields =
     event.startsWith('card:') || event.startsWith('comment:') ? ['cardId'] : [];

@@ -101,6 +101,7 @@ async function rawSocket(page, boardId) {
   const snapshot = await new Promise((resolve) => {
     socket.once('board:state', resolve);
     socket.emit('board:join', {
+      boardProtocol: 'presentation-v2',
       boardId,
       joinRequestId,
       requestId: protocolUuid(),
@@ -325,14 +326,20 @@ test('editing a nested card locks its stack, and role/phase changes revoke edito
     const participant = await participantContext.newPage();
     await login(participant, 'Nested editor');
     await join(participant, page.url());
-    await byId(participant, ownerId).locator('.card-menu > button').click();
+    // A foreign card has no permitted actions for this participant. The shared
+    // menu is intentionally absent rather than exposing an empty trigger.
+    await expect(byId(participant, ownerId).locator('.card-menu')).toHaveCount(
+      0,
+    );
     await expect(
       participant.getByRole('menuitem', {
         name: 'Редактировать карточку',
         exact: true,
       }),
     ).toHaveCount(0);
-    await participant.keyboard.press('Escape');
+    await expect(
+      byId(participant, ownerId).locator('.card-edit-form'),
+    ).toHaveCount(0);
     const childId = await add(participant, 'Child original');
     const probe = await browser.newPage();
     await login(probe, 'Nested lease probe');
@@ -375,9 +382,9 @@ test('editing a nested card locks its stack, and role/phase changes revoke edito
         }),
       ).toMatchObject({ ok: false, message: 'CARD_EDIT_LOCKED' });
       const row = page
-        .locator('.participant-row')
+        .locator('.participant-entry')
         .filter({ hasText: 'Nested editor' });
-      await row.click();
+      await row.locator('.participant-trigger').click();
       await page
         .getByRole('menuitemradio', { name: 'Только просмотр', exact: true })
         .click();
@@ -388,7 +395,7 @@ test('editing a nested card locks its stack, and role/phase changes revoke edito
         'Child original',
       );
       await expect(byId(page, parentId)).toHaveAttribute('draggable', 'true');
-      await row.click();
+      await row.locator('.participant-trigger').click();
       await page
         .getByRole('menuitemradio', { name: 'Участник', exact: true })
         .click();

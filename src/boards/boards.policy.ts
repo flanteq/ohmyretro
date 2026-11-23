@@ -127,8 +127,6 @@ export const PHASE_POLICY: Record<
   discussion: {
     'card:group': ['owner', 'moderator'],
     'card:ungroup': ['owner', 'moderator'],
-    'card:edit': ['owner', 'moderator'],
-    'card:edit:own': ['participant'],
     'board:manage:timer': ['owner', 'moderator'],
     'card:delete': ['owner', 'moderator'],
     'comment:create': ['owner', 'moderator', 'participant'],

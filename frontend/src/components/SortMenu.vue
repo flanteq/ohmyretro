@@ -40,6 +40,12 @@ function outside(event) {
   if (!root.value?.contains(event.target)) close();
 }
 const resize = () => close();
+function escape(event) {
+  if (!open.value) return;
+  event.preventDefault();
+  event.stopPropagation();
+  close(true);
+}
 function keyboard(event) {
   if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return;
   const items = [...root.value.querySelectorAll('[role="menuitemradio"]')];
@@ -67,7 +73,7 @@ onBeforeUnmount(() => {
   <div
     ref="root"
     class="sort-dropdown"
-    @keydown.esc.prevent="close(true)"
+    @keydown.esc="escape"
     @focusout="
       (event) => {
         if (!root?.contains(event.relatedTarget)) close();

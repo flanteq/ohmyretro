@@ -1754,7 +1754,6 @@ svg {
   display: flex;
   flex-direction: column;
   padding: 16px 10px;
-  margin-bottom: var(--columns-scrollbar-height, 0px);
 }
 .participants-panel h2 {
   display: flex;
@@ -2088,10 +2087,6 @@ svg {
   padding: var(--board-gap) 0 calc(var(--board-gap) - 3px);
   flex-wrap: wrap;
 }
-.board-move-hint {
-  flex-shrink: 0;
-  font-size: 11px;
-}
 .participants-toggle,
 .sort-trigger,
 .board-toolbar-actions .button,
@@ -2171,17 +2166,40 @@ svg {
 .board-body {
   --board-radius: var(--radius-panel);
   --sidebar-width: 260px;
-  display: flex;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  grid-template-rows: minmax(0, 1fr) auto;
   gap: 0;
   align-items: stretch;
   flex: 1;
   min-height: 0;
   position: relative;
-  padding-block: 3px 12px;
+  padding-top: 3px;
+}
+.board-body > .people-sidebar {
+  grid-column: 1;
+  grid-row: 1 / span 2;
+}
+.board-body > .columns {
+  grid-column: 2;
+  grid-row: 1;
+}
+.board-body > .board-right-slot {
+  grid-column: 3;
+  grid-row: 1 / span 2;
+  min-width: 0;
+}
+/* Keep the stage-to-footer gap in the center, while sidebars use both rows. */
+.board-body > .presentation-participation {
+  grid-column: 2;
+  grid-row: 2;
+  flex-wrap: wrap;
+  padding-top: 20px;
 }
 .board-sidebar {
   display: flex;
   flex: 0 0 auto;
+  min-width: 0;
   min-height: 0;
   width: calc(var(--sidebar-width) + 16px);
   overflow: clip;
@@ -2356,12 +2374,26 @@ svg {
 }
 .card-footer {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 6px;
   background: color-mix(in srgb, var(--line) 24%, var(--surface));
   padding: 5px 6px;
   margin: 8px 0 0;
   border-radius: var(--radius-control);
+}
+/* Compact footers keep the primary counters and group/menu targets on one row.
+   Linked tasks remain available through the same menu; extreme counts still wrap. */
+.card-footer.compact-card-footer {
+  gap: 3px;
+}
+.card-footer.compact-card-footer .card-actions,
+.card-footer.compact-card-footer .card-controls {
+  gap: 2px;
+}
+.card-footer.compact-card-footer .group-count {
+  gap: 1px;
+  padding-inline: 2px;
 }
 .card-author-container {
   position: relative;
@@ -2402,9 +2434,13 @@ svg {
 }
 .card-controls {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
+  justify-content: flex-end;
   gap: 4px;
   flex-shrink: 0;
+  min-width: 0;
+  max-width: 100%;
   margin-left: auto;
 }
 .card-menu > .icon-button {
@@ -2414,12 +2450,17 @@ svg {
 }
 .card-actions {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   flex-shrink: 0;
+  min-width: 0;
+  max-width: 100%;
   gap: 4px;
 }
 .card-action {
   display: flex;
+  flex-shrink: 0;
+  white-space: nowrap;
   gap: 3px;
   align-items: center;
   justify-content: center;
@@ -2623,7 +2664,6 @@ svg {
   padding: 16px;
   min-height: 0;
   overflow-y: auto;
-  margin-bottom: var(--columns-scrollbar-height, 0px);
 }
 .board-aside h2 {
   font-size: 13px;
@@ -2697,6 +2737,12 @@ svg {
   border-radius: var(--radius-panel);
   background: var(--surface);
   box-shadow: 0 10px 35px #0002;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.phase-menu.opens-above {
+  top: auto;
+  bottom: calc(100% + 6px);
 }
 .phase-menu > button {
   display: block;
@@ -3042,9 +3088,6 @@ svg {
   .card-author {
     width: 32px;
     min-height: 32px;
-  }
-  .group-count > svg:last-child {
-    display: none;
   }
   .login-page {
     padding: 38px 24px;
@@ -3678,4 +3721,521 @@ svg {
   min-width: 0;
   white-space: normal;
   overflow-wrap: anywhere;
+}
+
+/* Presentation changes the view of the same mounted card tree. */
+.presentation-toolbar {
+  padding-top: 4px;
+}
+.presentation-toolbar h2 {
+  margin: 0;
+  font-size: 15px;
+  letter-spacing: 0;
+}
+.board-page.is-presenting {
+  min-height: 0;
+}
+.is-presenting .column-heading,
+.is-presenting .card-composer {
+  display: none;
+}
+.is-presenting .columns {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  overflow: auto;
+  padding: 12px 16px;
+  overscroll-behavior: contain;
+}
+.is-presenting .presentation-column,
+.is-presenting .presentation-column > .column-cards {
+  display: contents;
+}
+.presentation-root {
+  isolation: auto;
+  width: min(720px, 100%);
+  max-height: min(75vh, 100%);
+  max-height: min(75dvh, 100%);
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  overscroll-behavior: contain;
+  margin-block: auto;
+}
+.presentation-root > .card-face {
+  padding: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.presentation-root > .card-face > .card-content > .card-text {
+  font-size: 20px;
+  line-height: 1.5;
+}
+.presentation-child .card-text {
+  font-size: 18px;
+  line-height: 1.5;
+}
+.presentation-root .comment-row p {
+  font-size: 14px;
+}
+.presentation-root .comment-form input {
+  font-size: 14px;
+  min-height: 43px;
+}
+.presentation-root .comment-form > button {
+  min-width: 43px;
+  min-height: 43px;
+}
+.card-author-static {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--muted);
+  font-size: 12px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.presentation-root .card-footer {
+  margin-top: 12px;
+}
+@media (max-width: 760px) {
+  .presentation-toolbar h2 {
+    font-size: 13px;
+  }
+  .is-presenting .columns {
+    padding: 6px 4px 12px;
+  }
+  .presentation-root > .card-face > .card-content > .card-text {
+    font-size: 18px;
+  }
+  .presentation-child .card-text {
+    font-size: 16px;
+  }
+}
+
+/* The ordinary card keeps one content tree and one draft-owned composer. */
+.card-content {
+  display: none;
+}
+.presentation-composer {
+  display: none;
+}
+.presentation-root > .card-face > .card-content {
+  display: block;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  overflow-anchor: none;
+  padding: 18px 18px 12px;
+}
+.presentation-root .presentation-composer.is-active {
+  position: relative;
+  z-index: 21;
+  display: block;
+  flex-shrink: 0;
+  background: var(--card-bg);
+}
+.presentation-composer:empty {
+  display: none !important;
+}
+.presentation-composer .comment-form {
+  margin: 0;
+  padding: 10px 14px 12px;
+  border-top: 1px solid var(--line);
+}
+.presentation-new-comments {
+  position: absolute;
+  z-index: 2;
+  bottom: 75px;
+  left: 50%;
+  transform: translateX(-50%);
+  font-size: 11px;
+  white-space: nowrap;
+}
+.presentation-root .card-face {
+  position: relative;
+}
+.presentation-controls {
+  position: relative;
+}
+.presentation-title {
+  position: absolute;
+  top: var(--board-gap);
+  left: 0;
+  width: 100%;
+  height: 32px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 0;
+  pointer-events: none;
+}
+.presentation-leader-status {
+  margin: 0 0 8px;
+  text-align: center;
+}
+.presentation-people-trigger {
+  height: 32px;
+  min-height: 32px;
+  padding: 0 10px;
+  font-size: 11px;
+}
+/* A pending comment keeps controls disabled without flashing the whole sidebar.
+   Each marked control must also satisfy its independent permission/input guard. */
+.board-page.is-presenting.is-comment-pending
+  button.comment-pending-control:disabled {
+  opacity: 1;
+}
+.presentation-controls .button.active {
+  background: var(--primary-soft);
+  color: var(--primary);
+}
+.presentation-toolbar .hint {
+  font-size: 11px;
+}
+.presentation-toolbar .timer-pill {
+  flex-shrink: 0;
+}
+.participant-section {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+}
+.participant-section h3 {
+  font-size: 12px;
+  padding: 3px 6px 9px;
+  display: flex;
+  justify-content: space-between;
+}
+.participant-section.participant-queue {
+  flex: 0 1 auto;
+  max-height: 50%;
+  border-bottom: 1px solid var(--line);
+  padding-bottom: 10px;
+  margin-bottom: 10px;
+}
+.participant-section.participant-queue:has(+ .participant-section.is-empty) {
+  max-height: none;
+  flex: 1;
+}
+.participant-section.participant-queue.is-empty {
+  flex: 0 0 auto;
+}
+.participant-section.is-empty:not(.participant-queue) {
+  flex: 0 0 auto;
+}
+.participant-section > .hint {
+  padding: 0 6px 8px;
+}
+.hand-position {
+  color: var(--muted);
+  font: 10px var(--font-numeric);
+  width: 12px;
+  flex-shrink: 0;
+  text-align: center;
+}
+.participant-actions {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+.participant-actions > .participant-row {
+  flex: 1;
+  min-width: 0;
+}
+.lower-hand {
+  flex-shrink: 0;
+  color: var(--muted);
+}
+.board-right-slot {
+  display: flex;
+  min-height: 0;
+  flex-shrink: 0;
+}
+.board-right-content {
+  width: calc(var(--sidebar-width, 260px) + 16px);
+  height: 100%;
+  min-height: 0;
+  flex-shrink: 0;
+}
+.board-right-slot .controls-sidebar {
+  height: 100%;
+  position: static;
+}
+.board-right-slot .board-aside {
+  height: 100%;
+  padding: 14px 10px;
+}
+.presentation-right-slot {
+  width: 0;
+  overflow: hidden;
+  transition: width 280ms cubic-bezier(0.2, 0.75, 0.25, 1);
+}
+.presentation-right-slot.is-reserved {
+  width: calc(var(--sidebar-width, 260px) + 16px);
+}
+.presentation-picker {
+  width: var(--sidebar-width, 260px);
+  margin-left: 16px;
+  height: 100%;
+  min-height: 0;
+  padding: 14px 10px;
+  display: flex;
+  flex-direction: column;
+}
+.presentation-panel-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 32px;
+  margin-bottom: 10px;
+}
+.presentation-panel-heading h2 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  font-size: 13px;
+}
+.presentation-search {
+  display: grid;
+  gap: 5px;
+  font-size: 11px;
+  color: var(--muted);
+  margin-bottom: 10px;
+}
+.presentation-search input {
+  min-width: 0;
+  width: 100%;
+  padding: 8px;
+  font-size: 12px;
+}
+.presentation-picker .sort-dropdown {
+  margin-bottom: 8px;
+}
+.presentation-picker .sort-trigger-label {
+  display: inline;
+}
+.presentation-picker > .presentation-stop {
+  flex-shrink: 0;
+  min-height: 32px;
+  height: 32px;
+  padding: 0 10px;
+  margin-bottom: 12px;
+  font-size: 11px;
+}
+.presentation-card-list {
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.presentation-card-group h3 {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  color: var(--muted);
+  margin: 8px 3px;
+}
+.presentation-card-group .column-dot {
+  width: 7px;
+  height: 7px;
+}
+.presentation-card-choice {
+  display: grid;
+  gap: 6px;
+  padding: 10px 8px;
+  width: 100%;
+  margin-bottom: 5px;
+  text-align: left;
+  background: var(--surface);
+  border: 1px solid transparent;
+  border-radius: var(--radius-control);
+  color: var(--text);
+}
+.presentation-card-choice .hint {
+  font-size: 10px;
+}
+.presentation-choice-text {
+  font-size: 12px;
+  line-height: 1.5;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.presentation-card-choice.was-shown {
+  background: color-mix(in srgb, var(--surface-soft) 48%, var(--surface));
+}
+.presentation-card-choice[aria-current='true'] {
+  border-color: var(--primary);
+  background: var(--primary-soft);
+}
+.presentation-choice-status {
+  font-size: 11px;
+  color: var(--primary);
+}
+.presentation-participation {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding-top: 8px;
+}
+.presentation-reactions-desktop {
+  display: flex;
+  gap: 4px;
+}
+.presentation-reactions-desktop .icon-button {
+  width: 40px;
+  height: 40px;
+}
+.presentation-reactions-mobile {
+  display: none;
+}
+.presentation-reaction-static {
+  display: none;
+}
+.presentation-own-hand {
+  font-size: 12px;
+}
+.presentation-own-hand[aria-pressed='true'] {
+  background: var(--primary-soft);
+  border-color: var(--primary);
+}
+.presentation-reaction-layer {
+  position: fixed;
+  z-index: 22;
+  pointer-events: none;
+  overflow: hidden;
+}
+.presentation-reaction-particle {
+  position: absolute;
+  bottom: 16px;
+  margin-left: -18px;
+  color: var(--primary);
+  animation: presentation-reaction-rise var(--reaction-duration) ease-out
+    var(--reaction-delay) both;
+  opacity: 0;
+}
+@keyframes presentation-reaction-rise {
+  0% {
+    opacity: 0;
+    transform: translate(0, 15px) scale(0.8) rotate(0);
+  }
+  20% {
+    opacity: 1;
+  }
+  85% {
+    opacity: 0.8;
+  }
+  100% {
+    opacity: 0;
+    transform: translate(var(--reaction-drift), var(--reaction-rise)) scale(1.1)
+      rotate(var(--reaction-rotation));
+  }
+}
+@media (max-width: 1100px) {
+  .board-body > .people-sidebar,
+  .board-body > .board-right-slot {
+    grid-area: auto;
+    bottom: 0;
+  }
+  .presentation-controls {
+    flex-wrap: wrap;
+  }
+  .presentation-title {
+    position: static;
+    flex: 0 0 100%;
+    height: auto;
+    min-height: 20px;
+  }
+  .board-right-slot {
+    position: absolute;
+    top: 3px;
+    bottom: 12px;
+    right: 0;
+    z-index: 30;
+  }
+  .board-right-content {
+    width: var(--sidebar-width);
+  }
+  .board-right-slot .controls-sidebar {
+    width: var(--sidebar-width);
+    padding: 0;
+  }
+  .presentation-right-slot.is-reserved {
+    width: var(--sidebar-width);
+  }
+  .presentation-picker {
+    margin-left: 0;
+  }
+}
+@media (max-width: 760px) {
+  .presentation-toolbar .hint {
+    font-size: 10px;
+  }
+  .presentation-control-label {
+    display: none;
+  }
+  .presentation-people-trigger {
+    padding: 0 6px;
+    gap: 4px;
+  }
+  .presentation-controls .board-toolbar-actions {
+    gap: 4px;
+  }
+  .presentation-root > .card-face > .card-content {
+    padding: 14px 11px 10px;
+  }
+  .presentation-composer .comment-form {
+    padding: 8px;
+  }
+  .presentation-reactions-desktop {
+    display: none;
+  }
+  .presentation-reactions-mobile {
+    display: block;
+  }
+  .presentation-participation {
+    gap: 6px;
+  }
+  .presentation-participation .button {
+    padding: 8px;
+    font-size: 12px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .presentation-right-slot {
+    transition: none;
+  }
+  .presentation-participation {
+    flex-wrap: wrap;
+  }
+  .presentation-reaction-layer {
+    display: none;
+  }
+  .presentation-reaction-static {
+    display: flex;
+    flex: 0 0 100%;
+    min-width: 0;
+    height: 32px;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    overflow: hidden;
+    pointer-events: none;
+  }
+  .presentation-reaction-summary {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    color: var(--primary);
+    font: 11px var(--font-numeric);
+  }
 }

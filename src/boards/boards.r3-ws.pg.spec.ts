@@ -45,7 +45,11 @@ r3Describe('R3 real subscription lifecycle and HTTP/WS', () => {
         {
           boardId: board.id,
           ...(name === 'board:join'
-            ? { admissionId: randomUUID(), admissionMode: 'enter' }
+            ? {
+                boardProtocol: 'presentation-v2',
+                admissionId: randomUUID(),
+                admissionMode: 'enter',
+              }
             : {}),
           joinRequestId: bindings.get(socket),
           ...commandIntent(),

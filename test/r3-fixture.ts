@@ -246,7 +246,11 @@ export async function r3Fixture(
       },
     });
     const joinRequestId = randomUUID();
-    client.data.boardBinding = { boardId, joinRequestId };
+    client.data.boardBinding = {
+      boardId,
+      joinRequestId,
+      boardProtocol: 'presentation-v2',
+    };
     const capacityToken = gatewayInternals(gateway).capacity.reserve({
       boardId,
       userId: actor.sub,
@@ -448,6 +452,7 @@ export function bindUnitSocket(
   if (typeof client.emit !== 'function') client.emit = jest.fn();
   if (typeof client.leave !== 'function') client.leave = jest.fn();
   client.data.boardBinding ??= { boardId, joinRequestId: randomUUID() };
+  client.data.boardBinding.boardProtocol = 'presentation-v2';
   gatewayInternals(gateway).socketToUser.set(
     client.id,
     `${boardId}:${client.data.user.sub}`,

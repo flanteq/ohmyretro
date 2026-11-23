@@ -12,6 +12,7 @@ import {
   Copy,
   Ellipsis,
   Eye,
+  EyeOff,
   LayoutDashboard,
   LockKeyhole,
   LogOut,
@@ -25,6 +26,8 @@ import {
   Square,
   Sun,
   ThumbsUp,
+  ThumbsDown,
+  FaceAngry,
   Trash2,
   Users,
   X,
@@ -40,6 +43,10 @@ import {
   Download,
   ListChecks,
   Link,
+  Hand,
+  Heart,
+  PartyPopper,
+  Projector,
 } from '@lucide/vue';
 defineProps({
   name: { type: String, default: 'plus' },
@@ -55,9 +62,11 @@ const icons = {
   calendar: CalendarDays,
   search: Search,
   cards: StickyNote,
+  presentation: Projector,
   copy: Copy,
   more: MoreHorizontal,
   eye: Eye,
+  'eye-off': EyeOff,
   boards: LayoutDashboard,
   lock: LockKeyhole,
   logout: LogOut,
@@ -70,6 +79,8 @@ const icons = {
   stop: Square,
   sun: Sun,
   like: ThumbsUp,
+  dislike: ThumbsDown,
+  angry: FaceAngry,
   delete: Trash2,
   users: Users,
   close: X,
@@ -86,10 +97,51 @@ const icons = {
   download: Download,
   checklist: ListChecks,
   link: Link,
+  hand: Hand,
+  heart: Heart,
+  celebrate: PartyPopper,
 };
 </script>
 <template>
+  <svg
+    v-if="name === 'clap' || name === 'think'"
+    :width="size"
+    :height="size"
+    viewBox="0 0 24 24"
+    fill="none"
+    stroke="currentColor"
+    stroke-width="1.8"
+    stroke-linecap="round"
+    stroke-linejoin="round"
+    class="retro-reaction-icon"
+    aria-hidden="true"
+    focusable="false"
+  >
+    <template v-if="name === 'clap'">
+      <g transform="translate(1.8 2) scale(.75) rotate(-18 10 14)">
+        <path
+          d="M4 19 7 22h6l4-5 .7-5a1.2 1.2 0 0 0-2.3-.5l-.7 2V5a1.2 1.2 0 0 0-2.4 0v6-7a1.2 1.2 0 0 0-2.4 0v7-6a1.2 1.2 0 0 0-2.4 0v7-5a1.2 1.2 0 0 0-2.4 0v9l-1.5-1a1.2 1.2 0 0 0-1.5 1.8Z"
+          transform="translate(7 -1.5)"
+          fill="currentColor"
+          fill-opacity=".15"
+        />
+        <path
+          d="M4 19 7 22h6l4-5 .7-5a1.2 1.2 0 0 0-2.3-.5l-.7 2V5a1.2 1.2 0 0 0-2.4 0v6-7a1.2 1.2 0 0 0-2.4 0v7-6a1.2 1.2 0 0 0-2.4 0v7-5a1.2 1.2 0 0 0-2.4 0v9l-1.5-1a1.2 1.2 0 0 0-1.5 1.8Z"
+          fill="var(--surface,#fff)"
+        />
+      </g>
+      <path d="m16 1.5-.5 2M21 4l-1.5 1M22.5 8h-2" />
+    </template>
+    <template v-else>
+      <path d="M17.5 14.5A8 8 0 1 0 9 18" />
+      <path d="m6 6.5 3-1m3.5.3 3 1.1M7.5 9h.01M14 9h.01m-5.5 4.5H12" />
+      <path
+        d="m12 16 5-2a1.2 1.2 0 0 1 .9 2.2l-2.8 1.3 2.2.3a1.4 1.4 0 0 1 1.2 1.7l-.3 1.3a1.5 1.5 0 0 1-1.8 1.1l-5-1a2 2 0 0 1-1.5-2.7l1.1-3a1.1 1.1 0 0 1 2.1.7l-.3 1.2"
+      />
+    </template>
+  </svg>
   <component
+    v-else
     :is="icons[name] || icons.plus"
     :size="size"
     :stroke-width="1.8"

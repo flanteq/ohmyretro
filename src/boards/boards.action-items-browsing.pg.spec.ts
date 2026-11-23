@@ -121,6 +121,7 @@ r3Describe(
           joinRequestId,
           requestId: randomUUID(),
           admissionId: randomUUID(),
+          boardProtocol: 'presentation-v2' as const,
           admissionMode: 'enter',
         }),
       ).toMatchObject({ ok: true });

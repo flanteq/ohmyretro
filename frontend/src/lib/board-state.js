@@ -1,3 +1,45 @@
+import { emptyPresentationHands, isPresentationId } from './presentation-state';
+export const emptyPresentation = () => ({
+  version: 0,
+  sessionId: null,
+  targetCardId: null,
+  leaderLostDeadline: null,
+  targetGeneration: null,
+  visitedRootCardIds: [],
+});
+export function validPresentation(value) {
+  if (!value || !Number.isSafeInteger(value.version) || value.version < 0)
+    return false;
+  if (
+    !Array.isArray(value.visitedRootCardIds) ||
+    value.visitedRootCardIds.length > 10000 ||
+    !value.visitedRootCardIds.every(isPresentationId) ||
+    new Set(value.visitedRootCardIds).size !== value.visitedRootCardIds.length
+  )
+    return false;
+  if (value.sessionId === null)
+    return (
+      value.targetCardId === null &&
+      value.leaderLostDeadline === null &&
+      value.targetGeneration === null &&
+      !value.visitedRootCardIds.length
+    );
+  const id = (item) =>
+    typeof item === 'string' &&
+    /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
+      item,
+    );
+  return (
+    Number.isSafeInteger(value.targetGeneration) &&
+    value.targetGeneration > 0 &&
+    value.visitedRootCardIds.includes(value.targetCardId) &&
+    id(value.sessionId) &&
+    id(value.targetCardId) &&
+    (value.leaderLostDeadline === null ||
+      (Number.isSafeInteger(value.leaderLostDeadline) &&
+        value.leaderLostDeadline > 0))
+  );
+}
 export function replaceById(items, patch) {
   patch = Object.fromEntries(
     Object.entries(patch).filter(([, value]) => value !== undefined),
@@ -7,6 +49,17 @@ export function replaceById(items, patch) {
   else items[index] = { ...items[index], ...patch };
 }
 export function applyBoardEvent(state, event, payload) {
+  if (event === 'state:presentation' && validPresentation(payload)) {
+    if (
+      state.presentation?.sessionId !== payload.sessionId ||
+      !payload.sessionId
+    )
+      state.presentationHands = emptyPresentationHands(payload.sessionId);
+    state.presentation = {
+      ...payload,
+      visitedRootCardIds: [...payload.visitedRootCardIds],
+    };
+  }
   if (event === 'event:action-item:delete') {
     state.actionItems = (state.actionItems || []).filter(
       (item) => item.id !== payload.id,
@@ -91,6 +144,8 @@ export function applyBoardEvent(state, event, payload) {
   if (event === 'event:icebreakers:renew') state.icebreakers = payload;
 }
 export const boardEvents = [
+  'state:presentation',
+  'state:presentation:hand',
   'event:action-item:delete',
   'event:action-item:upsert',
   'event:card:update',

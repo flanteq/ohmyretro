@@ -62,6 +62,21 @@ async function fixture(page, options = {}) {
   };
   const snapshot = (payload) => ({
     ...payload,
+    boardProtocol: 'presentation-v2',
+    presentation: {
+      version: 0,
+      sessionId: null,
+      targetCardId: null,
+      leaderLostDeadline: null,
+      targetGeneration: null,
+      visitedRootCardIds: [],
+    },
+    presentationHands: {
+      sessionId: null,
+      version: 0,
+      entries: [],
+      ownHand: null,
+    },
     boardId,
     subscriptionId: 'synthetic-toolbar-subscription',
     epoch: 'synthetic-toolbar-epoch',

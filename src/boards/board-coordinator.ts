@@ -4,6 +4,7 @@ import { Injectable } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import { CardEditLocks } from './card-edit-locks';
 import type { BoardTransaction } from './board-transaction';
+import { BoardPresentation } from './board-presentation';
 
 export type BoardChange = {
   event: string;
@@ -24,6 +25,7 @@ export type BoardSubscription = {
 @Injectable()
 export class BoardCoordinator {
   readonly epoch = randomUUID();
+  readonly presentation = new BoardPresentation(this.epoch);
   private publisher: (
     boardId: string,
     event: string,
@@ -33,6 +35,7 @@ export class BoardCoordinator {
     socketId: string,
     event: string,
     payload: unknown,
+    volatile?: boolean,
   ) => void;
   private pending = new Map<string, BoardChange[]>();
   private subscriptions = new Map<string, BoardSubscription>();
@@ -68,7 +71,12 @@ export class BoardCoordinator {
     this.publisher = publisher;
   }
   setStreamPublisher(
-    publisher: (socketId: string, event: string, payload: unknown) => void,
+    publisher: (
+      socketId: string,
+      event: string,
+      payload: unknown,
+      volatile?: boolean,
+    ) => void,
   ) {
     this.streamPublisher = publisher;
   }
@@ -133,15 +141,20 @@ export class BoardCoordinator {
     if (pending) pending.push(change);
     else this.publish(boardId, [change]);
   }
-  signal(boardId: string, event: string, payload: unknown) {
+  signal(boardId: string, event: string, payload: unknown, volatile = false) {
     for (const sub of this.subscriptions.values())
       if (sub.boardId === boardId) {
         try {
-          this.streamPublisher?.(sub.socketId, 'board:signal', {
-            ...this.cursor(sub.socketId),
-            event,
-            payload: projectEvent(event, payload),
-          });
+          this.streamPublisher?.(
+            sub.socketId,
+            'board:signal',
+            {
+              ...this.cursor(sub.socketId),
+              event,
+              payload: projectEvent(event, payload),
+            },
+            volatile,
+          );
         } catch {
           /* Best effort hints do not advance the reliable head. */
         }
@@ -187,6 +200,7 @@ export class BoardCoordinator {
     board: Pick<BoardPhaseState, 'id'> & Partial<BoardPhaseState>,
     cleanup = true,
   ) {
+    this.stopPresentation(board.id);
     const { commit_revision, ...visible } = board;
     delete visible.last_activity_at;
     if (commit_revision !== undefined)
@@ -196,10 +210,17 @@ export class BoardCoordinator {
     this.emit(board.id, 'state:timer', board.timers ?? null);
   }
   deleted(boardId: string) {
+    this.stopPresentation(boardId);
     this.edits.invalidate(boardId);
     this.emit(boardId, 'event:board:delete', { boardId });
     this.markers.delete(boardId);
+    this.presentation.delete(boardId);
     if (this.pending.has(boardId)) this.deletedBoards.add(boardId);
     else this.deletedHandler(boardId);
+  }
+  stopPresentation(boardId: string) {
+    const plan = this.presentation.prepareSystemStop(boardId);
+    if (plan)
+      this.emit(boardId, 'state:presentation', this.presentation.commit(plan));
   }
 }

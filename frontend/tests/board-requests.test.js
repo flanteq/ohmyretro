@@ -119,6 +119,21 @@ class Socket {
   }
 }
 const state = () => ({
+  boardProtocol: 'presentation-v2',
+  presentation: {
+    version: 0,
+    sessionId: null,
+    targetCardId: null,
+    leaderLostDeadline: null,
+    targetGeneration: null,
+    visitedRootCardIds: [],
+  },
+  presentationHands: {
+    sessionId: null,
+    version: 0,
+    entries: [],
+    ownHand: null,
+  },
   board: { id: 'board', name: 'Stream test', phase: 'voting' },
   columns: [],
   cards: [{ id: 'one', text: 'Original', author: 'me', likes: [] }],
@@ -143,11 +158,24 @@ function sync(fixture, patch = {}) {
   fixture.socket.server('board:state', {
     ...state(),
     ...patch,
+    presentationHands: patch.presentationHands || {
+      sessionId: patch.presentation?.sessionId || null,
+      version: 0,
+      entries: [],
+      ownHand: patch.presentation?.sessionId
+        ? { raised: false, revision: null }
+        : null,
+    },
     ...cursor,
     requestId: request.data.requestId,
     serverTime: Date.now(),
   });
-  request.reply({ ok: true, ...cursor, requestId: request.data.requestId });
+  request.reply({
+    ok: true,
+    boardProtocol: 'presentation-v2',
+    ...cursor,
+    requestId: request.data.requestId,
+  });
 }
 function mount({ snapshot = true } = {}) {
   const scope = effectScope();
@@ -1469,3 +1497,229 @@ it.each(['AUTH_UNAUTHORIZED', 'SESSION_CHANGED'])(
     else expect(harness.refresh).toHaveBeenCalledTimes(1);
   },
 );
+
+const presentationSession = '11111111-1111-4111-8111-111111111111';
+const presentationTarget = '22222222-2222-4222-8222-222222222222';
+const presentation = (version, sessionId = presentationSession) => ({
+  version,
+  sessionId,
+  targetCardId: sessionId ? presentationTarget : null,
+  targetGeneration: sessionId ? 1 : null,
+  visitedRootCardIds: sessionId ? [presentationTarget] : [],
+  leaderLostDeadline: null,
+});
+function discussion() {
+  const f = mount({ snapshot: false });
+  sync(f, { board: { ...state().board, phase: 'discussion' } });
+  return f;
+}
+it('presentation protocol is explicit and an old server echo pauses admission without changing the identity', () => {
+  const f = mount({ snapshot: false });
+  expect(latestJoin(f).data.boardProtocol).toBe('presentation-v2');
+  sync(f, { boardProtocol: undefined });
+  expect(f.board.ready.value).toBe(false);
+  expect(f.board.failure.value.message).toBe('PROTOCOL_MISMATCH');
+  expect(f.socket.connected).toBe(false);
+  expect(f.board.state.cards).toEqual([]);
+  expect(harness.session.sessionId).toBe('session-one');
+  expect(harness.logout).not.toHaveBeenCalled();
+});
+it('authoritative start before a missing ACK frees Stop without pretending this caller won the same-target race', async () => {
+  const f = discussion();
+  const start = f.board.startPresentation(presentationTarget);
+  const pendingStart = commands(f).at(-1);
+  expect(pendingStart.data).toMatchObject({
+    epoch: 'process',
+    expectedVersion: 0,
+    targetCardId: presentationTarget,
+  });
+  // Another leader may have won this exact target. The frame proves the state,
+  // not ownership/applied status of our unanswered command.
+  batch(f, [{ event: 'state:presentation', payload: presentation(1) }]);
+  expect((await start).status).toBe('unknown');
+  expect(f.board.busy.value).toBe(false);
+  expect(harness.report).not.toHaveBeenCalled();
+  const stop = f.board.stopPresentation();
+  const pendingStop = commands(f).at(-1);
+  expect(pendingStop.event).toBe('presentation:stop');
+  expect(pendingStop.data.sessionId).toBe(presentationSession);
+  pendingStart.reply({
+    ok: false,
+    code: 'PRESENTATION_ALREADY_ACTIVE',
+    commandId: pendingStart.data.commandId,
+  });
+  expect(f.board.state.presentation).toEqual(presentation(1));
+  const next = '33333333-3333-4333-8333-333333333333';
+  // Followers may receive stop and another leader's start in one Vue flush.
+  batch(f, [
+    { event: 'state:presentation', payload: presentation(2, null) },
+    { event: 'state:presentation', payload: presentation(3, next) },
+  ]);
+  expect((await stop).status).toBe('unknown');
+  ack(f, pendingStop);
+  expect(f.board.state.presentation).toEqual(presentation(3, next));
+  expect(f.board.busy.value).toBe(false);
+  const newStop = f.board.stopPresentation();
+  const newCall = commands(f).at(-1);
+  expect(newCall.data.sessionId).toBe(next);
+  expect(newCall.data.commandId).not.toBe(pendingStop.data.commandId);
+  ack(f, newCall);
+  await newStop;
+  expect(f.board.state.presentation).toEqual(presentation(3, next));
+});
+it('unobserved presentation retry keeps its immutable command and a late old ACK cannot replace the authoritative state', async () => {
+  const f = discussion();
+  const pending = f.board.startPresentation(presentationTarget);
+  const original = commands(f).at(-1);
+  original.reply(undefined, new Error('TIMEOUT'));
+  sync(f, { board: { ...state().board, phase: 'discussion' } });
+  const retry = commands(f).at(-1);
+  expect(retry.data.commandId).toBe(original.data.commandId);
+  expect(retry.data.expectedVersion).toBe(0);
+  batch(f, [{ event: 'state:presentation', payload: presentation(1) }]);
+  expect((await pending).status).toBe('unknown');
+  original.reply({
+    ok: true,
+    commandId: original.data.commandId,
+    presentation: presentation(0),
+  });
+  expect(f.board.state.presentation).toEqual(presentation(1));
+});
+it('current retry binding can observe a presentation after reconnect without accepting a late old ACK', async () => {
+  const f = discussion();
+  const pending = f.board.startPresentation(presentationTarget);
+  const old = commands(f).at(-1);
+  f.socket.server('disconnect');
+  f.socket.server('connect');
+  sync(f, { board: { ...state().board, phase: 'discussion' } });
+  const resent = commands(f).at(-1);
+  expect(resent.data.commandId).toBe(old.data.commandId);
+  expect(resent.data.joinRequestId).not.toBe(old.data.joinRequestId);
+  batch(f, [{ event: 'state:presentation', payload: presentation(1) }]);
+  expect((await pending).status).toBe('unknown');
+  old.reply({
+    ok: false,
+    commandId: old.data.commandId,
+    code: 'PRESENTATION_STALE',
+  });
+  expect(f.board.state.presentation).toEqual(presentation(1));
+  expect(f.board.busy.value).toBe(false);
+});
+it('discussion pauses the existing editor object, stops SAVE/heartbeat and never auto-resumes its old lease', async () => {
+  const f = mount();
+  const started = f.board.beginEdit({ id: 'one', text: 'Original' });
+  const edit = { cardId: 'one', editId: 'lease', userId: 'me', name: 'Me' };
+  batch(f, [{ event: 'event:card:editing', payload: edit }]);
+  ack(f, commands(f)[0], { edit });
+  await started;
+  await flush();
+  const existing = f.board.activeEdit.value;
+  existing.text = 'Retained private input';
+  batch(f, [{ event: 'state:board:phase', payload: { phase: 'discussion' } }]);
+  await flush();
+  expect(f.board.activeEdit.value).toBe(existing);
+  expect(f.board.editPaused.value).toBe(true);
+  expect(f.board.editUsable.value).toBe(false);
+  expect(await f.board.saveEdit()).toBe(false);
+  vi.advanceTimersByTime(10000);
+  expect(
+    f.socket.calls.filter((call) => call.event === 'card:edit:heartbeat'),
+  ).toHaveLength(0);
+  expect(existing.text).toBe('Retained private input');
+  batch(f, [{ event: 'state:board:phase', payload: { phase: 'voting' } }]);
+  await flush();
+  expect(f.board.editUsable.value).toBe(false);
+  expect(f.board.activeEdit.value).toBe(existing);
+  f.board.cancelEdit();
+  expect(f.board.activeEdit.value).toBeNull();
+});
+it('a malformed presentation change rejects the whole client batch before an earlier card patch can be applied', () => {
+  const f = mount();
+  batch(f, [
+    {
+      event: 'event:card:update',
+      payload: { id: 'one', text: 'Partial update must not appear' },
+    },
+    {
+      event: 'state:presentation',
+      payload: {
+        version: 1,
+        sessionId: null,
+        targetCardId: presentationTarget,
+        leaderLostDeadline: null,
+      },
+    },
+  ]);
+  expect(f.board.state.cards[0].text).toBe('Original');
+  expect(f.board.state.presentation).toEqual(state().presentation);
+  expect(f.socket.calls.some((call) => call.event === 'board:sync')).toBe(true);
+});
+
+describe('comment pending visual metadata', () => {
+  it('keeps comment exclusivity and clears its visual reason after the correlated ACK', async () => {
+    const f = mount();
+    const comment = f.board.command('comment:create', {
+      cardId: 'one',
+      text: 'One comment',
+    });
+    expect(f.board.busy.value).toBe(true);
+    expect(f.board.commentOnlyBusy.value).toBe(true);
+    expect((await f.board.command('timer:start', { minutes: 10 })).code).toBe(
+      'COMMAND_BUSY',
+    );
+    expect(commands(f)).toHaveLength(1);
+    ack(f, commands(f)[0]);
+    expect((await comment).status).toBe('applied');
+    expect(f.board.busy.value).toBe(false);
+    expect(f.board.commentOnlyBusy.value).toBe(false);
+  });
+  it('classifies a queued comment behind a background like without changing delivery order', async () => {
+    const f = mount();
+    const vote = like(f);
+    const comment = f.board.command('comment:create', {
+      cardId: 'one',
+      text: 'Queued comment',
+    });
+    expect(f.board.commentOnlyBusy.value).toBe(true);
+    expect(commands(f).map((call) => call.event)).toEqual(['card:like']);
+    ack(f, commands(f)[0]);
+    expect(commands(f).map((call) => call.event)).toEqual([
+      'card:like',
+      'comment:create',
+    ]);
+    expect(f.board.busy.value).toBe(true);
+    expect(f.board.commentOnlyBusy.value).toBe(true);
+    ack(f, commands(f)[1]);
+    await Promise.all([vote, comment]);
+    expect(f.board.commentOnlyBusy.value).toBe(false);
+    const timer = f.board.command('timer:stop');
+    expect(f.board.busy.value).toBe(true);
+    expect(f.board.commentOnlyBusy.value).toBe(false);
+    ack(f, commands(f)[2]);
+    await timer;
+  });
+  it('does not classify an exclusive REST operation and clears comment metadata on cancellation', async () => {
+    const f = mount();
+    let finish;
+    const rest = f.board.runExclusive(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        }),
+    );
+    await flush();
+    expect(f.board.busy.value).toBe(true);
+    expect(f.board.commentOnlyBusy.value).toBe(false);
+    finish({ ok: true, status: 'applied' });
+    await rest;
+    const comment = f.board.command('comment:create', {
+      cardId: 'one',
+      text: 'Cancelled comment',
+    });
+    expect(f.board.commentOnlyBusy.value).toBe(true);
+    f.unmount();
+    expect((await comment).status).toBe('cancelled');
+    expect(f.board.busy.value).toBe(false);
+    expect(f.board.commentOnlyBusy.value).toBe(false);
+  });
+});

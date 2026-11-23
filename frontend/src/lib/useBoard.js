@@ -1,4 +1,12 @@
-import { reactive, ref, computed, watch, onBeforeUnmount } from 'vue';
+import {
+  emptyPresentationHands,
+  validPresentationHands,
+  validHandDelta,
+  applyHandDelta,
+  validReaction,
+  REACTION_KEYS,
+} from './presentation-state';
+import { reactive, ref, readonly, computed, watch, onBeforeUnmount } from 'vue';
 import { io } from 'socket.io-client';
 import { useRouter } from 'vue-router';
 import {
@@ -14,7 +22,11 @@ import { t } from './i18n';
 import { INPUT_LIMITS, validateText } from './input-validation';
 import { requestError } from './request-error';
 import { can as check } from './policy';
-import { applyBoardEvent } from './board-state';
+import {
+  applyBoardEvent,
+  emptyPresentation,
+  validPresentation,
+} from './board-state';
 import { setBoardNotice } from './board-notice';
 import {
   createBoardStream,
@@ -47,15 +59,54 @@ export function useBoard(boardId) {
     icebreakers: [],
     edits: [],
     actionItems: [],
+    presentation: emptyPresentation(),
+    presentationHands: emptyPresentationHands(),
   });
   const status = ref('connecting'),
     ready = ref(false),
     busy = ref(false),
+    commentOnlyBusy = ref(false),
     failure = ref(null),
     readFailure = ref(null);
   const grabbed = reactive(new Set());
   const activeEdit = ref(null),
-    savingEdit = ref(false);
+    savingEdit = ref(false),
+    editPaused = ref(false),
+    presentationStopping = ref(false),
+    presentationSwitching = ref(false),
+    handPending = ref(false),
+    reactionPending = ref(false),
+    reactionUntil = ref(0),
+    reactions = ref([]);
+  const seenReactions = new Map();
+  let reactionCleanup;
+  function clearReactions() {
+    clearTimeout(reactionCleanup);
+    reactions.value = [];
+    seenReactions.clear();
+  }
+  function pruneReactions() {
+    const now = boardTime();
+    reactions.value = reactions.value.filter((value) => value.expiresAt > now);
+    for (const [id, expiry] of seenReactions)
+      if (expiry <= now) seenReactions.delete(id);
+    if (reactions.value.length)
+      reactionCleanup = setTimeout(
+        pruneReactions,
+        Math.max(
+          1,
+          Math.min(...reactions.value.map((value) => value.expiresAt)) - now,
+        ),
+      );
+  }
+  watch(
+    () => [
+      state.presentation.sessionId,
+      state.presentation.targetGeneration,
+      ready.value,
+    ],
+    clearReactions,
+  );
   function isCardLocked(id) {
     const card = state.cards.find((card) => card.id === id);
     if (!card) return false;
@@ -68,6 +119,7 @@ export function useBoard(boardId) {
   function cancelEdit() {
     const edit = activeEdit.value;
     activeEdit.value = null;
+    editPaused.value = false;
     if (edit && socket?.connected)
       socket.emit('card:edit:cancel', {
         boardId,
@@ -243,6 +295,13 @@ export function useBoard(boardId) {
       (activeRequest && !activeRequest.background) ||
       queuedRequests.some((entry) => !entry.background),
     );
+    // Visual metadata only. Commands retain the same busy/exclusive guards.
+    const foreground = [activeRequest, ...queuedRequests].filter(
+      (entry) => entry && !entry.background,
+    );
+    commentOnlyBusy.value =
+      busy.value &&
+      foreground.every((entry) => entry.event === 'comment:create');
   }
   function settleEntry(entry, outcome) {
     if (entry.settled) return;
@@ -274,13 +333,13 @@ export function useBoard(boardId) {
       );
     updateBusy();
   }
-  function finishRequest(entry, outcome) {
+  function finishRequest(entry, outcome, quiet = false) {
     if (!isCurrent() || activeRequest !== entry || entry.epoch !== requestEpoch)
       return;
     if (authFailure(outcome)) return;
     if (admissionFailure(outcome)) return;
     activeRequest = null;
-    if (!outcome.ok && outcome.status !== 'cancelled')
+    if (!quiet && !outcome.ok && outcome.status !== 'cancelled')
       report(boardCommandError(outcome));
     settleEntry(entry, outcome);
     updateBusy();
@@ -396,6 +455,8 @@ export function useBoard(boardId) {
     const token = (entry.attemptToken = ++attemptSequence);
     const connection = connectionGeneration;
     const binding = joinRequestId;
+    entry.attemptConnection = connection;
+    entry.attemptBinding = binding;
     try {
       socket.timeout(10000).emit(
         entry.event,
@@ -453,9 +514,70 @@ export function useBoard(boardId) {
       recoverRequest(entry);
     }
   }
+  function releaseObservedPresentationRequest() {
+    const entry = activeRequest,
+      value = state.presentation;
+    if (
+      !entry ||
+      !entry.sent ||
+      entry.attemptConnection !== connectionGeneration ||
+      entry.attemptBinding !== joinRequestId ||
+      entry.intent?.payload.epoch !== stream.cursor?.epoch
+    )
+      return;
+    const intent = entry.intent.payload;
+    const observed =
+      entry.event === 'presentation:start'
+        ? value.version > intent.expectedVersion
+        : entry.event === 'presentation:switch'
+          ? value.sessionId !== intent.sessionId ||
+            value.targetGeneration > intent.expectedTargetGeneration
+          : entry.event === 'presentation:stop' &&
+            value.sessionId !== intent.sessionId;
+    if (observed)
+      finishRequest(
+        entry,
+        boardCommandFailure(
+          'COMMIT_UNKNOWN',
+          'unknown',
+          entry.intent.commandId,
+        ),
+        true,
+      );
+  }
   function applyChanges(batch) {
+    if (
+      batch.changes.some(
+        ({ event, payload }) =>
+          (event === 'state:presentation' && !validPresentation(payload)) ||
+          (event === 'state:presentation:hand' && !validHandDelta(payload)),
+      )
+    ) {
+      requestSnapshot();
+      return false;
+    }
+    const projected = {
+      presentation: state.presentation,
+      presentationHands: state.presentationHands,
+    };
     for (const { event, payload } of batch.changes) {
-      applyBoardEvent(state, event, payload);
+      if (event === 'state:presentation')
+        applyBoardEvent(projected, event, payload);
+      if (
+        event === 'state:presentation:hand' &&
+        applyHandDelta(projected, payload, actorId) === 'gap'
+      ) {
+        requestSnapshot();
+        return false;
+      }
+    }
+    for (const { event, payload } of batch.changes) {
+      if (event === 'state:presentation:hand') {
+        if (applyHandDelta(state, payload, actorId) === 'gap') {
+          requestSnapshot();
+          return false;
+        }
+      } else applyBoardEvent(state, event, payload);
       if (event === 'state:board:phase') clearGrabbed();
       if (['event:card:move', 'event:card:group'].includes(event))
         releaseGrabbed(payload.card.id);
@@ -465,6 +587,7 @@ export function useBoard(boardId) {
         return false;
       }
     }
+    releaseObservedPresentationRequest();
     if (
       batch.changes.some(({ event }) =>
         ['event:role:set', 'state:board:phase'].includes(event),
@@ -477,6 +600,9 @@ export function useBoard(boardId) {
   }
   function clearDomain() {
     clearGrabbed();
+    state.presentation = emptyPresentation();
+    state.presentationHands = emptyPresentationHands();
+    clearReactions();
     for (const key of [
       'board',
       'columns',
@@ -627,6 +753,7 @@ export function useBoard(boardId) {
         requestId,
         ...(initial
           ? {
+              boardProtocol: 'presentation-v2',
               admissionId,
               admissionMode: admissionAttempted ? 'resume' : 'enter',
             }
@@ -641,6 +768,14 @@ export function useBoard(boardId) {
         )
           return;
         if (!error && authFailure(response)) return;
+        if (
+          initial &&
+          response?.ok === true &&
+          response.boardProtocol !== 'presentation-v2'
+        ) {
+          admissionFailure({ code: 'PROTOCOL_MISMATCH' });
+          return;
+        }
         if (!initial && !error && readLimited(response, requestId)) {
           clearSnapshot(false);
           deferRead('sync', response);
@@ -684,6 +819,18 @@ export function useBoard(boardId) {
       pending.binding !== joinRequestId
     )
       return;
+    if (snapshot.boardProtocol !== 'presentation-v2') {
+      admissionFailure({ code: 'PROTOCOL_MISMATCH' });
+      return;
+    }
+    if (
+      !validPresentation(snapshot.presentation) ||
+      !validPresentationHands(snapshot.presentationHands, snapshot.presentation)
+    ) {
+      clearSnapshot(false);
+      requestSnapshot();
+      return;
+    }
     if (snapshot.board?.id !== boardId) {
       clearSnapshot(false);
       return;
@@ -704,6 +851,16 @@ export function useBoard(boardId) {
       'actionItems',
     ])
       state[key] = snapshot[key] || (key === 'board' ? {} : []);
+    state.presentation = { ...snapshot.presentation };
+    state.presentationHands = {
+      ...snapshot.presentationHands,
+      entries: snapshot.presentationHands.entries.map((entry) => ({
+        ...entry,
+      })),
+      ownHand: snapshot.presentationHands.ownHand && {
+        ...snapshot.presentationHands.ownHand,
+      },
+    };
     state.todayUtc = snapshot.todayUtc || '';
     for (const batch of accepted.batches)
       if (!applyChanges(batch)) {
@@ -727,8 +884,12 @@ export function useBoard(boardId) {
           state.cards.find((card) => card.id === activeEdit.value.cardId),
         )
       )
-    )
-      cancelEdit();
+    ) {
+      if (state.board.phase === 'discussion' || editPaused.value)
+        editPaused.value = true;
+      else cancelEdit();
+    }
+    releaseObservedPresentationRequest();
     document.title = `${state.board.name} · OhMyRetro`;
     clearSnapshot(true);
     const entry = activeRequest;
@@ -873,6 +1034,198 @@ export function useBoard(boardId) {
       action,
       subject,
     );
+  const editUsable = computed(() => {
+    const edit = activeEdit.value;
+    return Boolean(
+      edit &&
+      !editPaused.value &&
+      isCurrent() &&
+      ready.value &&
+      socket?.connected &&
+      editConnection === connectionGeneration &&
+      editBinding === joinRequestId &&
+      state.board.phase !== 'discussion' &&
+      state.edits.some(
+        (lease) =>
+          lease.cardId === edit.cardId &&
+          lease.editId === edit.editId &&
+          lease.userId === actorId,
+      ) &&
+      can(
+        'card:edit',
+        state.cards.find((card) => card.id === edit.cardId),
+      ),
+    );
+  });
+  const canPresent = computed(
+    () =>
+      ready.value &&
+      isCurrent() &&
+      state.board.phase === 'discussion' &&
+      ['owner', 'moderator'].includes(myRole.value),
+  );
+  function startPresentation(targetCardId) {
+    if (!canPresent.value || state.presentation.sessionId || !stream.cursor)
+      return Promise.resolve(boardCommandFailure('PRESENTATION_FORBIDDEN'));
+    return command('presentation:start', {
+      epoch: stream.cursor.epoch,
+      expectedVersion: state.presentation.version,
+      targetCardId,
+    });
+  }
+  async function stopPresentation() {
+    if (
+      !canPresent.value ||
+      !state.presentation.sessionId ||
+      !stream.cursor ||
+      presentationStopping.value
+    )
+      return;
+    presentationStopping.value = true;
+    try {
+      return await command('presentation:stop', {
+        epoch: stream.cursor.epoch,
+        sessionId: state.presentation.sessionId,
+        expectedTargetGeneration: state.presentation.targetGeneration,
+      });
+    } finally {
+      presentationStopping.value = false;
+    }
+  }
+  async function switchPresentation(targetCardId) {
+    if (
+      !canPresent.value ||
+      !state.presentation.sessionId ||
+      !stream.cursor ||
+      presentationSwitching.value
+    )
+      return;
+    presentationSwitching.value = true;
+    try {
+      return await command('presentation:switch', {
+        epoch: stream.cursor.epoch,
+        sessionId: state.presentation.sessionId,
+        expectedTargetGeneration: state.presentation.targetGeneration,
+        targetCardId,
+      });
+    } finally {
+      presentationSwitching.value = false;
+    }
+  }
+  function socialCommand(event, data) {
+    if (
+      !isCurrent() ||
+      !ready.value ||
+      !socket?.connected ||
+      !stream.cursor ||
+      !state.presentation.sessionId
+    )
+      return Promise.resolve(boardCommandFailure('NETWORK_ERROR'));
+    const intent = createBoardIntent(actorId, boardId, event, {
+      epoch: stream.cursor.epoch,
+      sessionId: state.presentation.sessionId,
+      ...data,
+    });
+    const connection = connectionGeneration,
+      binding = joinRequestId;
+    return new Promise((resolve) => {
+      socket.timeout(3000).emit(
+        event,
+        {
+          ...intent.payload,
+          boardId,
+          joinRequestId: binding,
+          commandId: intent.commandId,
+          issuedAt: intent.issuedAt,
+        },
+        (error, response) => {
+          if (
+            !isCurrent() ||
+            connection !== connectionGeneration ||
+            binding !== joinRequestId
+          ) {
+            resolve(boardCommandFailure('COMMAND_CANCELLED', 'cancelled'));
+            return;
+          }
+          if (!error && (authFailure(response) || admissionFailure(response))) {
+            resolve(boardCommandFailure('ACCESS_DENIED'));
+            return;
+          }
+          if (error || response?.commandId !== intent.commandId) {
+            requestSnapshot();
+            resolve(boardCommandFailure('COMMIT_UNKNOWN', 'unknown'));
+            return;
+          }
+          observeBoardServerTime(response.serverTime);
+          const outcome = response.ok
+            ? { ...response, status: response.status || 'applied' }
+            : {
+                ...response,
+                ok: false,
+                status: 'rejected',
+                code: response.code || response.message,
+              };
+          if (
+            outcome.needsSync ||
+            outcome.stream?.revision > stream.cursor?.revision ||
+            outcome.code === 'PRESENTATION_HAND_STALE'
+          )
+            requestSnapshot();
+          if (!outcome.ok) report(boardCommandError(outcome));
+          resolve(outcome);
+        },
+      );
+    });
+  }
+  async function setPresentationHand(raised) {
+    if (handPending.value) return;
+    handPending.value = true;
+    try {
+      return await socialCommand('presentation:hand:set', {
+        raised,
+        expectedHandRevision: state.presentationHands.ownHand?.revision || null,
+      });
+    } finally {
+      handPending.value = false;
+    }
+  }
+  async function lowerPresentationHand(entry) {
+    if (!canPresent.value || handPending.value) return;
+    handPending.value = true;
+    try {
+      return await socialCommand('presentation:hand:lower', {
+        userId: entry.userId,
+        expectedHandRevision: entry.revision,
+      });
+    } finally {
+      handPending.value = false;
+    }
+  }
+  async function sendPresentationReaction(emoji) {
+    if (
+      !REACTION_KEYS.includes(emoji) ||
+      reactionPending.value ||
+      boardTime() < reactionUntil.value
+    )
+      return;
+    reactionPending.value = true;
+    try {
+      const outcome = await socialCommand('presentation:reaction', {
+        expectedTargetGeneration: state.presentation.targetGeneration,
+        emoji,
+      });
+      if (boardCommandApplied(outcome))
+        reactionUntil.value = Math.max(reactionUntil.value, boardTime() + 8000);
+      else if (Number.isFinite(outcome?.retryAfterMs))
+        reactionUntil.value = Math.max(
+          reactionUntil.value,
+          boardTime() + outcome.retryAfterMs,
+        );
+      return outcome;
+    } finally {
+      reactionPending.value = false;
+    }
+  }
   function connect() {
     if (socket || !isCurrent()) return;
     socket = io({
@@ -948,6 +1301,32 @@ export function useBoard(boardId) {
         frame.epoch !== stream.cursor.epoch
       )
         return;
+      if (frame.event === 'event:presentation:reaction') {
+        const value = frame.payload,
+          now = boardTime();
+        if (
+          !ready.value ||
+          !validReaction(value, state.presentation, now) ||
+          seenReactions.has(value.eventId) ||
+          document.hidden
+        )
+          return;
+        for (const [id, expiry] of seenReactions)
+          if (expiry <= now) seenReactions.delete(id);
+        if (seenReactions.size >= 64) return;
+        seenReactions.set(value.eventId, value.expiresAt);
+        if (value.actorId === actorId)
+          reactionUntil.value = Math.max(
+            reactionUntil.value,
+            value.createdAt + 8000,
+          );
+        reactions.value = [
+          ...reactions.value.filter((entry) => entry.expiresAt > now),
+          { ...value },
+        ].slice(-8);
+        clearTimeout(reactionCleanup);
+        pruneReactions();
+      }
       if (frame.event === 'event:card:grab') {
         releaseGrabbed(frame.payload);
         grabbed.add(frame.payload);
@@ -1036,6 +1415,7 @@ export function useBoard(boardId) {
       return false;
     editConnection = connectionGeneration;
     editBinding = joinRequestId;
+    editPaused.value = false;
     activeEdit.value = {
       ...response.edit,
       text:
@@ -1046,7 +1426,8 @@ export function useBoard(boardId) {
   }
   async function saveEdit() {
     const edit = activeEdit.value;
-    if (!edit || busy.value || savingEdit.value) return false;
+    if (!edit || !editUsable.value || busy.value || savingEdit.value)
+      return false;
     const invalid = validateText(edit.text, {
       field: 'text',
       max: INPUT_LIMITS.cardText,
@@ -1075,54 +1456,66 @@ export function useBoard(boardId) {
     }
   }
   watch(
-    () =>
-      activeEdit.value &&
-      (!ready.value ||
-        !state.edits.some((edit) => edit.editId === activeEdit.value.editId) ||
-        !can(
-          'card:edit',
-          state.cards.find((card) => card.id === activeEdit.value.cardId),
-        )),
+    () => [state.board.phase, activeEdit.value?.editId],
+    () => {
+      if (activeEdit.value && state.board.phase === 'discussion')
+        editPaused.value = true;
+    },
+    { flush: 'sync' },
+  );
+  watch(
+    () => activeEdit.value && !editUsable.value,
     (lost) => {
-      if (lost) {
-        cancelEdit();
-        if (!savingEdit.value) notify(t('app.editInterrupted'), true);
-      }
+      if (!lost || editPaused.value) return;
+      cancelEdit();
+      if (!savingEdit.value) notify(t('app.editInterrupted'), true);
     },
   );
   watch(
-    () => activeEdit.value?.editId,
+    () => (editUsable.value ? activeEdit.value?.editId : null),
     (id, _, onCleanup) => {
       if (!id) return;
+      const connection = connectionGeneration,
+        binding = joinRequestId;
       let waiting = false;
       const heartbeat = setInterval(() => {
         const edit = activeEdit.value;
-        if (!edit || waiting || !ready.value || !socket?.connected) return;
+        if (!editUsable.value || edit?.editId !== id || waiting) return;
         waiting = true;
-        socket
-          .timeout(5000)
-          .emit(
-            'card:edit:heartbeat',
-            { boardId, joinRequestId, cardId: edit.cardId, editId: id },
-            (error, response) => {
-              waiting = false;
-              if (activeEdit.value?.editId !== id) return;
-              if (error) {
-                requestSnapshot();
-                return;
-              }
-              if (authFailure(response)) return;
-              if (admissionFailure(response)) return;
-              if (response?.code === 'RATE_LIMITED') {
-                report(new Error('RATE_LIMITED'));
-                return;
-              }
-              if (!response?.ok) {
-                cancelEdit();
-                notify(t('app.editInterrupted'), true);
-              }
-            },
-          );
+        socket.timeout(5000).emit(
+          'card:edit:heartbeat',
+          {
+            boardId,
+            joinRequestId: binding,
+            cardId: edit.cardId,
+            editId: id,
+          },
+          (error, response) => {
+            waiting = false;
+            if (
+              !isCurrent() ||
+              connection !== connectionGeneration ||
+              binding !== joinRequestId ||
+              activeEdit.value?.editId !== id
+            )
+              return;
+            if (!error && (authFailure(response) || admissionFailure(response)))
+              return;
+            if (!editUsable.value) return;
+            if (error) {
+              requestSnapshot();
+              return;
+            }
+            if (response?.code === 'RATE_LIMITED') {
+              report(new Error('RATE_LIMITED'));
+              return;
+            }
+            if (!response?.ok) {
+              cancelEdit();
+              notify(t('app.editInterrupted'), true);
+            }
+          },
+        );
       }, 10000);
       onCleanup(() => clearInterval(heartbeat));
     },
@@ -1214,6 +1607,7 @@ export function useBoard(boardId) {
     clearSnapshot(false);
     clearInterval(polling);
     clearGrabbed();
+    clearReactions();
     if (
       typeof document !== 'undefined' &&
       typeof document.removeEventListener === 'function'
@@ -1229,11 +1623,27 @@ export function useBoard(boardId) {
     status,
     ready,
     busy,
+    commentOnlyBusy: readonly(commentOnlyBusy),
     failure,
     readFailure,
     grabbed,
     activeEdit,
     savingEdit,
+    editUsable,
+    editPaused,
+    canPresent,
+    startPresentation,
+    stopPresentation,
+    presentationStopping,
+    presentationSwitching,
+    switchPresentation,
+    handPending,
+    reactionPending,
+    reactionUntil,
+    reactions,
+    setPresentationHand,
+    lowerPresentationHand,
+    sendPresentationReaction,
     isCardLocked,
     beginEdit,
     saveEdit,

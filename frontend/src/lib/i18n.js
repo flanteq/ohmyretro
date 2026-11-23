@@ -9,6 +9,44 @@ export const locale = ref(
 );
 const extra = {
   ru: {
+    presentation: {
+      content: 'Текст, стопка и комментарии',
+      newComments: 'Новые комментарии',
+      cards: 'Презентация',
+      search: 'Найти по тексту',
+      searchHint: 'Карточка или идея в стопке',
+      showing: 'Показывается',
+      shown: 'Показывали',
+      stack: 'Стопка',
+      childMatch: 'Совпадение в дочерней карточке',
+      noMatches: 'Ничего не найдено',
+      wantSpeak: 'Просят слово',
+      others: 'Остальные',
+      noHands: 'Пока никто не просит слово',
+      lowerHand: 'Опустить руку',
+      handUp: 'Попросить слово',
+      handDown: 'Опустить руку',
+      reactions: 'Реакции',
+      effects: 'Эффекты реакций',
+      hideEffects: 'Скрыть эффекты реакций',
+      showEffects: 'Показать эффекты реакций',
+      reaction: {
+        like: 'Нравится',
+        dislike: 'Не нравится',
+        heart: 'Поддерживаю',
+        angry: 'Злюсь',
+        celebrate: 'Празднуем',
+        clap: 'Аплодисменты',
+        think: 'Есть над чем подумать',
+      },
+      start: 'Презентация',
+      stop: 'Завершить показ',
+      heading: 'Режим презентации',
+      waitingLeader: 'Ждём восстановления связи с ведущим.',
+      waitingTarget: 'Синхронизируем карточку…',
+      editPaused:
+        'Редактирование приостановлено. Введённый текст остаётся здесь до закрытия редактора или страницы.',
+    },
     identity: {
       reflectSpace: 'МЕСТО ДЛЯ РАЗМЫШЛЕНИЙ',
       reflectTogether: 'ДУМАЕМ. ОБСУЖДАЕМ. ДЕЙСТВУЕМ.',
@@ -185,8 +223,6 @@ const extra = {
     leaveWarning: 'Текст ещё не отправлен. Покинуть страницу?',
     showGroup: 'Показать группу',
     hideGroup: 'Свернуть группу',
-    moveHint:
-      'Перетаскивайте карточки между колонками или выберите действие в меню.',
     copiedFail: 'Не удалось скопировать ссылку',
     networkError: 'Сервер недоступен. Попробуйте ещё раз.',
     roleFailed: 'Не удалось изменить роль',
@@ -205,6 +241,44 @@ const extra = {
     account: 'Аккаунт',
   },
   en: {
+    presentation: {
+      content: 'Text, stack and comments',
+      newComments: 'New comments',
+      cards: 'Presentation',
+      search: 'Search text',
+      searchHint: 'Card or idea in a stack',
+      showing: 'Presenting',
+      shown: 'Previously shown',
+      stack: 'Stack',
+      childMatch: 'Match in a child card',
+      noMatches: 'No matches',
+      wantSpeak: 'Want to speak',
+      others: 'Others',
+      noHands: 'No hands raised yet',
+      lowerHand: 'Lower hand',
+      handUp: 'Ask to speak',
+      handDown: 'Lower hand',
+      reactions: 'Reactions',
+      effects: 'Reaction effects',
+      hideEffects: 'Hide reaction effects',
+      showEffects: 'Show reaction effects',
+      reaction: {
+        like: 'Like',
+        dislike: 'Dislike',
+        heart: 'Support',
+        angry: 'Angry',
+        celebrate: 'Celebrate',
+        clap: 'Applause',
+        think: 'Thinking',
+      },
+      start: 'Present',
+      stop: 'End presentation',
+      heading: 'Presentation mode',
+      waitingLeader: 'Waiting for the facilitator to reconnect.',
+      waitingTarget: 'Synchronizing the card…',
+      editPaused:
+        'Editing is paused. Your input stays here until you close the editor or leave this page.',
+    },
     identity: {
       reflectSpace: 'A LITTLE SPACE TO REFLECT',
       reflectTogether: 'REFLECT. CONNECT. MOVE FORWARD.',
@@ -381,7 +455,6 @@ const extra = {
     leaveWarning: 'Your text has not been sent. Leave this page?',
     showGroup: 'Show group',
     hideGroup: 'Collapse group',
-    moveHint: 'Drag cards between columns or use the card menu.',
     copiedFail: 'Could not copy link',
     networkError: 'The server is unavailable. Please try again.',
     roleFailed: 'Could not change role',
@@ -402,6 +475,17 @@ const extra = {
 };
 const clientErrors = {
   ru: {
+    PRESENTATION_FORBIDDEN: 'Нет прав на управление показом.',
+    PRESENTATION_ALREADY_ACTIVE: 'Уже идёт показ. Сначала завершите его.',
+    PRESENTATION_HAND_STALE:
+      'Состояние руки изменилось. Повторите действие после синхронизации.',
+    PRESENTATION_HAND_FORBIDDEN: 'Это действие с рукой недоступно.',
+    PRESENTATION_STALE:
+      'Состояние показа изменилось. Дождитесь синхронизации и повторите действие.',
+    PRESENTATION_TARGET_INVALID:
+      'Эту карточку нельзя показать. Выберите отдельную карточку или родителя стопки.',
+    PRESENTATION_TARGET_LOCKED:
+      'Карточка участвует в показе. Сначала завершите показ.',
     EXPORT_FORBIDDEN: 'Экспорт доступен только участникам этой ретроспективы.',
     EXPORT_NOT_CLOSED: 'Завершите ретроспективу перед экспортом отчёта.',
     EXPORT_STATE_CHANGED:
@@ -453,6 +537,18 @@ const clientErrors = {
     PROTOCOL_MISMATCH: 'Версия соединения изменилась. Обновите страницу.',
   },
   en: {
+    PRESENTATION_FORBIDDEN: 'You cannot control the presentation.',
+    PRESENTATION_ALREADY_ACTIVE:
+      'A presentation is already active. End it first.',
+    PRESENTATION_HAND_STALE:
+      'The hand has changed. Try again after synchronization.',
+    PRESENTATION_HAND_FORBIDDEN: 'This hand action is not available.',
+    PRESENTATION_STALE:
+      'The presentation changed. Wait for synchronization and try again.',
+    PRESENTATION_TARGET_INVALID:
+      'This card cannot be presented. Select a standalone card or a stack parent.',
+    PRESENTATION_TARGET_LOCKED:
+      'This card is being presented. End the presentation first.',
     EXPORT_FORBIDDEN:
       'Export is only available to participants of this retrospective.',
     EXPORT_NOT_CLOSED: 'Finish the retrospective before exporting its report.',

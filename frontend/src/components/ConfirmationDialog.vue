@@ -8,6 +8,7 @@ onBeforeUnmount(() => dismissConfirmation());
 <template>
   <Modal
     v-if="confirmation"
+    :key="confirmation.instanceKey"
     :title="confirmation.title"
     class="confirmation-dialog"
     @close="dismissConfirmation()"

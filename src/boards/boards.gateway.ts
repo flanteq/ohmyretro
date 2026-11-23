@@ -80,6 +80,19 @@ import {
 import { CommandReceiptsRepository } from './command-receipts.repository';
 import { CardEditLocks } from './card-edit-locks';
 import { BoardCoordinator } from './board-coordinator';
+import {
+  BOARD_PROTOCOL,
+  type LostPresentationLeader,
+  type PresentationPlan,
+  type PresentationStart,
+  type PresentationStop,
+  type PresentationSwitch,
+  type PresentationHandSet,
+  type PresentationHandLower,
+  type PresentationHandPlan,
+  type PresentationReaction,
+  type PresentationReactionPlan,
+} from './board-presentation';
 import { BoardTransaction } from './board-transaction';
 import {
   BoardCapacity,
@@ -93,6 +106,7 @@ export type BoardBinding = {
   joinRequestId: string;
   generation?: number;
   admissionId?: string;
+  boardProtocol?: typeof BOARD_PROTOCOL;
 };
 export type BoardSocketData = {
   user?: AuthUserExtended & { exp?: number };
@@ -116,6 +130,7 @@ type MutationInput = {
 } & Partial<CommandInput>;
 export type BoardRequest = BoardBinding & { requestId: string };
 export type BoardJoinRequest = BoardRequest & {
+  boardProtocol: typeof BOARD_PROTOCOL;
   admissionId: string;
   admissionMode: 'enter' | 'resume';
 };
@@ -236,12 +251,24 @@ export class BoardsGateway {
   private shuttingDown = false;
   private readonly snapshotReads: BoardSnapshotReadBudget;
   private readonly snapshotCache: BoardSnapshotCache;
+  private readonly presentationChecks = new Set<string>();
+  private readonly presentationLosses = new Map<
+    string,
+    { leaders: LostPresentationLeader[] }
+  >();
+  private readonly presentationPlans = new WeakMap<
+    BoardRow,
+    PresentationPlan
+  >();
 
   onModuleDestroy() {
     this.shuttingDown = true;
     this.snapshotReads.close();
     this.snapshotCache.close();
     this.cardEdits.destroy();
+    this.coordinator.presentation.destroy();
+    this.presentationLosses.clear();
+    this.presentationChecks.clear();
     for (const present of this.boardClients.values())
       if (present.disconnectTimer) clearTimeout(present.disconnectTimer);
     this.boardClients.clear();
@@ -271,7 +298,12 @@ export class BoardsGateway {
     } catch (invalid) {
       // Only previously accepted legacy inputs need this extra lookup. The
       // transaction repeats the authoritative lookup after the original barrier.
-      if (!durable || event === 'card:edit:start') throw invalid;
+      if (
+        !durable ||
+        event === 'card:edit:start' ||
+        event.startsWith('presentation:')
+      )
+        throw invalid;
       const receipt = await this.sessions.read(client.data.user!, (db) =>
         this.receipts.lookup(
           db,
@@ -374,11 +406,23 @@ export class BoardsGateway {
     coordinator.setDeletedHandler((boardId) => this.teardownBoard(boardId));
     coordinator.setReconciler((context) => this.reconcile(context));
     this.cardEdits = coordinator.edits;
-    coordinator.setStreamPublisher((socketId, event, payload) => {
+    coordinator.setStreamPublisher((socketId, event, payload, volatile) => {
       const client = this.sockets.get(socketId);
       if (!client) throw new Error('AUTH_UNAUTHORIZED');
       this.assertCurrentAuth(client);
-      client.emit(event, payload);
+      if (volatile) {
+        const binding = client.data.boardBinding;
+        const cursor = coordinator.cursor(socketId);
+        if (
+          !binding ||
+          !cursor ||
+          binding.boardId !== cursor.boardId ||
+          binding.joinRequestId !== cursor.joinRequestId
+        )
+          return;
+        this.assertBinding(client, binding.boardId, binding);
+        client.volatile.emit(event, payload);
+      } else client.emit(event, payload);
     });
   }
 
@@ -673,6 +717,8 @@ export class BoardsGateway {
     )
       throw new Error('BOARD_CONNECTION_REPLACED');
     const binding = client.data.boardBinding;
+    if (binding && binding.boardProtocol !== BOARD_PROTOCOL)
+      throw new Error('PROTOCOL_MISMATCH');
     if (
       !binding &&
       client.data.closedBinding?.boardId === boardId &&
@@ -807,7 +853,7 @@ export class BoardsGateway {
     this.uncertainAdmissions.delete(key);
   }
 
-  private async reconcile(context: BoardTransaction) {
+  private async reconcile(context: BoardTransaction, presentation = true) {
     const boardId = context.board.id;
     const latest = String(context.board.commit_revision);
     const previous = this.coordinator.marker(boardId);
@@ -845,6 +891,246 @@ export class BoardsGateway {
       }
     }
     this.coordinator.remember(boardId, latest);
+    if (presentation) await this.reconcilePresentation(context);
+  }
+
+  private applyPresentation(plan: PresentationPlan) {
+    if (plan.replayed) return;
+    const state = this.coordinator.presentation.commit(plan);
+    if (plan.changed)
+      this.coordinator.emit(plan.boardId, 'state:presentation', state);
+  }
+
+  private stagePresentation(
+    context: BoardTransaction,
+    plan: PresentationPlan,
+    guard?: () => boolean,
+  ) {
+    this.presentationPlans.set(context.board, plan);
+    this.boardsRepo.afterCommit(
+      context.client,
+      `presentation:${context.board.id}`,
+      () => {
+        if (guard && !guard()) {
+          this.queuePresentationCheck(context.board.id);
+          return;
+        }
+        this.applyPresentation(plan);
+      },
+      () => {
+        this.coordinator.dirty(context.board.id);
+        this.queuePresentationCheck(context.board.id);
+      },
+    );
+  }
+
+  private presentationCandidates(boardId: string) {
+    const candidates: QualificationCandidate[] = [];
+    for (const socket of this.sockets.values()) {
+      const binding = socket.data.boardBinding,
+        user = socket.data.user;
+      if (!binding || binding.boardId !== boardId || !user?.session) continue;
+      const candidate = {
+        socket,
+        binding,
+        user: Object.freeze({ ...user }),
+        sessionGeneration: user.session.generation,
+      };
+      if (this.qualificationCandidateCurrent(candidate, boardId))
+        candidates.push(candidate);
+    }
+    return candidates;
+  }
+
+  private async presentationEligible(
+    context: BoardTransaction,
+    principals: readonly LostPresentationLeader[],
+  ) {
+    if (!principals.length)
+      return { roles: new Set<string>(), live: new Set<string>() };
+    const { rows } = await context.client.query<{
+      id: string;
+      user_id: string;
+      live: boolean;
+    }>(
+      `SELECT p.session_id AS id,p.user_id,COALESCE(s.revoked_at IS NULL AND s.expires_at>clock_timestamp(),false) AS live
+       FROM unnest($2::uuid[],$3::text[]) p(user_id,session_id)
+       JOIN board_members m ON m.user_id=p.user_id AND m.board_id=$1
+       LEFT JOIN auth_sessions s ON s.id=p.session_id AND s.user_id=p.user_id
+       WHERE m.role IN ('owner','moderator')`,
+      [
+        context.board.id,
+        principals.map((principal) => principal.userId),
+        principals.map((principal) => principal.authSessionId),
+      ],
+    );
+    return {
+      roles: new Set(rows.map((row) => `${row.user_id}:${row.id}`)),
+      live: new Set(
+        rows.filter((row) => row.live).map((row) => `${row.user_id}:${row.id}`),
+      ),
+    };
+  }
+
+  private async reconcilePresentation(context: BoardTransaction) {
+    const boardId = context.board.id,
+      presentation = this.coordinator.presentation;
+    const state = presentation.read(boardId);
+    if (!state.sessionId) return;
+    const loss = this.presentationLosses.get(boardId);
+    const candidates = this.presentationCandidates(boardId);
+    const live = candidates.map((candidate) => ({
+      userId: candidate.user.sub,
+      authSessionId: candidate.user.session!.id,
+      expiresAt: candidate.user.session!.expiresAt,
+    }));
+    const lost = [
+      ...presentation.lostLeaders(boardId),
+      ...(loss?.leaders ?? []),
+    ];
+    const eligible = await this.presentationEligible(context, [
+      ...live,
+      ...lost,
+    ]);
+    const leaders = candidates.filter(
+      (candidate) =>
+        eligible.live.has(
+          `${candidate.user.sub}:${candidate.user.session!.id}`,
+        ) && this.qualificationCandidateCurrent(candidate, boardId),
+    );
+    const currentLost = lost.filter(
+      (leader) =>
+        eligible.live.has(`${leader.userId}:${leader.authSessionId}`) &&
+        leader.expiresAt > Date.now(),
+    );
+    const invalidLost = presentation
+      .lostLeaders(boardId)
+      .some(
+        (leader) =>
+          !eligible.live.has(`${leader.userId}:${leader.authSessionId}`) ||
+          leader.expiresAt <= Date.now(),
+      );
+    const terminalLeader = (loss?.leaders ?? []).some(
+      (leader) =>
+        leader.terminal &&
+        eligible.roles.has(`${leader.userId}:${leader.authSessionId}`),
+    );
+    let plan: PresentationPlan | null = null;
+    if (context.board.phase !== 'discussion')
+      plan = presentation.prepareSystemStop(boardId);
+    else if (
+      state.leaderLostDeadline !== null &&
+      state.leaderLostDeadline <= Date.now()
+    )
+      plan = presentation.prepareSystemStop(boardId);
+    else if (leaders.length) plan = presentation.prepareLeaderRestore(boardId);
+    else if (terminalLeader || invalidLost || !currentLost.length)
+      plan = presentation.prepareSystemStop(boardId);
+    else if (state.leaderLostDeadline === null)
+      plan = presentation.prepareLeaderLoss(boardId, currentLost);
+    if (plan)
+      this.stagePresentation(
+        context,
+        plan,
+        leaders.length &&
+          plan.state.sessionId !== null &&
+          plan.state.leaderLostDeadline === null
+          ? () =>
+              leaders.some((candidate) =>
+                this.qualificationCandidateCurrent(candidate, boardId),
+              )
+          : undefined,
+      );
+    this.boardsRepo.afterCommit(
+      context.client,
+      `presentation-loss:${boardId}`,
+      () => {
+        if (this.presentationLosses.get(boardId) === loss)
+          this.presentationLosses.delete(boardId);
+      },
+      () => this.coordinator.dirty(boardId),
+    );
+  }
+
+  private queuePresentationCheck(boardId: string) {
+    if (
+      this.shuttingDown ||
+      !this.coordinator.presentation.read(boardId).sessionId ||
+      this.presentationChecks.has(boardId)
+    )
+      return;
+    this.presentationChecks.add(boardId);
+    const loss = this.presentationLosses.get(boardId);
+    void this.coordinator
+      .run(boardId, async () => {
+        if (!this.coordinator.presentation.read(boardId).sessionId) return;
+        try {
+          await this.boardsRepo.withBoardTransaction(boardId, (context) =>
+            this.reconcilePresentation(context),
+          );
+        } catch (error) {
+          if ((error as Error).message === 'BOARD_NOT_FOUND')
+            this.coordinator.deleted(boardId);
+          else this.coordinator.dirty(boardId);
+        }
+      })
+      .finally(() => {
+        this.presentationChecks.delete(boardId);
+        if (
+          this.presentationLosses.has(boardId) &&
+          this.presentationLosses.get(boardId) !== loss
+        )
+          this.queuePresentationCheck(boardId);
+      });
+  }
+
+  private recordPresentationLoss(
+    boardId: string,
+    user: AuthUserExtended | undefined,
+    immediate: boolean,
+  ) {
+    if (!this.coordinator.presentation.read(boardId).sessionId) return;
+    const previous = this.presentationLosses.get(boardId);
+    const leaders = [...(previous?.leaders ?? [])];
+    if (user?.session) {
+      const index = leaders.findIndex(
+        (leader) =>
+          leader.userId === user.sub &&
+          leader.authSessionId === user.session!.id,
+      );
+      if (index >= 0)
+        leaders[index] = {
+          ...leaders[index],
+          terminal: immediate || leaders[index].terminal,
+        };
+      else
+        leaders.push({
+          userId: user.sub,
+          authSessionId: user.session.id,
+          expiresAt: user.session.expiresAt,
+          lostAt: Date.now(),
+          terminal: immediate,
+        });
+    }
+    this.presentationLosses.set(boardId, { leaders });
+    this.queuePresentationCheck(boardId);
+  }
+
+  private async assertPresentationUnlocked(
+    context: BoardTransaction,
+    ids: string[],
+  ) {
+    const state =
+      this.presentationPlans.get(context.board)?.state ??
+      this.coordinator.presentation.read(context.board.id);
+    if (!state.targetCardId || context.board.phase !== 'discussion') return;
+    const protectedIds = await this.cardsService.getCardFamilyIds(
+      context.board.id,
+      state.targetCardId,
+      context.client,
+    );
+    if (ids.some((id) => protectedIds.includes(id.toLowerCase())))
+      throw new Error('PRESENTATION_TARGET_LOCKED');
   }
 
   private qualificationCandidateCurrent(
@@ -1280,6 +1566,12 @@ export class BoardsGateway {
     if (!present || present.sockets.size) return;
     if (present.disconnectTimer) clearTimeout(present.disconnectTimer);
     this.boardClients.delete(key);
+    const hand = this.coordinator.presentation.removeHand(
+      present.boardId,
+      present.id,
+    );
+    if (hand)
+      this.coordinator.emit(present.boardId, 'state:presentation:hand', hand);
     this.coordinator.emit(present.boardId, 'event:client:left', {
       id: present.id,
     });
@@ -1296,6 +1588,23 @@ export class BoardsGateway {
     session: string,
     reason: 'logout' | 'expired' | 'revoked' = 'logout',
   ) {
+    for (const boardId of this.coordinator.presentation.activeBoards())
+      if (
+        this.coordinator.presentation
+          .lostLeaders(boardId)
+          .some((leader) => leader.authSessionId === session)
+      ) {
+        const previous = this.presentationLosses.get(boardId);
+        const leaders = [
+          ...(previous?.leaders ?? []),
+          ...this.coordinator.presentation
+            .lostLeaders(boardId)
+            .filter((leader) => leader.authSessionId === session)
+            .map((leader) => ({ ...leader, terminal: true })),
+        ];
+        this.presentationLosses.set(boardId, { leaders });
+        this.queuePresentationCheck(boardId);
+      }
     const sockets = [...this.sockets.values()].filter(
       (socket) =>
         socket.data.user?.sub === userId && socket.data.authSession === session,
@@ -1533,6 +1842,7 @@ export class BoardsGateway {
   }
 
   private teardownBoard(boardId: string) {
+    this.presentationLosses.delete(boardId);
     this.snapshotCache.delete(boardId);
     for (const client of this.sockets.values())
       if (client.data.boardBinding?.boardId === boardId) {
@@ -1557,6 +1867,8 @@ export class BoardsGateway {
   private detach(client: BoardSocket, grace = false) {
     const binding = client.data.boardBinding;
     client.data.boardBinding = undefined;
+    if (binding)
+      this.recordPresentationLoss(binding.boardId, client.data.user, !grace);
     for (const boardId of this.capacity.detach(client.id, grace))
       this.queueEmptyStop(boardId);
     this.coordinator.unsubscribe(client.id);
@@ -1787,6 +2099,8 @@ export class BoardsGateway {
         };
         assertGeneration();
         this.assertRequest(data);
+        if (data.boardProtocol !== BOARD_PROTOCOL)
+          throw new Error('PROTOCOL_MISMATCH');
         // A socket has one board binding. Detach does not affect any other tab.
         this.detach(client);
         return this.coordinator.run(data.boardId, async () => {
@@ -1850,7 +2164,7 @@ export class BoardsGateway {
                     generation,
                   });
                   this.reservePromotion(client, key);
-                  await this.reconcile(context);
+                  await this.reconcile(context, false);
                   state = await this.snapshot(
                     data.boardId,
                     client,
@@ -1997,8 +2311,17 @@ export class BoardsGateway {
               joinRequestId: data.joinRequestId,
               generation,
               admissionId: data.admissionId,
+              boardProtocol: BOARD_PROTOCOL,
             };
             this.promoteSocket(client);
+            await this.withUserBoardTransaction(
+              data.boardId,
+              user,
+              (context) => this.reconcilePresentation(context),
+              client,
+            );
+            this.assertReadPrincipal(client, user);
+            this.assertBinding(client, data.boardId, data);
             this.rememberAvatarHead(data.boardId, state.users);
             const cursor = this.coordinator.subscribe(
               client.id,
@@ -2011,6 +2334,12 @@ export class BoardsGateway {
               projectSnapshot({
                 ...state,
                 ...cursor,
+                boardProtocol: BOARD_PROTOCOL,
+                presentation: this.coordinator.presentation.read(data.boardId),
+                presentationHands: this.coordinator.presentation.readHands(
+                  data.boardId,
+                  user.sub,
+                ),
                 requestId: data.requestId,
                 serverTime: Date.now(),
                 ownEdit: this.cardEdits.own(data.boardId, client.id),
@@ -2028,6 +2357,7 @@ export class BoardsGateway {
               ok: true as const,
               ...cursor,
               admissionId: data.admissionId,
+              boardProtocol: BOARD_PROTOCOL,
               requestId: data.requestId,
               serverTime: Date.now(),
             };
@@ -2222,6 +2552,12 @@ export class BoardsGateway {
               projectSnapshot({
                 ...state,
                 ...cursor,
+                boardProtocol: BOARD_PROTOCOL,
+                presentation: this.coordinator.presentation.read(data.boardId),
+                presentationHands: this.coordinator.presentation.readHands(
+                  data.boardId,
+                  user.sub,
+                ),
                 requestId: data.requestId,
                 serverTime: Date.now(),
                 ownEdit: this.cardEdits.own(data.boardId, client.id),
@@ -2349,6 +2685,376 @@ export class BoardsGateway {
     }
   }
 
+  @SubscribeMessage('presentation:start')
+  @BoardMessage('presentation:start')
+  handlePresentationStart(
+    @MessageBody() data: BoardBinding & PresentationStart,
+    @ConnectedSocket() client: BoardSocket,
+  ) {
+    return this.presentationCommand('presentation:start', data, client);
+  }
+
+  @SubscribeMessage('presentation:stop')
+  @BoardMessage('presentation:stop')
+  handlePresentationStop(
+    @MessageBody() data: BoardBinding & PresentationStop,
+    @ConnectedSocket() client: BoardSocket,
+  ) {
+    return this.presentationCommand('presentation:stop', data, client);
+  }
+
+  @SubscribeMessage('presentation:switch')
+  @BoardMessage('presentation:switch')
+  handlePresentationSwitch(
+    @MessageBody() data: BoardBinding & PresentationSwitch,
+    @ConnectedSocket() client: BoardSocket,
+  ) {
+    return this.presentationCommand('presentation:switch', data, client);
+  }
+
+  @SubscribeMessage('presentation:hand:set')
+  @BoardMessage('presentation:hand:set')
+  handlePresentationHandSet(
+    @MessageBody() data: BoardBinding & PresentationHandSet,
+    @ConnectedSocket() client: BoardSocket,
+  ) {
+    return this.presentationSocialCommand(
+      'presentation:hand:set',
+      data,
+      client,
+    );
+  }
+
+  @SubscribeMessage('presentation:hand:lower')
+  @BoardMessage('presentation:hand:lower')
+  handlePresentationHandLower(
+    @MessageBody() data: BoardBinding & PresentationHandLower,
+    @ConnectedSocket() client: BoardSocket,
+  ) {
+    return this.presentationSocialCommand(
+      'presentation:hand:lower',
+      data,
+      client,
+    );
+  }
+
+  @SubscribeMessage('presentation:reaction')
+  @BoardMessage('presentation:reaction')
+  handlePresentationReaction(
+    @MessageBody() data: BoardBinding & PresentationReaction,
+    @ConnectedSocket() client: BoardSocket,
+  ) {
+    return this.presentationSocialCommand(
+      'presentation:reaction',
+      data,
+      client,
+    );
+  }
+
+  private async presentationSocialCommand(
+    operation:
+      | 'presentation:hand:set'
+      | 'presentation:hand:lower'
+      | 'presentation:reaction',
+    data: BoardBinding &
+      (PresentationHandSet | PresentationHandLower | PresentationReaction),
+    client: BoardSocket,
+  ): Promise<CommandAck> {
+    const binding = client.data.boardBinding;
+    const presentation = this.coordinator.presentation;
+    const reaction = operation === 'presentation:reaction';
+    let release: (() => void) | undefined,
+      releaseReaction: (() => void) | undefined;
+    try {
+      this.assertBinding(client, data.boardId, data);
+      // Memo/fingerprint before new-intent budgets. Replays still run fresh SQL guards.
+      if (reaction)
+        releaseReaction = presentation.admitReaction(
+          data.boardId,
+          client.data.user!.sub,
+          data as PresentationReaction,
+        );
+      else
+        presentation.admitHand(
+          data.boardId,
+          client.data.user!.sub,
+          data as PresentationHandSet | PresentationHandLower,
+          operation,
+        );
+      this.rates.take('actor', client.data.user!.sub);
+      this.rates.take('board', data.boardId);
+      release = this.rates.admit(client.data.user!.sub, data.boardId);
+      const result = await this.coordinator.run(data.boardId, async () => {
+        const assertCaptured = () => {
+          this.assertBinding(client, data.boardId, data);
+          if (client.data.boardBinding !== binding)
+            throw new Error('BOARD_NOT_JOINED');
+        };
+        assertCaptured();
+        const user = client.data.user!;
+        // Repair confirmed SQL truth separately, even if this intent is rejected.
+        if (presentation.read(data.boardId).sessionId)
+          await this.withUserBoardTransaction(
+            data.boardId,
+            user,
+            (context) => this.reconcilePresentation(context),
+            client,
+          );
+        let handPlan: PresentationHandPlan | undefined,
+          reactionPlan: PresentationReactionPlan | undefined;
+        let installed = false,
+          applyError: unknown;
+        await this.withUserBoardTransaction(
+          data.boardId,
+          user,
+          async (context) => {
+            assertCaptured();
+            await this.reconcile(context);
+            const role = await this.boardsService.roleGet(
+              data.boardId,
+              user.sub,
+              context.client,
+              context.board,
+            );
+            if (!role) throw new Error('ACCESS_DENIED');
+            if (
+              operation === 'presentation:hand:lower' &&
+              role !== 'owner' &&
+              role !== 'moderator'
+            )
+              throw new Error('PRESENTATION_HAND_FORBIDDEN');
+            if (reaction)
+              reactionPlan = presentation.prepareReaction(
+                data.boardId,
+                user.sub,
+                data as PresentationReaction,
+              );
+            else
+              handPlan = presentation.prepareHand(
+                data.boardId,
+                user.sub,
+                data as PresentationHandSet | PresentationHandLower,
+                operation,
+              );
+            if (
+              !(reactionPlan?.replayed ?? handPlan!.replayed) &&
+              context.board.phase !== 'discussion'
+            )
+              throw new Error('ACTION_NOT_ALLOWED_IN_PHASE');
+            this.boardsRepo.afterCommit(
+              context.client,
+              `presentation-social:${data.boardId}`,
+              () => {
+                assertCaptured();
+                if (reactionPlan) {
+                  const signal = presentation.commitReaction(reactionPlan);
+                  if (signal)
+                    this.coordinator.signal(
+                      data.boardId,
+                      'event:presentation:reaction',
+                      signal,
+                      true,
+                    );
+                } else {
+                  const change = presentation.commitHand(handPlan!);
+                  if (change)
+                    this.coordinator.emit(
+                      data.boardId,
+                      'state:presentation:hand',
+                      change,
+                    );
+                }
+                installed = true;
+              },
+              (error) => {
+                applyError = error;
+                this.coordinator.dirty(data.boardId);
+                this.queuePresentationCheck(data.boardId);
+              },
+            );
+          },
+          client,
+        );
+        if (!installed)
+          throw applyError instanceof Error
+            ? applyError
+            : new Error('AUTH_UNAUTHORIZED');
+        const replayed = reactionPlan?.replayed ?? handPlan!.replayed;
+        const changed = reactionPlan ? true : handPlan!.changed;
+        return {
+          ok: true as const,
+          status: changed ? ('applied' as const) : ('noop' as const),
+          commandId: data.commandId,
+          replayed,
+          result: { refs: { boardId: data.boardId } },
+          stream: this.coordinator.cursor(client.id),
+          needsSync: replayed || this.coordinator.hasDirty(data.boardId),
+        };
+      });
+      return {
+        ...result,
+        stream:
+          client.data.boardBinding === binding
+            ? this.coordinator.cursor(client.id)
+            : null,
+        needsSync: result.needsSync || this.coordinator.hasDirty(data.boardId),
+      };
+    } catch (error) {
+      return commandError(error, data?.commandId);
+    } finally {
+      release?.();
+      releaseReaction?.();
+    }
+  }
+
+  private async presentationCommand(
+    operation:
+      | 'presentation:start'
+      | 'presentation:stop'
+      | 'presentation:switch',
+    data: BoardBinding &
+      (PresentationStart | PresentationStop | PresentationSwitch),
+    client: BoardSocket,
+  ): Promise<CommandAck> {
+    const binding = client.data.boardBinding;
+    let release: (() => void) | undefined;
+    try {
+      this.assertBinding(client, data.boardId, data);
+      this.rates.take('durable', `${client.data.user!.sub}:${data.boardId}`);
+      this.rates.take('actor', client.data.user!.sub);
+      this.rates.take('board', data.boardId);
+      release = this.rates.admit(client.data.user!.sub, data.boardId);
+      const result = await this.coordinator.run(data.boardId, async () => {
+        this.assertBinding(client, data.boardId, data);
+        if (client.data.boardBinding !== binding)
+          throw new Error('BOARD_NOT_JOINED');
+        const user = client.data.user!;
+        // Repair an earlier ambiguous phase/role commit independently of whether
+        // this new intent is accepted. This read does not mutate persisted data.
+        if (this.coordinator.presentation.read(data.boardId).sessionId)
+          await this.withUserBoardTransaction(
+            data.boardId,
+            user,
+            (context) => this.reconcilePresentation(context),
+            client,
+          );
+        let prepared: PresentationPlan | undefined,
+          installed = false,
+          applyError: unknown;
+        await this.withUserBoardTransaction(
+          data.boardId,
+          user,
+          async (context) => {
+            this.assertBinding(client, data.boardId, data);
+            if (client.data.boardBinding !== binding)
+              throw new Error('BOARD_NOT_JOINED');
+            await this.reconcile(context);
+            const role = await this.boardsService.roleGet(
+              data.boardId,
+              user.sub,
+              context.client,
+              context.board,
+            );
+            if (!role) throw new Error('ACCESS_DENIED');
+            if (role !== 'owner' && role !== 'moderator')
+              throw new Error('PRESENTATION_FORBIDDEN');
+            if (
+              operation === 'presentation:start' ||
+              operation === 'presentation:switch'
+            ) {
+              const input = data as BoardBinding &
+                PresentationStart &
+                PresentationSwitch;
+              prepared =
+                operation === 'presentation:start'
+                  ? this.coordinator.presentation.prepareStart(
+                      data.boardId,
+                      user.sub,
+                      input,
+                    )
+                  : this.coordinator.presentation.prepareSwitch(
+                      data.boardId,
+                      user.sub,
+                      input,
+                    );
+              if (!prepared.replayed) {
+                if (context.board.phase !== 'discussion')
+                  throw new Error('ACTION_NOT_ALLOWED_IN_PHASE');
+                const card = await this.cardsService.getCardById(
+                  data.boardId,
+                  input.targetCardId,
+                  context.client,
+                );
+                if (card.parent) throw new Error('PRESENTATION_TARGET_INVALID');
+                await this.assertFamilyUnlocked(
+                  data.boardId,
+                  [card.id],
+                  context,
+                );
+              }
+            } else
+              prepared = this.coordinator.presentation.prepareStop(
+                data.boardId,
+                user.sub,
+                data as BoardBinding & PresentationStop,
+              );
+            const plan = prepared;
+            this.boardsRepo.afterCommit(
+              context.client,
+              `presentation:${data.boardId}`,
+              () => {
+                this.assertBinding(client, data.boardId, data);
+                if (client.data.boardBinding !== binding)
+                  throw new Error('BOARD_NOT_JOINED');
+                this.applyPresentation(plan);
+                installed = true;
+              },
+              (error) => {
+                applyError = error;
+                this.coordinator.dirty(data.boardId);
+                this.queuePresentationCheck(data.boardId);
+              },
+            );
+          },
+          client,
+        );
+        if (!prepared || !installed)
+          throw applyError instanceof Error
+            ? applyError
+            : new Error('AUTH_UNAUTHORIZED');
+        return {
+          ok: true as const,
+          status: prepared.changed ? ('applied' as const) : ('noop' as const),
+          commandId: data.commandId,
+          replayed: prepared.replayed,
+          result: {
+            refs: {
+              boardId: data.boardId,
+              ...(prepared.targetCardId
+                ? { cardId: prepared.targetCardId }
+                : {}),
+            },
+          },
+          stream: this.coordinator.cursor(client.id),
+          needsSync:
+            prepared.replayed || this.coordinator.hasDirty(data.boardId),
+        };
+      });
+      return {
+        ...result,
+        stream:
+          client.data.boardBinding === binding
+            ? this.coordinator.cursor(client.id)
+            : null,
+        needsSync: result.needsSync || this.coordinator.hasDirty(data.boardId),
+      };
+    } catch (error) {
+      return commandError(error, data?.commandId);
+    } finally {
+      release?.();
+    }
+  }
+
   @SubscribeMessage('card:edit:start')
   @BoardMessage('card:edit:start')
   async handleEditStart(
@@ -2421,6 +3127,7 @@ export class BoardsGateway {
           card,
           context,
         );
+        await this.assertPresentationUnlocked(context, [data.cardId]);
         await this.assertFamilyUnlocked(data.boardId, [data.cardId], context);
         this.assertEditClient(client, data.boardId);
         if (epoch !== this.cardEdits.epoch(data.boardId))
@@ -2647,6 +3354,10 @@ export class BoardsGateway {
           cardCheck,
           context,
         );
+        await this.assertPresentationUnlocked(context, [
+          data.cardId,
+          ...(cardCheck.parent ? [cardCheck.parent] : []),
+        ]);
         await this.assertFamilyUnlocked(data.boardId, [data.cardId], context);
         cardCheck = await this.cardsService.getCardById(
           data.boardId,
@@ -2786,6 +3497,10 @@ export class BoardsGateway {
           context,
         );
         if (source.column !== data.fromColumn) throw new Error('ACCESS_DENIED');
+        await this.assertPresentationUnlocked(context, [
+          source.id,
+          ...(source.parent ? [source.parent] : []),
+        ]);
         await this.cardsService.assertColumnsOnBoard(
           data.boardId,
           [data.fromColumn, data.toColumn],
@@ -2863,6 +3578,12 @@ export class BoardsGateway {
           data.toCard,
           context.client,
         );
+        await this.assertPresentationUnlocked(context, [
+          sourceCard.id,
+          target.id,
+          ...(sourceCard.parent ? [sourceCard.parent] : []),
+          ...(target.parent ? [target.parent] : []),
+        ]);
         if (sourceCard.parent === target.id) {
           context.changed = false;
           context.emit('event:card:release', data.cardId);
@@ -3285,6 +4006,7 @@ export class BoardsGateway {
             ),
         );
         context.emit('event:role:set', role);
+        await this.reconcilePresentation(context);
         return { ok: true };
       },
       data,
@@ -3420,6 +4142,7 @@ export class BoardsGateway {
               }
               throw new Error('BOARD_NOT_FOUND');
             }
+            await this.reconcile({ board, client: db });
             if (receiptState.replay) {
               if (!(await this.boardsService.roleGet(boardId, user.sub, db)))
                 throw new Error('ACCESS_DENIED');
@@ -3643,6 +4366,11 @@ export class BoardsGateway {
           undefined,
           context,
         );
+        const presentation =
+          this.presentationPlans.get(context.board)?.state ??
+          this.coordinator.presentation.read(boardId);
+        if (presentation.sessionId)
+          throw new Error('PRESENTATION_TARGET_LOCKED');
         cleanup.push(...this.cardEdits.refs(boardId));
         if (this.actionItems) {
           const counts = await this.actionItems.repo.counts(
@@ -3682,6 +4410,19 @@ export class BoardsGateway {
   }
 
   async advanceTimers() {
+    for (const boardId of this.coordinator.presentation.activeBoards()) {
+      await this.coordinator.run(boardId, async () => {
+        try {
+          await this.boardsRepo.withBoardTransaction(boardId, (context) =>
+            this.reconcilePresentation(context),
+          );
+        } catch (error) {
+          if ((error as Error).message === 'BOARD_NOT_FOUND')
+            this.coordinator.deleted(boardId);
+          else this.coordinator.dirty(boardId);
+        }
+      });
+    }
     this.capacity.expireDue();
     const candidates = new Set(this.capacity.stopCandidates());
     if (!this.startupRecoveryDone && Date.now() >= this.startupResumeUntil) {

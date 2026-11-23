@@ -178,6 +178,37 @@ export function projectEdit<T extends object>(value: T) {
     EDIT.filter((k) => k in value) as Extract<keyof T, (typeof EDIT)[number]>[],
   );
 }
+
+export function projectPresentation(value: unknown) {
+  return fields(value, [
+    'version',
+    'sessionId',
+    'targetCardId',
+    'leaderLostDeadline',
+    'targetGeneration',
+    'visitedRootCardIds',
+  ]);
+}
+function projectPresentationHand(value: unknown) {
+  return fields(value, [
+    'sessionId',
+    'version',
+    'userId',
+    'raised',
+    'revision',
+    'raisedAt',
+  ]);
+}
+function projectPresentationHands(value: unknown) {
+  const source = record(value);
+  return {
+    ...fields(value, ['sessionId', 'version']),
+    entries: list(source.entries).map((entry) =>
+      fields(entry, ['userId', 'revision', 'raisedAt']),
+    ),
+    ownHand: fields(source.ownHand, ['raised', 'revision']),
+  };
+}
 export function projectRefs<T extends object>(value: T) {
   return pick(
     value,
@@ -267,7 +298,14 @@ export function projectSnapshot(value: unknown) {
     'ownEdit',
     'edits',
     'icebreakers',
+    'boardProtocol',
+    'presentation',
+    'presentationHands',
   ])!;
+  if ('presentation' in source)
+    out.presentation = projectPresentation(source.presentation);
+  if ('presentationHands' in source)
+    out.presentationHands = projectPresentationHands(source.presentationHands);
   out.board = projectBoard(record(source.board));
   const common = Array.isArray(source.columns)
     ? preparedCommon.get(source.columns)
@@ -322,6 +360,20 @@ export function projectEvent(event: string, value: unknown): unknown {
   if (event === 'state:timer') return projectTimer(value);
   const source = record(value);
   switch (event) {
+    case 'state:presentation':
+      return projectPresentation(value);
+    case 'state:presentation:hand':
+      return projectPresentationHand(value);
+    case 'event:presentation:reaction':
+      return fields(value, [
+        'sessionId',
+        'targetGeneration',
+        'eventId',
+        'actorId',
+        'emoji',
+        'createdAt',
+        'expiresAt',
+      ]);
     case 'event:action-item:upsert':
       return projectActionItem(value);
     case 'event:action-item:delete':

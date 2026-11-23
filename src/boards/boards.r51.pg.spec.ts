@@ -119,6 +119,7 @@ r1Describe('R5.1 actual Socket.IO admission and durable ownership', () => {
       joinRequestId,
       requestId: randomUUID(),
       admissionId,
+      boardProtocol: 'presentation-v2' as const,
       admissionMode,
     });
     return { socket, admissionId, joinRequestId, ack, states };
@@ -534,6 +535,7 @@ r1Describe('R5.1 actual Socket.IO admission and durable ownership', () => {
     send(socket, 'board:join', {
       boardId,
       admissionId: randomUUID(),
+      boardProtocol: 'presentation-v2' as const,
       admissionMode: 'enter',
       joinRequestId: randomUUID(),
       requestId: randomUUID(),

@@ -65,7 +65,7 @@ describe('permissions', () => {
   });
 });
 
-it('uses G2 source-author placement independently of unchanged edit and readonly voting rights', () => {
+it('uses G2 source-author placement independently of the discussion edit ban and readonly voting rights', () => {
   const current = {
     board: BOARD_POLICY,
     phase: PHASE_POLICY,
@@ -93,10 +93,20 @@ it('uses G2 source-author placement independently of unchanged edit and readonly
     false,
   );
   expect(
-    can(current, 'participant', 'discussion', 'u', 'card:edit', {
+    can(current, 'participant', 'brainstorm', 'u', 'card:edit', {
       author: 'u',
     }),
   ).toBe(true);
+  expect(
+    can(current, 'participant', 'brainstorm', 'u', 'card:edit', {
+      author: 'other',
+    }),
+  ).toBe(false);
+  expect(
+    can(current, 'participant', 'discussion', 'u', 'card:edit', {
+      author: 'u',
+    }),
+  ).toBe(false);
   expect(
     can(current, 'participant', 'discussion', 'u', 'card:edit', {
       author: 'other',

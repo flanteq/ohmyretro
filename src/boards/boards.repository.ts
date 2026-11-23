@@ -17,10 +17,27 @@ import { BoardTransaction } from './board-transaction';
 
 export const MY_BOARDS_PAGE_SIZE = 8;
 const MY_BOARDS_UNIFIED_PAGE_SIZE = 12;
+type CommitHook = { run: () => void; failed: (error: unknown) => void };
 
 @Injectable()
 export class BoardsRepository {
+  private readonly commitHooks = new WeakMap<
+    PoolClient,
+    Map<string, CommitHook>
+  >();
   constructor(@Inject('PG_POOL') private pool: Pool) {}
+
+  afterCommit(
+    client: PoolClient,
+    key: string,
+    run: () => void,
+    failed: (error: unknown) => void,
+  ) {
+    let hooks = this.commitHooks.get(client);
+    if (!hooks)
+      this.commitHooks.set(client, (hooks = new Map<string, CommitHook>()));
+    hooks.set(key, { run, failed });
+  }
 
   async transaction<T>(
     operation: (client: PoolClient) => Promise<T>,
@@ -32,6 +49,20 @@ export class BoardsRepository {
       const result = await operation(client);
       committing = true;
       await client.query('COMMIT');
+      committing = false;
+      const hooks = this.commitHooks.get(client);
+      this.commitHooks.delete(client);
+      for (const hook of hooks?.values() ?? []) {
+        try {
+          hook.run();
+        } catch (error) {
+          try {
+            hook.failed(error);
+          } catch {
+            console.warn('[board] Post-commit recovery callback failed');
+          }
+        }
+      }
       return result;
     } catch (error: unknown) {
       const failure = error as {
@@ -53,6 +84,7 @@ export class BoardsRepository {
       }
       throw error;
     } finally {
+      this.commitHooks.delete(client);
       client.release();
     }
   }

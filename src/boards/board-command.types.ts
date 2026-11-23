@@ -97,6 +97,13 @@ export function businessInput(input: object): Record<string, unknown> {
   );
 }
 const SAFE_CODES = new Set([
+  'PRESENTATION_FORBIDDEN',
+  'PRESENTATION_ALREADY_ACTIVE',
+  'PRESENTATION_STALE',
+  'PRESENTATION_TARGET_INVALID',
+  'PRESENTATION_TARGET_LOCKED',
+  'PRESENTATION_HAND_FORBIDDEN',
+  'PRESENTATION_HAND_STALE',
   'SERIES_GUEST_FORBIDDEN',
   'SERIES_CONTINUE_FORBIDDEN',
   'SERIES_PARENT_NOT_CLOSED',
@@ -252,6 +259,7 @@ export function errorStatus(code: string): number {
       'ACTION_ITEM_LIMIT',
       'BOARD_DELETE_CONFIRMATION_REQUIRED',
       'BOARD_DELETE_CONFIRMATION_CHANGED',
+      'PRESENTATION_TARGET_LOCKED',
     ].includes(code)
   )
     return 409;

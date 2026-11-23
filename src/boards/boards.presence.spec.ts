@@ -154,6 +154,7 @@ describe('Board presence during logout and connection loss', () => {
             joinRequestId: randomUUID(),
             requestId: randomUUID(),
             admissionId: randomUUID(),
+            boardProtocol: 'presentation-v2' as const,
             admissionMode: 'enter',
           },
           client,
@@ -276,6 +277,7 @@ describe('Board presence during logout and connection loss', () => {
       {
         boardId: FIXTURE_IDS.one,
         admissionId: randomUUID(),
+        boardProtocol: 'presentation-v2' as const,
         admissionMode: 'enter',
         joinRequestId: randomUUID(),
         requestId: randomUUID(),

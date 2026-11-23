@@ -111,7 +111,7 @@ describe('Card editing authorization and structural locks', () => {
       throw new Error('START did not grant an edit');
     return result.edit.editId;
   }
-  it.each(['brainstorm', 'discussion'])(
+  it.each(['brainstorm'])(
     'allows authors to edit their own cards during %s',
     async (value) => {
       phase = value as typeof phase;
@@ -125,6 +125,36 @@ describe('Card editing authorization and structural locks', () => {
         'Saved',
         expect.anything(),
       );
+    },
+  );
+  it.each(['participant', 'owner', 'moderator'])(
+    'denies discussion START, SAVE and heartbeat for %s even with a prior lease',
+    async (value) => {
+      role = value;
+      const editId = await begin();
+      phase = 'discussion';
+      await expect(
+        gateway.handleEditStart(data, client),
+      ).resolves.toMatchObject({
+        ok: false,
+        code: 'ACTION_NOT_ALLOWED_IN_PHASE',
+      });
+      await expect(
+        gateway.handleEditSave(
+          { ...data, editId, text: 'Unsaved draft' },
+          client,
+        ),
+      ).resolves.toMatchObject({
+        ok: false,
+        code: 'ACTION_NOT_ALLOWED_IN_PHASE',
+      });
+      await expect(
+        gateway.handleEditHeartbeat({ ...data, editId }, client),
+      ).resolves.toMatchObject({
+        ok: false,
+        code: 'ACTION_NOT_ALLOWED_IN_PHASE',
+      });
+      expect(cards.editCard).not.toHaveBeenCalled();
     },
   );
   it.each(['created', 'voting', 'closed'])(
@@ -341,6 +371,7 @@ describe('Card editing authorization and structural locks', () => {
       {
         boardId: FIXTURE_IDS.board,
         admissionId: randomUUID(),
+        boardProtocol: 'presentation-v2' as const,
         admissionMode: 'enter',
         joinRequestId: FIXTURE_IDS.joining,
         requestId: FIXTURE_IDS.snapshot,

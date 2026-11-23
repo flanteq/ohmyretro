@@ -592,13 +592,27 @@ r3Describe('R7 native transactional action items', () => {
       (await f.service.getBoardState(s.board.id)).actionItems,
     ).toHaveLength(0);
   });
-  it('does not grab, cancel or renew the lease when deriving a decision from its source', async () => {
+  it('preserves a permitted lease on a refused task create, then creates a discussion task without editing its source', async () => {
     const s = await setup(),
       card = await f.cardsRepo.createCard(
         s.owner,
         s.board.columns[0],
         'Original',
       );
+    const phase = async (targetPhase: 'brainstorm' | 'discussion') => {
+      expect(
+        await f.gateway.handlePhaseSet(
+          {
+            ...commandIntent(),
+            boardId: s.board.id,
+            joinRequestId: s.socket.data.boardBinding!.joinRequestId,
+            targetPhase,
+          },
+          s.socket,
+        ),
+      ).toMatchObject({ ok: true });
+    };
+    await phase('brainstorm');
     const start = await f.gateway.handleEditStart(
       {
         ...commandIntent(),
@@ -616,12 +630,19 @@ r3Describe('R7 native transactional action items', () => {
         s.socket.id,
       ),
       expires = lease.expiresAt;
-    const made = await create(s, { sourceCardId: card.id });
-    await f.gateway.httpActionItemStatus(s.board.id, made.id, s.owner, {
-      ...commandIntent(),
-      expectedVersion: '1',
-      status: 'done',
-    });
+    expect(
+      await f.gateway.handleActionItemCreate(
+        {
+          ...commandIntent(),
+          boardId: s.board.id,
+          joinRequestId: s.socket.data.boardBinding!.joinRequestId,
+          title: 'Refused in brainstorm',
+          description: '',
+          sourceCardId: card.id,
+        },
+        s.socket,
+      ),
+    ).toMatchObject({ ok: false, code: 'ACTION_NOT_ALLOWED_IN_PHASE' });
     const after = f.coordinator.edits.assertOwner(
       s.board.id,
       card.id,
@@ -630,6 +651,37 @@ r3Describe('R7 native transactional action items', () => {
     );
     expect(after.expiresAt).toBe(expires);
     expect(after.socketId).toBe(s.socket.id);
+    expect((await f.actionItems.repo.counts(s.board.id)).total).toBe(0);
+    await phase('discussion');
+    expect(() =>
+      f.coordinator.edits.assertOwner(
+        s.board.id,
+        card.id,
+        start.edit!.editId,
+        s.socket.id,
+      ),
+    ).toThrow('CARD_EDIT_EXPIRED');
+    const acquire = jest.spyOn(f.coordinator.edits, 'acquire');
+    const cancel = jest.spyOn(f.coordinator.edits, 'cancel');
+    const renew = jest.spyOn(f.coordinator.edits, 'renew');
+    try {
+      const made = await create(s, { sourceCardId: card.id });
+      expect(
+        await f.gateway.httpActionItemStatus(s.board.id, made.id, s.owner, {
+          ...commandIntent(),
+          expectedVersion: '1',
+          status: 'done',
+        }),
+      ).toMatchObject({ ok: true });
+      expect(acquire).not.toHaveBeenCalled();
+      expect(cancel).not.toHaveBeenCalled();
+      expect(renew).not.toHaveBeenCalled();
+      expect(f.coordinator.edits.snapshot(s.board.id)).toEqual([]);
+    } finally {
+      acquire.mockRestore();
+      cancel.mockRestore();
+      renew.mockRestore();
+    }
     expect((await f.cards.getCardById(s.board.id, card.id)).text).toBe(
       'Original',
     );

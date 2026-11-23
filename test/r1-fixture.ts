@@ -237,7 +237,11 @@ export async function r1Fixture(upgrade = true) {
       },
     });
     const joinRequestId = randomUUID();
-    client.data.boardBinding = { boardId, joinRequestId };
+    client.data.boardBinding = {
+      boardId,
+      joinRequestId,
+      boardProtocol: 'presentation-v2',
+    };
     gatewayInternals(gateway).socketToUser.set(
       client.id,
       `${boardId}:${actor.sub}`,

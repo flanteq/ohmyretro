@@ -22,7 +22,7 @@ async function create(page, name = 'Sprint browser test', password = '') {
   );
 }
 async function enterBrainstorm(page) {
-  await expect(page.locator('.board-aside')).toHaveCount(0);
+  await expect(page.locator('.board-aside')).toBeHidden();
   await page
     .getByRole('button', { name: 'Начать сбор идей', exact: true })
     .click();
@@ -245,11 +245,11 @@ test('protected board requires its password for a second user', async ({
   );
   await expect(visitor.locator('.card-composer')).toHaveCount(3);
   await expect(visitor.locator('.warmup')).toHaveCount(0);
-  await expect(visitor.locator('.board-move-hint')).toBeVisible();
-  await expect(page.locator('.board-move-hint')).toBeVisible();
+  await expect(visitor.locator('.board-move-hint')).toHaveCount(0);
+  await expect(page.locator('.board-move-hint')).toHaveCount(0);
   await page.getByRole('button', { name: 'Управление', exact: true }).click();
   await expect(page.locator('.board-aside .board-move-hint')).toHaveCount(0);
-  await expect(page.locator('.board-move-hint')).toBeVisible();
+  await expect(page.locator('.board-move-hint')).toHaveCount(0);
   await visitorContext.close();
 });
 

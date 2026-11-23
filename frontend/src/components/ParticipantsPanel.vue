@@ -1,12 +1,19 @@
 <script setup>
-import { ref, onMounted, onBeforeUnmount, nextTick, watch } from 'vue';
+import {
+  computed,
+  ref,
+  onMounted,
+  onBeforeUnmount,
+  nextTick,
+  watch,
+} from 'vue';
 import { session } from '../lib/session';
 import { assignableRoles } from '../lib/policy';
 import { t } from '../lib/i18n';
 import { boardCommandApplied } from '../lib/board-command';
 import Avatar from './Avatar.vue';
 import Icon from './Icon.vue';
-const props = defineProps({ board: Object });
+const props = defineProps({ board: Object, presentation: Boolean });
 const { state, myRole, busy, command } = props.board;
 const panel = ref(null),
   open = ref(null),
@@ -15,13 +22,43 @@ const roles = (user) =>
   assignableRoles(myRole.value, user.role, session.user.id, user.id);
 const presenceLabel = (user) =>
   t(user.status === 'online' ? 'app.connected' : 'app.participantOffline');
+const groups = computed(() => {
+  if (!props.presentation) return [{ key: 'normal', users: state.users }];
+  const hands = state.presentationHands.entries;
+  const raised = hands
+    .map((entry) => ({
+      user: state.users.find((user) => user.id === entry.userId),
+      entry,
+    }))
+    .filter((item) => item.user);
+  return [
+    {
+      key: 'raised',
+      label: 'app.presentation.wantSpeak',
+      users: raised.map((item) => item.user),
+      entries: raised.map((item) => item.entry),
+    },
+    {
+      key: 'others',
+      label: 'app.presentation.others',
+      users: state.users.filter(
+        (user) => !hands.some((entry) => entry.userId === user.id),
+      ),
+    },
+  ];
+});
 function close(restoreFocus = false) {
   const id = open.value;
   open.value = null;
-  if (restoreFocus)
-    panel.value
-      ?.querySelector(`[data-user-id="${id}"] .participant-trigger`)
-      ?.focus();
+  if (restoreFocus && id)
+    nextTick(() => {
+      const trigger = panel.value?.querySelector(
+        `[data-user-id="${id}"] .participant-trigger`,
+      );
+      (trigger || panel.value?.querySelector('h2'))?.focus({
+        preventScroll: true,
+      });
+    });
 }
 async function toggle(user) {
   if (open.value === user.id) return close();
@@ -74,6 +111,7 @@ const resize = () => close();
 function keyboard(event) {
   if (event.key === 'Escape') {
     event.preventDefault();
+    event.stopPropagation();
     close(true);
   }
   if (['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) {
@@ -93,8 +131,13 @@ function keyboard(event) {
   }
 }
 watch(
-  () => props.board.ready.value && props.board.myRole.value,
-  () => close(),
+  () => [
+    props.board.ready.value,
+    props.board.myRole.value,
+    props.presentation,
+    state.users.map((user) => `${user.id}:${user.role}`).join('|'),
+  ],
+  () => close(true),
 );
 onMounted(() => {
   document.addEventListener('pointerdown', outside, true);
@@ -114,79 +157,119 @@ onBeforeUnmount(() => {
     class="participants-panel panel"
     :aria-label="t('app.people')"
   >
-    <h2>
+    <h2 tabindex="-1">
       <Icon name="users" />{{ t('app.people') }}
       <span class="count">{{ state.users.length }}</span>
     </h2>
-    <div class="participant-list">
-      <div
-        v-for="user in state.users"
-        :key="user.id"
-        class="participant-entry"
-        :data-user-id="user.id"
-        @focusout="
-          (event) => {
-            if (
-              open === user.id &&
-              !event.currentTarget.contains(event.relatedTarget)
-            )
-              close();
-          }
-        "
-      >
-        <component
-          :is="roles(user).length ? 'button' : 'div'"
-          class="participant-row"
-          :class="{ 'participant-trigger': roles(user).length }"
-          :type="roles(user).length ? 'button' : undefined"
-          :aria-haspopup="roles(user).length ? 'menu' : undefined"
-          :aria-expanded="roles(user).length ? open === user.id : undefined"
-          :disabled="roles(user).length ? !board.ready.value : undefined"
-          @click="roles(user).length && toggle(user)"
-          @keydown.esc="close(true)"
-        >
-          <span class="participant-avatar">
-            <Avatar :user="user" />
-            <span
-              class="participant-presence"
-              :class="{ online: user.status === 'online' }"
-              role="img"
-              :aria-label="presenceLabel(user)"
-              :title="presenceLabel(user)"
-            ></span>
-          </span>
-          <span class="participant-info"
-            ><strong>{{ user.name }}</strong>
-            <span class="participant-meta"
-              ><span class="participant-role">{{
-                t(`ui.roles.${user.role}`)
-              }}</span>
-            </span>
-          </span>
-          <Icon v-if="roles(user).length" name="down" :size="14" />
-        </component>
+    <section
+      v-for="group in groups"
+      :key="group.key"
+      class="participant-section"
+      :class="{
+        'participant-queue': group.key === 'raised',
+        'is-empty': !group.users.length,
+      }"
+    >
+      <h3 v-if="group.label">
+        {{ t(group.label) }} <span class="count">{{ group.users.length }}</span>
+      </h3>
+      <p v-if="group.key === 'raised' && !group.users.length" class="hint">
+        {{ t('app.presentation.noHands') }}
+      </p>
+      <div class="participant-list">
         <div
-          v-if="open === user.id && roles(user).length"
-          class="participant-role-menu"
-          :style="menuPosition"
-          role="menu"
-          :aria-label="`${t('app.role')} · ${user.name}`"
-          @pointerdown.self.prevent
-          @keydown="keyboard"
+          v-for="(user, index) in group.users"
+          :key="user.id"
+          class="participant-entry"
+          :data-user-id="user.id"
+          @focusout="
+            (event) => {
+              if (
+                open === user.id &&
+                !event.currentTarget.contains(event.relatedTarget)
+              )
+                close();
+            }
+          "
         >
-          <button
-            v-for="role in roles(user)"
-            :key="role"
-            role="menuitemradio"
-            :aria-checked="user.role === role"
-            :disabled="busy"
-            @click="setRole(user, role)"
+          <div class="participant-actions">
+            <component
+              :is="roles(user).length ? 'button' : 'div'"
+              class="participant-row"
+              :class="{ 'participant-trigger': roles(user).length }"
+              :type="roles(user).length ? 'button' : undefined"
+              :aria-haspopup="roles(user).length ? 'menu' : undefined"
+              :aria-expanded="roles(user).length ? open === user.id : undefined"
+              :disabled="roles(user).length ? !board.ready.value : undefined"
+              @click="roles(user).length && toggle(user)"
+              @keydown.esc="
+                (event) => {
+                  if (open === user.id) {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    close(true);
+                  }
+                }
+              "
+            >
+              <span v-if="group.key === 'raised'" class="hand-position">{{
+                index + 1
+              }}</span>
+              <span class="participant-avatar">
+                <Avatar :user="user" />
+                <span
+                  class="participant-presence"
+                  :class="{ online: user.status === 'online' }"
+                  role="img"
+                  :aria-label="presenceLabel(user)"
+                  :title="presenceLabel(user)"
+                ></span>
+              </span>
+              <span class="participant-info"
+                ><strong>{{ user.name }}</strong>
+                <span class="participant-meta"
+                  ><span class="participant-role">{{
+                    t(`ui.roles.${user.role}`)
+                  }}</span>
+                </span>
+              </span>
+              <Icon v-if="roles(user).length" name="down" :size="14" />
+            </component>
+            <button
+              v-if="group.key === 'raised' && board.canPresent.value"
+              type="button"
+              class="icon-button lower-hand"
+              :title="t('app.presentation.lowerHand')"
+              :aria-label="`${t('app.presentation.lowerHand')}: ${user.name}`"
+              :disabled="!board.ready.value || board.handPending.value"
+              @click.stop="board.lowerPresentationHand(group.entries[index])"
+            >
+              <Icon name="close" :size="14" />
+            </button>
+          </div>
+          <div
+            v-if="open === user.id && roles(user).length"
+            class="participant-role-menu"
+            :style="menuPosition"
+            role="menu"
+            :aria-label="`${t('app.role')} · ${user.name}`"
+            @pointerdown.self.prevent
+            @keydown="keyboard"
           >
-            <Icon :name="role" :size="16" />{{ t(`ui.roles.${role}`)
-            }}<Icon v-if="user.role === role" name="check" :size="14" />
-          </button>
+            <button
+              v-for="role in roles(user)"
+              :key="role"
+              role="menuitemradio"
+              :aria-checked="user.role === role"
+              :disabled="busy"
+              @click="setRole(user, role)"
+            >
+              <Icon :name="role" :size="16" />{{ t(`ui.roles.${role}`)
+              }}<Icon v-if="user.role === role" name="check" :size="14" />
+            </button>
+          </div>
         </div>
       </div>
-    </div>
+    </section>
   </aside>
 </template>

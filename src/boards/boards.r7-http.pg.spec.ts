@@ -102,6 +102,7 @@ r3Describe('R7 real HTTP and WS contract', () => {
         joinRequestId,
         requestId: randomUUID(),
         admissionId,
+        boardProtocol: 'presentation-v2' as const,
         admissionMode: 'enter',
       }),
     ).toMatchObject({ ok: true });
@@ -209,6 +210,7 @@ r3Describe('R7 real HTTP and WS contract', () => {
         joinRequestId: assigneeJoin,
         requestId: randomUUID(),
         admissionId: randomUUID(),
+        boardProtocol: 'presentation-v2' as const,
         admissionMode: 'enter',
       }),
     ).toMatchObject({ ok: true });
@@ -323,6 +325,7 @@ r3Describe('R7 real HTTP and WS contract', () => {
         joinRequestId,
         requestId: randomUUID(),
         admissionId: randomUUID(),
+        boardProtocol: 'presentation-v2' as const,
         admissionMode: 'enter',
       }),
     ).toMatchObject({ ok: true });

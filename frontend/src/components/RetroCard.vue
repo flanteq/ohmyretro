@@ -1,5 +1,13 @@
 <script setup>
-import { ref, computed, watch, nextTick, useId } from 'vue';
+import {
+  ref,
+  computed,
+  watch,
+  nextTick,
+  useId,
+  onMounted,
+  onBeforeUnmount,
+} from 'vue';
 import Icon from './Icon.vue';
 import Avatar from './Avatar.vue';
 import Dropdown from './Dropdown.vue';
@@ -14,7 +22,66 @@ import {
   actionItemRatio,
 } from '../lib/action-items';
 import { canPlaceCard } from '../lib/useCardDrag';
-const props = defineProps({ card: Object, board: Object, nested: Boolean });
+const props = defineProps({
+  card: Object,
+  board: Object,
+  nested: Boolean,
+  presentationMode: { type: String, default: 'normal' },
+});
+const presenting = computed(() => props.presentationMode !== 'normal');
+const contentScroll = ref(null),
+  composerTarget = ref(null),
+  unreadComments = ref(0);
+let followingComments = false;
+function trackCommentScroll() {
+  const node = contentScroll.value;
+  if (!node || props.presentationMode !== 'root') return;
+  followingComments =
+    node.scrollHeight - node.clientHeight - node.scrollTop <= 36;
+  if (followingComments) unreadComments.value = 0;
+}
+async function showLatestComments() {
+  await nextTick();
+  if (props.presentationMode !== 'root' || !contentScroll.value) return;
+  contentScroll.value.scrollTop = contentScroll.value.scrollHeight;
+  followingComments = true;
+  unreadComments.value = 0;
+}
+watch(
+  () => [
+    props.presentationMode,
+    props.board.state.presentation?.sessionId,
+    props.board.state.presentation?.targetGeneration,
+  ],
+  async () => {
+    unreadComments.value = 0;
+    if (props.presentationMode !== 'root') return;
+    await nextTick();
+    if (contentScroll.value) contentScroll.value.scrollTop = 0;
+    trackCommentScroll();
+  },
+);
+const presentationLayoutChange = ref(false);
+const presentationCommentsOpen = ref(false);
+let modeIntent = 0;
+watch(
+  [
+    () => props.presentationMode,
+    () => props.board.state.presentation?.sessionId,
+  ],
+  () => {
+    presentationCommentsOpen.value = false;
+  },
+);
+watch(
+  () => props.presentationMode,
+  async () => {
+    const ticket = ++modeIntent;
+    presentationLayoutChange.value = true;
+    await nextTick();
+    if (ticket === modeIntent) presentationLayoutChange.value = false;
+  },
+);
 const { state, can, command, busy } = props.board;
 const { activeEdit, savingEdit } = props.board;
 const authorButton = ref(null),
@@ -33,7 +100,9 @@ watch(authorOpen, (open, _, onCleanup) => {
   });
 });
 const editInput = ref(null);
-const editing = computed(() => activeEdit.value?.cardId === props.card.id);
+const editing = computed(
+  () => !presenting.value && activeEdit.value?.cardId === props.card.id,
+);
 const editLease = computed(
   () =>
     state.edits.find((edit) => edit.cardId === props.card.id) ||
@@ -74,12 +143,109 @@ const expanded = ref(false),
   removingComment = ref(null),
   commentsOpen = ref(false),
   commentText = ref('');
+const effectiveExpanded = computed(() => presenting.value || expanded.value);
+const effectiveCommentsOpen = computed(
+  () =>
+    props.presentationMode === 'root' ||
+    (props.presentationMode === 'child'
+      ? presentationCommentsOpen.value
+      : commentsOpen.value),
+);
+function toggleComments() {
+  if (props.presentationMode === 'child')
+    presentationCommentsOpen.value = !presentationCommentsOpen.value;
+  else if (!presenting.value) commentsOpen.value = !commentsOpen.value;
+}
+const canPresent = computed(
+  () =>
+    !props.card.parent &&
+    props.board.canPresent?.value &&
+    !state.presentation?.sessionId,
+);
+watch(
+  () => state.presentation?.sessionId,
+  (id) => {
+    if (id) {
+      actionsMenu.value?.close();
+      authorOpen.value = false;
+    }
+  },
+);
 const linkedItems = computed(() =>
   sourceActionItems(state.actionItems || [], props.card.id),
 );
 const canCreateActionItem = computed(
   () =>
     props.board.ready.value && state.board.actionItemCapabilities?.canCreate,
+);
+const footerElement = ref(null),
+  linkedItemsButton = ref(null),
+  compactFooter = ref(false);
+const hasCardMenuActions = computed(
+  () =>
+    (!editing.value || canCreateActionItem.value) &&
+    (can('card:edit', props.card) ||
+      canMove.value ||
+      canGroup.value ||
+      canUngroup.value ||
+      can('card:delete', props.card) ||
+      canPresent.value ||
+      canCreateActionItem.value),
+);
+const linkedItemsLabel = computed(() => {
+  const counts = actionItemCounts(linkedItems.value);
+  return `${t('app.actionItems.title')}: ${t('app.actionItems.done')} ${counts.done} / ${t('app.actionItems.total')} ${counts.total}`;
+});
+function contextHasFocus() {
+  const trigger = actionsMenu.value?.$el?.querySelector('button');
+  return Boolean(
+    trigger &&
+    (trigger === document.activeElement ||
+      trigger.getAttribute('aria-expanded') === 'true'),
+  );
+}
+watch(hasCardMenuActions, (allowed) => {
+  if (allowed) return;
+  const restore = contextHasFocus();
+  actionsMenu.value?.close(restore);
+  if (restore && !compactFooter.value)
+    nextTick(() =>
+      (linkedItemsButton.value || authorButton.value)?.focus({
+        preventScroll: true,
+      }),
+    );
+});
+watch(
+  [footerElement, () => state.presentation?.sessionId],
+  ([element, showing], _, onCleanup) => {
+    if (!element || showing || typeof ResizeObserver === 'undefined') return;
+    const measure = (width) => {
+      const compact = width <= 280;
+      if (compact === compactFooter.value) return;
+      const restore = contextHasFocus();
+      actionsMenu.value?.close(restore);
+      compactFooter.value = compact;
+      if (restore && !compact && !hasCardMenuActions.value)
+        nextTick(() =>
+          (linkedItemsButton.value || authorButton.value)?.focus({
+            preventScroll: true,
+          }),
+        );
+    };
+    // Observe width only: footer wrapping may change height without a new mode.
+    const observer = new ResizeObserver(([entry]) =>
+      measure(entry.contentRect.width),
+    );
+    observer.observe(element);
+    const style = getComputedStyle(element);
+    measure(
+      element.clientWidth -
+        parseFloat(style.paddingLeft) -
+        parseFloat(style.paddingRight),
+    );
+    onCleanup(() => observer.disconnect());
+  },
+  { flush: 'post' },
 );
 watch(
   () => props.board.revealedSource?.value,
@@ -97,6 +263,18 @@ const children = computed(() =>
 );
 const comments = computed(() =>
   state.comments.filter((comment) => comment.card === props.card.id),
+);
+watch(
+  () => comments.value.map((comment) => comment.id),
+  async (ids, previous = []) => {
+    if (props.presentationMode !== 'root') return;
+    const added = ids.filter((id) => !previous.includes(id)).length;
+    if (!added) return;
+    const follow = followingComments;
+    if (!follow) unreadComments.value += added;
+    await nextTick();
+    if (follow && props.presentationMode === 'root') showLatestComments();
+  },
 );
 const author = computed(
   () =>
@@ -122,13 +300,16 @@ const showActions = computed(
 );
 const showComments = computed(
   () =>
-    commentsOpen.value &&
+    effectiveCommentsOpen.value &&
     (comments.value.length || (!props.card.parent && can('comment:create'))),
 );
 watch(
   () => comments.value.length,
   (count) => {
-    if (!count && props.card.parent) commentsOpen.value = false;
+    if (!count && props.card.parent) {
+      commentsOpen.value = false;
+      presentationCommentsOpen.value = false;
+    }
   },
 );
 watch(
@@ -137,6 +318,23 @@ watch(
     if (!count) expanded.value = false;
   },
 );
+const localView = {
+  capture: () => ({
+    expanded: expanded.value,
+    commentsOpen: commentsOpen.value,
+  }),
+  restore: (view) => {
+    expanded.value = Boolean(view.expanded && children.value.length);
+    commentsOpen.value = Boolean(
+      view.commentsOpen && (!props.card.parent || comments.value.length),
+    );
+  },
+};
+let unregisterView;
+onMounted(() => {
+  unregisterView = props.board.registerCardView?.(props.card.id, localView);
+});
+onBeforeUnmount(() => unregisterView?.());
 const liked = computed(() => props.card.likes?.includes(session.user.id));
 const commentDraftKey = `retro-comment:${session.user.id}:${props.card.id}`;
 commentText.value = localStorage.getItem(commentDraftKey) || '';
@@ -147,6 +345,8 @@ watch(commentText, (value) =>
 );
 async function addComment() {
   const submitted = commentText.value;
+  const shownSession = state.presentation?.sessionId;
+  const shownGeneration = state.presentation?.targetGeneration;
   const invalid = validateText(submitted, {
     field: 'text',
     max: INPUT_LIMITS.commentText,
@@ -158,14 +358,19 @@ async function addComment() {
     return;
   }
   const text = submitted.trim();
-  if (
+  const applied =
     text &&
     boardCommandApplied(
       await command('comment:create', { cardId: props.card.id, text }),
-    ) &&
-    commentText.value === submitted
+    );
+  if (applied && commentText.value === submitted) commentText.value = '';
+  if (
+    applied &&
+    props.presentationMode === 'root' &&
+    state.presentation?.sessionId === shownSession &&
+    state.presentation?.targetGeneration === shownGeneration
   )
-    commentText.value = '';
+    await showLatestComments();
 }
 async function likeCard() {
   if (liking.value) return;
@@ -240,368 +445,471 @@ async function group(id) {
       'nested-card': nested,
       'card-grabbed':
         board.grabbed.has(card.id) || board.drag.state.cardId === card.id,
-      'is-card-stack': children.length && !expanded,
+      'is-card-stack': children.length && !effectiveExpanded,
+      'presentation-root': presentationMode === 'root',
+      'presentation-child': presentationMode === 'child',
       'is-drop-card':
         board.drag.state.target?.kind === 'card' &&
         board.drag.state.target.cardId === card.id,
     }"
-    :draggable="canPlaceCard(can, card) && !busy && !locked"
+    :draggable="
+      !state.presentation?.sessionId &&
+      canPlaceCard(can, card) &&
+      !busy &&
+      !locked
+    "
     :data-card-id="card.id"
-    @dragstart="board.drag.start($event, card)"
+    @dragstart="
+      !state.presentation?.sessionId && board.drag.start($event, card)
+    "
     @dragend.stop="board.drag.clear"
   >
     <div class="card-face">
-      <span
-        v-if="
-          board.drag.state.target?.kind === 'card' &&
-          board.drag.state.target.cardId === card.id
+      <div
+        ref="contentScroll"
+        class="card-content"
+        :tabindex="presentationMode === 'root' ? 0 : undefined"
+        :role="presentationMode === 'root' ? 'region' : undefined"
+        :aria-label="
+          presentationMode === 'root'
+            ? t('app.presentation.content')
+            : undefined
         "
-        class="card-drop-cue"
-        role="status"
-        ><Icon name="group" :size="14" />{{ t('app.dropGroup') }}</span
+        @scroll="trackCommentScroll"
+      ></div>
+      <Teleport
+        :to="contentScroll || 'body'"
+        :disabled="presentationMode !== 'root' || !contentScroll"
       >
-      <span v-if="editLease" class="card-edit-badge" role="status"
-        ><Icon name="edit" :size="12" />{{ t('app.editingBy') }}
-        {{ editLease.name }}</span
-      >
-      <form
-        v-if="editing"
-        class="card-edit-form"
-        @submit.prevent="board.saveEdit()"
-        @keydown.esc.stop.prevent="cancelCardEdit"
-      >
-        <textarea
-          ref="editInput"
-          v-model="activeEdit.text"
-          :aria-label="t('app.editCard')"
-          :maxlength="INPUT_LIMITS.cardText"
-          required
-          rows="4"
-          :disabled="savingEdit"
-          @keydown.ctrl.enter.stop.prevent="board.saveEdit()"
-          @keydown.meta.enter.stop.prevent="board.saveEdit()"
-        />
-        <div class="card-edit-actions">
-          <button
-            type="button"
-            class="button secondary"
+        <span
+          v-if="
+            board.drag.state.target?.kind === 'card' &&
+            board.drag.state.target.cardId === card.id
+          "
+          class="card-drop-cue"
+          role="status"
+          ><Icon name="group" :size="14" />{{ t('app.dropGroup') }}</span
+        >
+        <span
+          v-if="editLease && !presenting"
+          class="card-edit-badge"
+          role="status"
+          ><Icon name="edit" :size="12" />{{ t('app.editingBy') }}
+          {{ editLease.name }}</span
+        >
+        <form
+          v-if="editing"
+          class="card-edit-form"
+          @submit.prevent="board.saveEdit()"
+          @keydown.esc.stop.prevent="cancelCardEdit"
+        >
+          <textarea
+            ref="editInput"
+            v-model="activeEdit.text"
+            :aria-label="t('app.editCard')"
+            :maxlength="INPUT_LIMITS.cardText"
+            required
+            rows="4"
             :disabled="savingEdit"
-            @click="cancelCardEdit"
+            :readonly="!board.editUsable.value"
+            @keydown.ctrl.enter.stop.prevent="board.saveEdit()"
+            @keydown.meta.enter.stop.prevent="board.saveEdit()"
+          />
+          <p v-if="!board.editUsable.value" class="hint" role="status">
+            {{ t('app.presentation.editPaused') }}
+          </p>
+          <div class="card-edit-actions">
+            <button
+              type="button"
+              class="button secondary"
+              :disabled="savingEdit"
+              @click="cancelCardEdit"
+            >
+              {{ t('app.cancel') }}
+            </button>
+            <button
+              v-if="board.editUsable.value"
+              class="button primary"
+              :disabled="busy || savingEdit || !activeEdit.text.trim()"
+            >
+              {{ savingEdit ? t('app.saving') : t('app.save') }}
+            </button>
+          </div>
+        </form>
+        <p v-else class="card-text">{{ card.text }}</p>
+        <div
+          ref="footerElement"
+          class="card-footer"
+          :class="{ 'compact-card-footer': compactFooter }"
+        >
+          <div v-if="!presenting" class="card-author-container">
+            <button
+              ref="authorButton"
+              type="button"
+              class="card-author"
+              :aria-label="author.name"
+              :title="author.name"
+              :aria-expanded="authorOpen"
+              :aria-controls="authorOpen ? authorInfoId : undefined"
+              @click="authorOpen = !authorOpen"
+              @keydown.esc.stop.prevent="authorOpen = false"
+            >
+              <Avatar :user="author" />
+            </button>
+            <span
+              v-if="authorOpen"
+              :id="authorInfoId"
+              class="card-author-info"
+              >{{ author.name }}</span
+            >
+          </div>
+          <span v-else class="card-author-static"
+            ><Avatar :user="author" /><span>{{ author.name }}</span></span
           >
-            {{ t('app.cancel') }}
-          </button>
-          <button
-            class="button primary"
-            :disabled="busy || savingEdit || !activeEdit.text.trim()"
-          >
-            {{ savingEdit ? t('app.saving') : t('app.save') }}
-          </button>
-        </div>
-      </form>
-      <p v-else class="card-text">{{ card.text }}</p>
-      <div class="card-footer">
-        <div class="card-author-container">
-          <button
-            ref="authorButton"
-            type="button"
-            class="card-author"
-            :aria-label="author.name"
-            :title="author.name"
-            :aria-expanded="authorOpen"
-            :aria-controls="authorOpen ? authorInfoId : undefined"
-            @click="authorOpen = !authorOpen"
-            @keydown.esc.stop.prevent="authorOpen = false"
-          >
-            <Avatar :user="author" />
-          </button>
-          <span v-if="authorOpen" :id="authorInfoId" class="card-author-info">{{
-            author.name
-          }}</span>
-        </div>
-        <div v-if="showActions" class="card-actions">
-          <button
-            v-if="!card.parent || card.likes?.length"
-            class="card-action"
-            :class="{ selected: liked }"
-            :disabled="
-              !can('card:like') || liking || Boolean(card.parent && !liked)
-            "
-            :aria-label="t('ui.tooltips.btnLike')"
-            :aria-pressed="liked"
-            @click="likeCard"
-          >
-            <Icon name="like" :size="16" /><span>{{
-              card.likes?.length || 0
-            }}</span></button
-          ><button
-            v-if="!card.parent || comments.length"
-            class="card-action"
-            :class="{ selected: commentsOpen }"
-            :aria-expanded="commentsOpen"
-            :aria-label="t('app.showComments')"
-            @click="commentsOpen = !commentsOpen"
-          >
-            <Icon name="comments" :size="16" /><span>{{
-              comments.length
-            }}</span>
-          </button>
-        </div>
-        <div class="card-controls">
-          <button
-            v-if="children.length"
-            class="card-action group-count"
-            :aria-expanded="expanded"
-            :aria-label="t(expanded ? 'app.hideGroup' : 'app.showGroup')"
-            @click="expanded = !expanded"
-          >
-            <Icon name="group" :size="16" />{{ children.length
-            }}<Icon :name="expanded ? 'down' : 'right'" :size="14" />
-          </button>
-          <button
-            v-if="linkedItems.length"
-            type="button"
-            class="card-action action-item-marker"
-            draggable="false"
-            :aria-label="`${t('app.actionItems.title')}: ${t('app.actionItems.done')} ${actionItemCounts(linkedItems).done} / ${t('app.actionItems.total')} ${actionItemCounts(linkedItems).total}`"
-            :title="`${t('app.actionItems.title')}: ${t('app.actionItems.done')} ${actionItemCounts(linkedItems).done} / ${t('app.actionItems.total')} ${actionItemCounts(linkedItems).total}`"
-            aria-haspopup="dialog"
-            @pointerdown.stop
-            @click.stop="board.openActionItems(card.id)"
-            @dragstart.stop.prevent
-          >
-            <Icon name="checklist" :size="15" /><span>{{
-              actionItemRatio(linkedItems)
-            }}</span>
-          </button>
-          <Dropdown
-            ref="actionsMenu"
+          <div
             v-if="
-              (!editing || canCreateActionItem) &&
-              (can('card:edit', card) ||
-                canMove ||
-                canGroup ||
-                canUngroup ||
-                can('card:delete', card) ||
-                canCreateActionItem)
+              (!presenting && showActions) ||
+              (presentationMode === 'child' && comments.length)
             "
-            class="card-menu"
-            trigger-class="icon-button"
-            :label="t('app.actions')"
-            align="end"
-            @open="actionView = 'actions'"
+            class="card-actions"
           >
-            <template #trigger>
-              <Icon name="more" :size="17" />
-            </template>
-            <template v-if="actionView === 'actions'">
-              <button
-                v-if="canCreateActionItem"
-                type="button"
-                role="menuitem"
-                :disabled="busy"
-                @click="runAction(() => board.createActionItem(card))"
-              >
-                <Icon name="checklist" :size="16" /><span>{{
-                  t('app.actionItems.fromCard')
-                }}</span>
-              </button>
-              <button
-                v-if="can('card:edit', card)"
-                type="button"
-                role="menuitem"
-                :disabled="busy || locked || Boolean(activeEdit)"
-                @click="runAction(editCard)"
-              >
-                <Icon name="edit" :size="16" /><span>{{
-                  t('app.editCard')
-                }}</span>
-              </button>
-              <button
-                v-if="canMove"
-                type="button"
-                role="menuitem"
-                :disabled="busy || locked"
-                @click="showView('move')"
-              >
-                <Icon name="columns" :size="16" /><span>{{
-                  t('app.move')
-                }}</span
-                ><Icon name="right" :size="14" />
-              </button>
-              <button
-                v-if="canGroup && !nested"
-                type="button"
-                role="menuitem"
-                :disabled="busy || locked || !otherCards.length"
-                @click="showView('group')"
-              >
-                <Icon name="group" :size="16" /><span>{{ t('app.group') }}</span
-                ><Icon name="right" :size="14" />
-              </button>
-              <button
-                v-if="canUngroup && nested"
-                type="button"
-                role="menuitem"
-                :disabled="busy || locked"
-                @click="runAction(() => move(card.column))"
-              >
-                <Icon name="group" :size="16" /><span>{{
-                  t('app.ungroup')
-                }}</span>
-              </button>
-              <button
-                v-if="can('card:delete', card)"
-                type="button"
-                role="menuitem"
-                class="danger-text"
-                :disabled="busy || locked"
-                @click="runAction(removeCard)"
-              >
-                <Icon name="delete" :size="16" />{{ t('app.delete') }}
-              </button>
-            </template>
-            <template v-else>
-              <button
-                type="button"
-                role="menuitem"
-                class="dropdown-back"
-                @click="showView('actions')"
-              >
-                <Icon name="back" :size="16" /><span>{{ t('app.back') }}</span>
-              </button>
-              <p class="dropdown-heading">
-                {{ t(actionView === 'move' ? 'app.move' : 'app.group') }}
-              </p>
-              <template v-if="actionView === 'move' && canMove">
-                <button
-                  v-for="column in state.columns"
-                  :key="column.id"
-                  type="button"
-                  role="menuitem"
-                  :disabled="
-                    busy || locked || (!nested && column.id === card.column)
-                  "
-                  @click="runAction(() => move(column.id))"
-                >
-                  <Icon name="columns" :size="16" /><span>{{
-                    column.name
-                  }}</span>
-                </button>
-              </template>
-              <template v-else-if="actionView === 'group' && canGroup">
-                <button
-                  v-for="target in otherCards"
-                  :key="target.id"
-                  type="button"
-                  role="menuitem"
-                  :disabled="busy || locked || board.isCardLocked(target.id)"
-                  @click="runAction(() => group(target.id))"
-                >
-                  <Icon name="group" :size="16" /><span>{{
-                    target.text.slice(0, 120)
-                  }}</span>
-                </button>
-              </template>
-            </template>
-          </Dropdown>
-        </div>
-      </div>
-      <Transition
-        name="card-group"
-        @before-enter="
-          (element) => {
-            element.inert = false;
-          }
-        "
-        @before-leave="
-          (element) => {
-            element.inert = true;
-          }
-        "
-      >
-        <div v-if="expanded && children.length" class="card-children">
-          <div class="card-children-content">
-            <RetroCard
-              v-for="child in children"
-              :key="child.id"
-              :card="child"
-              :board="board"
-              nested
-            />
-          </div>
-        </div>
-      </Transition>
-      <Transition
-        name="card-comments"
-        @before-enter="
-          (element) => {
-            element.inert = false;
-          }
-        "
-        @before-leave="
-          (element) => {
-            element.inert = true;
-          }
-        "
-      >
-        <div v-if="showComments" class="comments">
-          <div class="comments-content">
-            <div class="comments-divider">
-              <span>{{ t('app.comments') }}</span>
-            </div>
-            <div
-              v-for="comment in comments"
-              :key="comment.id"
-              class="comment-row"
+            <button
+              v-if="!presenting && (!card.parent || card.likes?.length)"
+              class="card-action"
+              :class="{ selected: liked }"
+              :disabled="
+                !can('card:like') || liking || Boolean(card.parent && !liked)
+              "
+              :aria-label="t('ui.tooltips.btnLike')"
+              :aria-pressed="liked"
+              @click="likeCard"
             >
-              <div class="comment-heading">
-                <span class="comment-author">
-                  <span
-                    class="comment-name"
-                    :title="
-                      state.users.find((user) => user.id === comment.author)
-                        ?.name
-                    "
-                    >{{
-                      state.users.find((user) => user.id === comment.author)
-                        ?.name
+              <Icon name="like" :size="16" /><span>{{
+                card.likes?.length || 0
+              }}</span></button
+            ><button
+              v-if="
+                !presenting
+                  ? !card.parent || comments.length
+                  : presentationMode === 'child' && comments.length
+              "
+              class="card-action"
+              :class="{ selected: effectiveCommentsOpen }"
+              :aria-expanded="effectiveCommentsOpen"
+              :aria-label="t('app.showComments')"
+              @click="toggleComments"
+            >
+              <Icon name="comments" :size="16" /><span>{{
+                comments.length
+              }}</span>
+            </button>
+          </div>
+          <div v-if="!presenting" class="card-controls">
+            <button
+              v-if="children.length"
+              class="card-action group-count"
+              :aria-expanded="expanded"
+              :aria-label="t(expanded ? 'app.hideGroup' : 'app.showGroup')"
+              @click="expanded = !expanded"
+            >
+              <Icon name="group" :size="16" />{{ children.length
+              }}<Icon :name="expanded ? 'down' : 'right'" :size="14" />
+            </button>
+            <button
+              v-if="linkedItems.length"
+              v-show="!compactFooter"
+              ref="linkedItemsButton"
+              type="button"
+              class="card-action action-item-marker"
+              draggable="false"
+              :aria-label="linkedItemsLabel"
+              :title="linkedItemsLabel"
+              aria-haspopup="dialog"
+              @pointerdown.stop
+              @click.stop="board.openActionItems(card.id)"
+              @dragstart.stop.prevent
+            >
+              <Icon name="checklist" :size="15" /><span>{{
+                actionItemRatio(linkedItems)
+              }}</span>
+            </button>
+            <Dropdown
+              ref="actionsMenu"
+              v-if="hasCardMenuActions || (compactFooter && linkedItems.length)"
+              class="card-menu"
+              trigger-class="icon-button"
+              :label="t('app.actions')"
+              align="end"
+              @open="actionView = 'actions'"
+            >
+              <template #trigger>
+                <Icon name="more" :size="17" />
+              </template>
+              <template v-if="actionView === 'actions'">
+                <button
+                  v-if="compactFooter && linkedItems.length"
+                  type="button"
+                  role="menuitem"
+                  class="card-linked-items-menu"
+                  :aria-label="linkedItemsLabel"
+                  aria-haspopup="dialog"
+                  @click="runAction(() => board.openActionItems(card.id))"
+                >
+                  <Icon name="checklist" :size="16" /><span
+                    >{{ t('app.actionItems.title') }} ·
+                    {{ actionItemRatio(linkedItems) }}</span
+                  >
+                </button>
+                <template v-if="hasCardMenuActions">
+                  <button
+                    v-if="canPresent"
+                    type="button"
+                    role="menuitem"
+                    :disabled="busy"
+                    @click="runAction(() => board.startPresentation(card.id))"
+                  >
+                    <Icon name="play" :size="16" /><span>{{
+                      t('app.presentation.start')
+                    }}</span>
+                  </button>
+                  <button
+                    v-if="canCreateActionItem"
+                    type="button"
+                    role="menuitem"
+                    :disabled="busy"
+                    @click="runAction(() => board.createActionItem(card))"
+                  >
+                    <Icon name="checklist" :size="16" /><span>{{
+                      t('app.actionItems.fromCard')
+                    }}</span>
+                  </button>
+                  <button
+                    v-if="can('card:edit', card)"
+                    type="button"
+                    role="menuitem"
+                    :disabled="busy || locked || Boolean(activeEdit)"
+                    @click="runAction(editCard)"
+                  >
+                    <Icon name="edit" :size="16" /><span>{{
+                      t('app.editCard')
+                    }}</span>
+                  </button>
+                  <button
+                    v-if="canMove"
+                    type="button"
+                    role="menuitem"
+                    :disabled="busy || locked"
+                    @click="showView('move')"
+                  >
+                    <Icon name="columns" :size="16" /><span>{{
+                      t('app.move')
                     }}</span
-                  ><span>:</span>
-                </span>
+                    ><Icon name="right" :size="14" />
+                  </button>
+                  <button
+                    v-if="canGroup && !nested"
+                    type="button"
+                    role="menuitem"
+                    :disabled="busy || locked || !otherCards.length"
+                    @click="showView('group')"
+                  >
+                    <Icon name="group" :size="16" /><span>{{
+                      t('app.group')
+                    }}</span
+                    ><Icon name="right" :size="14" />
+                  </button>
+                  <button
+                    v-if="canUngroup && nested"
+                    type="button"
+                    role="menuitem"
+                    :disabled="busy || locked"
+                    @click="runAction(() => move(card.column))"
+                  >
+                    <Icon name="group" :size="16" /><span>{{
+                      t('app.ungroup')
+                    }}</span>
+                  </button>
+                  <button
+                    v-if="can('card:delete', card)"
+                    type="button"
+                    role="menuitem"
+                    class="danger-text"
+                    :disabled="busy || locked"
+                    @click="runAction(removeCard)"
+                  >
+                    <Icon name="delete" :size="16" />{{ t('app.delete') }}
+                  </button>
+                </template>
+              </template>
+              <template v-else>
                 <button
-                  v-if="can('comment:delete', comment)"
-                  class="icon-button danger-text"
-                  :disabled="removingComment === comment.id"
-                  :aria-label="t('app.delete')"
-                  @click="removeComment(comment)"
+                  type="button"
+                  role="menuitem"
+                  class="dropdown-back"
+                  @click="showView('actions')"
                 >
-                  <Icon name="delete" :size="14" />
+                  <Icon name="back" :size="16" /><span>{{
+                    t('app.back')
+                  }}</span>
                 </button>
-              </div>
-              <p>{{ comment.text }}</p>
-            </div>
-            <form
-              v-if="!card.parent && can('comment:create')"
-              class="comment-form"
-              @submit.prevent="addComment"
-            >
-              <input
-                v-model="commentText"
-                :placeholder="t('ui.placeholders.newComment')"
-                :aria-label="t('ui.placeholders.newComment')"
-                :maxlength="INPUT_LIMITS.commentText"
-                required
-              /><button
-                class="icon-button"
-                :disabled="busy || !commentText.trim()"
-                :aria-label="t('app.send')"
-              >
-                <Icon name="next" :size="16" />
-              </button>
-            </form>
+                <p class="dropdown-heading">
+                  {{ t(actionView === 'move' ? 'app.move' : 'app.group') }}
+                </p>
+                <template v-if="actionView === 'move' && canMove">
+                  <button
+                    v-for="column in state.columns"
+                    :key="column.id"
+                    type="button"
+                    role="menuitem"
+                    :disabled="
+                      busy || locked || (!nested && column.id === card.column)
+                    "
+                    @click="runAction(() => move(column.id))"
+                  >
+                    <Icon name="columns" :size="16" /><span>{{
+                      column.name
+                    }}</span>
+                  </button>
+                </template>
+                <template v-else-if="actionView === 'group' && canGroup">
+                  <button
+                    v-for="target in otherCards"
+                    :key="target.id"
+                    type="button"
+                    role="menuitem"
+                    :disabled="busy || locked || board.isCardLocked(target.id)"
+                    @click="runAction(() => group(target.id))"
+                  >
+                    <Icon name="group" :size="16" /><span>{{
+                      target.text.slice(0, 120)
+                    }}</span>
+                  </button>
+                </template>
+              </template>
+            </Dropdown>
           </div>
         </div>
-      </Transition>
+        <Transition
+          name="card-group"
+          :css="!presenting && !presentationLayoutChange"
+          @before-enter="
+            (element) => {
+              element.inert = false;
+            }
+          "
+          @before-leave="
+            (element) => {
+              element.inert = true;
+            }
+          "
+        >
+          <div
+            v-if="effectiveExpanded && children.length"
+            class="card-children"
+          >
+            <div class="card-children-content">
+              <RetroCard
+                v-for="child in children"
+                :key="child.id"
+                :card="child"
+                :board="board"
+                :presentation-mode="presenting ? 'child' : 'normal'"
+                nested
+              />
+            </div>
+          </div>
+        </Transition>
+        <Transition
+          name="card-comments"
+          :css="presentationMode !== 'root' && !presentationLayoutChange"
+          @before-enter="
+            (element) => {
+              element.inert = false;
+            }
+          "
+          @before-leave="
+            (element) => {
+              element.inert = true;
+            }
+          "
+        >
+          <div v-if="showComments" class="comments">
+            <div class="comments-content">
+              <div class="comments-divider">
+                <span>{{ t('app.comments') }}</span>
+              </div>
+              <div
+                v-for="comment in comments"
+                :key="comment.id"
+                class="comment-row"
+              >
+                <div class="comment-heading">
+                  <span class="comment-author">
+                    <span
+                      class="comment-name"
+                      :title="
+                        state.users.find((user) => user.id === comment.author)
+                          ?.name
+                      "
+                      >{{
+                        state.users.find((user) => user.id === comment.author)
+                          ?.name
+                      }}</span
+                    ><span>:</span>
+                  </span>
+                  <button
+                    v-if="!presenting && can('comment:delete', comment)"
+                    class="icon-button danger-text"
+                    :disabled="removingComment === comment.id"
+                    :aria-label="t('app.delete')"
+                    @click="removeComment(comment)"
+                  >
+                    <Icon name="delete" :size="14" />
+                  </button>
+                </div>
+                <p>{{ comment.text }}</p>
+              </div>
+              <Teleport
+                :to="composerTarget || 'body'"
+                :disabled="presentationMode !== 'root' || !composerTarget"
+              >
+                <form
+                  v-if="!card.parent && can('comment:create')"
+                  class="comment-form"
+                  @submit.prevent="addComment"
+                >
+                  <input
+                    v-model="commentText"
+                    :placeholder="t('ui.placeholders.newComment')"
+                    :aria-label="t('ui.placeholders.newComment')"
+                    :maxlength="INPUT_LIMITS.commentText"
+                    required
+                  /><button
+                    class="icon-button"
+                    :disabled="busy || !commentText.trim()"
+                    :aria-label="t('app.send')"
+                  >
+                    <Icon name="next" :size="16" />
+                  </button>
+                </form>
+              </Teleport>
+            </div>
+          </div>
+        </Transition>
+      </Teleport>
+      <button
+        v-if="presentationMode === 'root' && unreadComments"
+        type="button"
+        class="presentation-new-comments button secondary"
+        @click="showLatestComments"
+      >
+        {{ t('app.presentation.newComments') }} ↓
+      </button>
+      <div
+        ref="composerTarget"
+        class="presentation-composer"
+        :class="{ 'is-active': presentationMode === 'root' }"
+      ></div>
     </div>
   </article>
 </template>

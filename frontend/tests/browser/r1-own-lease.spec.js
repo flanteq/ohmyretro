@@ -284,14 +284,15 @@ test('R1 moderator demotion revokes a foreign-card edit and cannot publish its u
     await expect(cardById(owner, id).locator('.card-text')).toHaveText(
       'Foreign original',
     );
-    await card.locator('.card-menu > button').click();
+    // After foreign edit rights are revoked there are no remaining actions:
+    // an empty menu trigger is intentionally absent.
+    await expect(card.locator('.card-menu')).toHaveCount(0);
     await expect(
       editor.getByRole('menuitem', {
         name: 'Редактировать карточку',
         exact: true,
       }),
     ).toHaveCount(0);
-    await editor.keyboard.press('Escape');
     await editor.reload();
     await expect(cardById(editor, id).locator('.card-text')).toHaveText(
       'Foreign original',

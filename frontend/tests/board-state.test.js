@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { applyBoardEvent, sortCards } from '../src/lib/board-state';
+import {
+  applyBoardEvent,
+  sortCards,
+  emptyPresentation,
+  validPresentation,
+} from '../src/lib/board-state';
 const initial = () => ({
   board: {},
   cards: [
@@ -224,4 +229,41 @@ it('reparenting a child preserves former root/sibling votes and settles new fami
   expect(state.cards.find((card) => card.id === 'new-sibling').likes).toEqual(
     [],
   );
+});
+
+it('presentation state is independent from card data, with an inactive version tombstone', () => {
+  const state = initial(),
+    cards = state.cards;
+  const active = {
+    version: 1,
+    sessionId: '11111111-1111-4111-8111-111111111111',
+    targetCardId: '22222222-2222-4222-8222-222222222222',
+    targetGeneration: 1,
+    visitedRootCardIds: ['22222222-2222-4222-8222-222222222222'],
+    leaderLostDeadline: null,
+  };
+  expect(validPresentation(active)).toBe(true);
+  applyBoardEvent(state, 'state:presentation', active);
+  expect(state.presentation).toEqual(active);
+  expect(state.cards).toBe(cards);
+  applyBoardEvent(state, 'state:presentation', {
+    ...emptyPresentation(),
+    version: 2,
+  });
+  expect(state.presentation).toEqual({ ...emptyPresentation(), version: 2 });
+});
+it('presentation validator rejects partial or unsafe states', () => {
+  expect(validPresentation(emptyPresentation())).toBe(true);
+  for (const value of [
+    null,
+    [],
+    { ...emptyPresentation(), version: -1 },
+    { ...emptyPresentation(), sessionId: 'bad' },
+    {
+      ...emptyPresentation(),
+      targetCardId: '22222222-2222-4222-8222-222222222222',
+    },
+    { ...emptyPresentation(), leaderLostDeadline: 123 },
+  ])
+    expect(validPresentation(value)).toBe(false);
 });
