@@ -5,6 +5,7 @@ import Modal from './Modal.vue';
 import Icon from './Icon.vue';
 import SelectMenu from './SelectMenu.vue';
 import VisibilityOptions from './VisibilityOptions.vue';
+import AnonymityOption from './AnonymityOption.vue';
 import { createBoardApiScope } from '../lib/api';
 import { createSeriesResource } from '../lib/retro-series';
 import { captureSession, isSessionCurrent, report } from '../lib/session';
@@ -31,6 +32,7 @@ const name = ref(''),
   columns = ref([]),
   password = ref('');
 const blindMode = ref(false);
+const anonymous = ref(false);
 const busy = ref(false),
   unknown = ref(false),
   expired = ref(false),
@@ -56,6 +58,7 @@ async function refresh() {
   stale.value = false;
   if (!seeded) {
     columns.value = result.seed.columns.map((column) => ({ ...column }));
+    anonymous.value = result.seed.anonymous === true;
     seeded = true;
   }
 }
@@ -90,6 +93,7 @@ async function create() {
       board: {
         hide_ideas: blindMode.value,
         hide_votes: blindMode.value,
+        anonymous: anonymous.value,
         name: name.value.trim(),
         columns: columns.value.map((column) => ({
           name: column.name.trim(),
@@ -267,6 +271,7 @@ onBeforeUnmount(() => {
             </button>
           </fieldset>
           <VisibilityOptions v-model="blindMode" :disabled="locked" />
+          <AnonymityOption v-model="anonymous" :disabled="locked" />
           <label
             >{{ t('app.access')
             }}<input

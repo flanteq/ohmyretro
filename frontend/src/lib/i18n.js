@@ -40,6 +40,7 @@ const extra = {
       childMatch: 'Совпадение в дочерней карточке',
       noMatches: 'Ничего не найдено',
       wantSpeak: 'Просят слово',
+      handRaised: 'Просит слово',
       others: 'Остальные',
       noHands: 'Пока никто не просит слово',
       lowerHand: 'Опустить руку',
@@ -236,6 +237,14 @@ const extra = {
     removeCard: 'Удалить карточку?',
     editCard: 'Редактировать карточку',
     editingBy: 'Редактирует:',
+    anonymity: {
+      label: 'Анонимная доска',
+      creationHint:
+        'Авторы карточек и комментариев скрыты от участников и ведущих. После создания изменить это нельзя.',
+      author: 'Анонимно',
+      you: 'Вы',
+      editing: 'Карточку редактируют',
+    },
     editInterrupted:
       'Редактирование прервано. Показана последняя сохранённая версия карточки.',
     removeComment: 'Удалить комментарий?',
@@ -291,6 +300,7 @@ const extra = {
       childMatch: 'Match in a child card',
       noMatches: 'No matches',
       wantSpeak: 'Want to speak',
+      handRaised: 'Wants to speak',
       others: 'Others',
       noHands: 'No hands raised yet',
       lowerHand: 'Lower hand',
@@ -487,6 +497,14 @@ const extra = {
     removeCard: 'Delete this card?',
     editCard: 'Edit card',
     editingBy: 'Editing:',
+    anonymity: {
+      label: 'Anonymous board',
+      creationHint:
+        'Card and comment authors are hidden from participants and facilitators. This cannot be changed after creation.',
+      author: 'Anonymous',
+      you: 'You',
+      editing: 'This card is being edited',
+    },
     editInterrupted:
       'Editing interrupted. Showing the last saved version of the card.',
     removeComment: 'Delete this comment?',

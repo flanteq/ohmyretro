@@ -123,6 +123,7 @@ export async function r1Fixture(upgrade = true) {
       '013_action_item_cancellation.sql',
       '014_retro_series.sql',
       '015_board_visibility.sql',
+      '016_board_anonymity.sql',
     ])
       await pool.query(
         readFileSync(join(__dirname, '../migrations', name), 'utf8'),
@@ -246,7 +247,7 @@ export async function r1Fixture(upgrade = true) {
     client.data.boardBinding = {
       boardId,
       joinRequestId,
-      boardProtocol: 'visibility-v2',
+      boardProtocol: 'anonymous-v3',
     };
     gatewayInternals(gateway).socketToUser.set(
       client.id,

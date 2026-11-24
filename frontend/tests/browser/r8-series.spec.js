@@ -1318,26 +1318,100 @@ for (const width of [1440, 390])
     await expect(page.locator('.board-tile')).toHaveCount(3);
     const tiles = await page.locator('.board-tile').evaluateAll((nodes) =>
       nodes.map((node) => {
-        const box = (selector) =>
-          node.querySelector(selector).getBoundingClientRect();
+        const rect = (element) => {
+          const { x, y, width, height, right, bottom } =
+            element.getBoundingClientRect();
+          return { x, y, width, height, right, bottom };
+        };
+        const box = (selector) => rect(node.querySelector(selector));
+        const title = node.querySelector('.board-tile-title');
         return {
-          top: box('.tile-top').height,
-          meta: box('.tile-meta').height,
-          metaY: box('.tile-meta').y,
-          footer: box('.tile-footer').height,
-          footerY: box('.tile-footer').y,
+          card: rect(node),
+          phase: box('.tile-top .phase-label'),
+          role: box('.tile-top .board-tile-role'),
+          title: rect(title),
+          titleLineHeight: parseFloat(getComputedStyle(title).lineHeight),
+          titleScrollHeight: title.scrollHeight,
+          titleClientHeight: title.clientHeight,
+          meta: box('.tile-meta'),
+          slots: [...node.querySelectorAll('.tile-meta-slot')].map(rect),
+          footer: box('.tile-footer'),
+          overflow: node.scrollWidth > node.clientWidth + 1,
         };
       }),
     );
     for (const tile of tiles) {
-      expect(tile.top).toBe(32);
-      expect(tile.meta).toBe(width <= 420 ? 66 : 32);
-      expect(tile.footer).toBe(50);
+      expect(Math.abs(tile.phase.height - 22)).toBeLessThanOrEqual(1);
+      expect(
+        Math.abs(tile.role.height - tile.phase.height),
+      ).toBeLessThanOrEqual(1);
+      expect(tile.slots).toHaveLength(4);
+      expect(tile.overflow).toBe(false);
+      for (const block of [
+        tile.phase,
+        tile.role,
+        tile.title,
+        tile.meta,
+        tile.footer,
+        ...tile.slots,
+      ]) {
+        expect(block.width).toBeGreaterThan(0);
+        expect(block.height).toBeGreaterThan(0);
+        expect(block.x).toBeGreaterThanOrEqual(tile.card.x - 1);
+        expect(block.right).toBeLessThanOrEqual(tile.card.right + 1);
+        expect(block.y).toBeGreaterThanOrEqual(tile.card.y - 1);
+        expect(block.bottom).toBeLessThanOrEqual(tile.card.bottom + 1);
+      }
+      expect(tile.footer.y).toBeGreaterThanOrEqual(tile.meta.bottom - 1);
     }
     if (width === 1440) {
-      expect(new Set(tiles.map((tile) => tile.metaY)).size).toBe(1);
-      expect(new Set(tiles.map((tile) => tile.footerY)).size).toBe(1);
+      const spread = (values) => Math.max(...values) - Math.min(...values);
+      expect(spread(tiles.map((tile) => tile.card.height))).toBeLessThanOrEqual(
+        1,
+      );
+      expect(spread(tiles.map((tile) => tile.meta.y))).toBeLessThanOrEqual(1);
+      expect(spread(tiles.map((tile) => tile.footer.y))).toBeLessThanOrEqual(1);
+      expect(
+        spread(tiles.map((tile) => tile.footer.height)),
+      ).toBeLessThanOrEqual(1);
+      for (const tile of tiles) {
+        const centers = tile.slots.map((slot) => slot.y + slot.height / 2);
+        expect(spread(centers)).toBeLessThanOrEqual(1);
+        for (let index = 1; index < tile.slots.length; index++)
+          expect(tile.slots[index - 1].right).toBeLessThanOrEqual(
+            tile.slots[index].x + 1,
+          );
+        expect(tile.title.height).toBeLessThanOrEqual(
+          tile.titleLineHeight * 2 + 1,
+        );
+      }
+    } else {
+      // Mobile uses full titles and content height; stacked footers are not a
+      // shared desktop baseline and the long title must remain fully visible.
+      expect(tiles[1].title.height).toBeGreaterThan(
+        tiles[1].titleLineHeight * 2,
+      );
+      expect(tiles[1].titleScrollHeight).toBeLessThanOrEqual(
+        tiles[1].titleClientHeight + 1,
+      );
+      expect(tiles[1].card.height).toBeGreaterThan(tiles[0].card.height);
     }
+    const boardTiles = page.locator('.board-tile');
+    for (let index = 0; index < 3; index++) {
+      const tile = boardTiles.nth(index);
+      await expect(tile.locator('.tile-meta-members > span')).toHaveText('5');
+      await expect(tile.locator('.tile-meta-cards > span')).toHaveText('0');
+      await expect(tile.locator('.tile-meta-date time')).toHaveAttribute(
+        'datetime',
+        '2026-11-18T23:00:00Z',
+      );
+      await expect(
+        tile.locator('.tile-meta-tasks .board-item-summary > span'),
+      ).toHaveText(index === 0 ? '0/1' : '2/5');
+    }
+    await expect(boardTiles.nth(1).locator('.board-tile-title')).toHaveText(
+      'A deliberately long meeting title '.repeat(4),
+    );
     const longSeries = page
       .locator('.board-tile')
       .last()
@@ -1920,7 +1994,7 @@ for (const width of [320, 390, 1440])
     const mock = await fixture(page, { historyPaged: true });
     await page.setViewportSize({ width, height: 950 });
     await page.goto('/myboards');
-    await clickControl(page, page.locator('.tile-top .series-link'));
+    await clickControl(page, page.locator('.board-tile .series-link'));
     const history = page.getByRole('dialog', {
       name: /^Серия:/,
       exact: true,
@@ -2033,7 +2107,7 @@ for (const width of [1440, 390, 320])
       path: test.info().outputPath(`overview-${width}.png`),
       fullPage: true,
     });
-    await clickControl(page, page.locator('.tile-top .series-link'));
+    await clickControl(page, page.locator('.board-tile .series-link'));
     const history = page.getByRole('dialog', {
       name: /^Серия:/,
       exact: true,
@@ -2160,7 +2234,7 @@ for (const width of [1440, 320])
       path: test.info().outputPath(`slots-search-${width}.png`),
       fullPage: true,
     });
-    await clickControl(page, page.locator('.tile-top .series-link'));
+    await clickControl(page, page.locator('.board-tile .series-link'));
     const history = page.locator('.series-history-dialog');
     await expect(history.getByRole('heading', { level: 2 })).toHaveText(
       'Серия: ' + 'S'.repeat(150),
@@ -2308,7 +2382,7 @@ test('history title fallback uses no cached summary name while waiting or withou
   const mock = await fixture(page, { longSeries: true });
   mock.holdHistory();
   await page.goto('/myboards');
-  await clickControl(page, page.locator('.tile-top .series-link'));
+  await clickControl(page, page.locator('.board-tile .series-link'));
   const history = page.locator('.series-history-dialog');
   await expect(history.getByRole('heading', { level: 2 })).toHaveText(
     'Встречи серии',
@@ -2590,29 +2664,93 @@ for (const width of [320, 1440])
       await expect(tiles.nth(1).locator('.board-item-summary')).toHaveText(
         '1234/5000',
       );
+      for (let index = 0; index < 3; index++) {
+        await expect(
+          tiles.nth(index).locator('.tile-meta-members > span'),
+        ).toHaveText('123456');
+        await expect(
+          tiles.nth(index).locator('.tile-meta-cards > span'),
+        ).toHaveText(index === 1 ? '5000' : '0');
+      }
+      await expect(tiles.last().locator('.board-item-summary')).toHaveText(
+        '2/5',
+      );
       const geometry = await tiles.locator('.tile-meta').evaluateAll((nodes) =>
         nodes.map((node) => {
-          const outer = node.getBoundingClientRect();
-          return [...node.children].map((child) => {
-            const box = child.getBoundingClientRect();
-            return {
-              x: box.x - outer.x,
-              y: box.y - outer.y,
-              width: box.width,
-              overflow: child.scrollWidth > child.clientWidth + 1,
-            };
-          });
+          const rect = (element) => {
+            const { x, y, right, bottom, width, height } =
+              element.getBoundingClientRect();
+            return { x, y, right, bottom, width, height };
+          };
+          return {
+            card: rect(node.closest('.board-tile')),
+            meta: rect(node),
+            overflow: node.scrollWidth > node.clientWidth + 1,
+            slots: [...node.children].map((child) => {
+              const content = child.querySelector('span, time');
+              const range = document.createRange();
+              if (content) range.selectNodeContents(content);
+              return {
+                box: rect(child),
+                overflow:
+                  child.scrollWidth > child.clientWidth + 1 ||
+                  child.scrollHeight > child.clientHeight + 1,
+                content: content
+                  ? {
+                      fontSize: parseFloat(getComputedStyle(content).fontSize),
+                      lines: [...range.getClientRects()].map((line) => ({
+                        x: line.x,
+                        y: line.y,
+                        right: line.right,
+                        bottom: line.bottom,
+                        width: line.width,
+                        height: line.height,
+                      })),
+                    }
+                  : null,
+              };
+            }),
+          };
         }),
       );
+      const expectContained = (inner, outer) => {
+        expect(inner.width).toBeGreaterThan(0);
+        expect(inner.height).toBeGreaterThan(0);
+        expect(inner.x).toBeGreaterThanOrEqual(outer.x - 1);
+        expect(inner.right).toBeLessThanOrEqual(outer.right + 1);
+        expect(inner.y).toBeGreaterThanOrEqual(outer.y - 1);
+        expect(inner.bottom).toBeLessThanOrEqual(outer.bottom + 1);
+      };
       for (const row of geometry) {
-        expect(row.every((cell) => !cell.overflow)).toBe(true);
-        // Equal CSS Grid tracks may round to adjacent 1/64px layout units.
-        for (let index = 0; index < row.length; index++)
-          for (const key of ['x', 'y', 'width'])
-            expect(
-              Math.abs(row[index][key] - geometry[0][index][key]),
-            ).toBeLessThan(0.1);
+        expect(row.overflow).toBe(false);
+        expectContained(row.meta, row.card);
+        expect(row.slots).toHaveLength(4);
+        for (const cell of row.slots) {
+          expect(cell.overflow).toBe(false);
+          expectContained(cell.box, row.meta);
+          if (cell.content) {
+            expect(cell.content.fontSize).toBeGreaterThanOrEqual(12);
+            expect(cell.content.lines.length).toBeGreaterThan(0);
+            for (const line of cell.content.lines)
+              expectContained(line, cell.box);
+          }
+        }
+        // Extreme counts may wrap to another flex row. Their slots must remain
+        // separate and readable instead of matching other tiles' track widths.
+        for (let index = 0; index < row.slots.length; index++)
+          for (let other = index + 1; other < row.slots.length; other++) {
+            const first = row.slots[index].box;
+            const second = row.slots[other].box;
+            const overlapX =
+              Math.min(first.right, second.right) - Math.max(first.x, second.x);
+            const overlapY =
+              Math.min(first.bottom, second.bottom) -
+              Math.max(first.y, second.y);
+            expect(overlapX <= 1 || overlapY <= 1).toBe(true);
+          }
       }
+      expect(geometry[0].slots[3].content).toBeNull();
+      expect(geometry[0].slots[3].box.width).toBeGreaterThanOrEqual(44);
       await openFilters(page);
       await expect(
         page.locator('.myboards-search-panel .form-field > span'),

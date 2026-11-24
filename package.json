@@ -1,6 +1,6 @@
 {
   "name": "retroboard",
-  "version": "0.9.0",
+  "version": "0.10.0",
   "description": "",
   "author": "",
   "private": true,
@@ -26,8 +26,8 @@
     "build:client": "vite build --config frontend/vite.config.mjs",
     "dev:client": "vite --config frontend/vite.config.mjs --host 0.0.0.0",
     "test:client": "vitest run --config frontend/vite.config.mjs",
-    "test:browser": "playwright test --config frontend/playwright.config.mjs",
-    "test:migrations": "node scripts/test-migrations.cjs"
+    "test:browser": "playwright test --config frontend/playwright.ci.config.mjs",
+    "test:migrations": "node scripts/ci/test-migrations.cjs"
   },
   "dependencies": {
     "@lucide/vue": "^1.0.0",

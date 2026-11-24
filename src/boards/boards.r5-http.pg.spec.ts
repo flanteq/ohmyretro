@@ -461,7 +461,7 @@ r3Describe('R5 real HTTP and acknowledged WS boundaries', () => {
       }
       const ack = (await socket.timeout(3000).emitWithAck('board:join', {
         admissionId: randomUUID(),
-        boardProtocol: 'visibility-v2' as const,
+        boardProtocol: 'anonymous-v3' as const,
         admissionMode: 'enter',
         boardId: created.boardId,
         joinRequestId: randomUUID(),

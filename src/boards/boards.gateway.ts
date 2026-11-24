@@ -1,12 +1,18 @@
 import { VISIBILITY_FIELDS } from './board-visibility';
 import { continuationCapability } from './series/types';
 import { BoardMessage } from './board-message';
-import { boardShape, boardSemantic } from '../common/runtime-validation';
+import {
+  boardShape,
+  boardSemantic,
+  rejectAnonymousUpdate,
+} from '../common/runtime-validation';
 import {
   projectSnapshot,
   projectRefs,
   projectEdit,
   projectBoard,
+  projectEventForViewer,
+  projectOwnEdit,
   pick,
 } from './board-projections';
 import type { IncomingMessage, ServerResponse } from 'node:http';
@@ -152,7 +158,7 @@ export type EditSaveRequest = CardCommandRequest & {
 };
 export type EphemeralSuccess = {
   ok: true;
-  edit?: CardEdit;
+  edit?: CardEdit | { cardId: string; editId: string };
   commandId?: string;
   joinRequestId?: string;
   replayed?: boolean;
@@ -411,6 +417,39 @@ export class BoardsGateway {
       const client = this.sockets.get(socketId);
       if (!client) throw new Error('AUTH_UNAUTHORIZED');
       this.assertCurrentAuth(client);
+      const binding = client.data.boardBinding;
+      if (!binding) throw new Error('BOARD_NOT_JOINED');
+      const anonymous = coordinator.anonymous(binding.boardId);
+      // Missing trusted mode must never fall back to an ordinary publication.
+      if (anonymous === undefined) throw new Error('BOARD_NOT_JOINED');
+      if (anonymous) {
+        const envelope = payload as {
+          changes?: { event: string; payload: unknown }[];
+          event?: string;
+          payload?: unknown;
+        };
+        const viewer = { anonymous, userId: client.data.user!.sub };
+        payload = envelope.changes
+          ? {
+              ...envelope,
+              changes: envelope.changes.map((change) => ({
+                event: change.event,
+                payload: projectEventForViewer(
+                  change.event,
+                  change.payload,
+                  viewer,
+                ),
+              })),
+            }
+          : {
+              ...envelope,
+              payload: projectEventForViewer(
+                envelope.event!,
+                envelope.payload,
+                viewer,
+              ),
+            };
+      }
       if (volatile) {
         const binding = client.data.boardBinding;
         const cursor = coordinator.cursor(socketId);
@@ -856,6 +895,10 @@ export class BoardsGateway {
 
   private async reconcile(context: BoardTransaction, presentation = true) {
     const boardId = context.board.id;
+    this.coordinator.rememberBoard({
+      id: boardId,
+      anonymous: context.board.anonymous ?? false,
+    });
     const latest = String(context.board.commit_revision);
     const previous = this.coordinator.marker(boardId);
     if (previous !== undefined && previous !== latest) {
@@ -1843,6 +1886,7 @@ export class BoardsGateway {
   }
 
   private teardownBoard(boardId: string) {
+    this.coordinator.forgetBoard(boardId);
     this.presentationLosses.delete(boardId);
     this.snapshotCache.delete(boardId);
     for (const client of this.sockets.values())
@@ -2020,13 +2064,19 @@ export class BoardsGateway {
       | Awaited<ReturnType<BoardsService['getBoardState']>>,
   ) {
     const state = core ?? (await this.boardsService.getBoardState(boardId, db));
+    this.coordinator.rememberBoard({
+      id: boardId,
+      anonymous: state.board.anonymous ?? false,
+    });
     this.assertReadPrincipal(client, user);
     const roles = await this.boardsRepo.getBoardRoles(boardId, db);
     this.assertReadPrincipal(client, user);
-    const users = await this.boardsService.getUsersByBoard(boardId, db, [
-      ...this.getBoardClients(boardId).map((present) => present.id),
-      user.sub,
-    ]);
+    const users = await this.boardsService.getUsersByBoard(
+      boardId,
+      db,
+      [...this.getBoardClients(boardId).map((present) => present.id), user.sub],
+      state.board.anonymous ?? false,
+    );
     this.assertReadPrincipal(client, user);
     const userLikes = await this.boardsService.getUserLikesCount(
       boardId,
@@ -2332,21 +2382,26 @@ export class BoardsGateway {
             // These ephemeral fields are captured after exact old lease release.
             client.emit(
               'board:state',
-              projectSnapshot({
-                ...state,
-                ...cursor,
-                boardProtocol: BOARD_PROTOCOL,
-                presentation: this.coordinator.presentation.read(data.boardId),
-                presentationHands: this.coordinator.presentation.readHands(
-                  data.boardId,
-                  user.sub,
-                ),
-                requestId: data.requestId,
-                serverTime: Date.now(),
-                ownEdit: this.cardEdits.own(data.boardId, client.id),
-                edits: this.cardEdits.snapshot(data.boardId),
-                icebreakers,
-              }),
+              projectSnapshot(
+                {
+                  ...state,
+                  ...cursor,
+                  boardProtocol: BOARD_PROTOCOL,
+                  presentation: this.coordinator.presentation.read(
+                    data.boardId,
+                  ),
+                  presentationHands: this.coordinator.presentation.readHands(
+                    data.boardId,
+                    user.sub,
+                  ),
+                  requestId: data.requestId,
+                  serverTime: Date.now(),
+                  ownEdit: this.cardEdits.own(data.boardId, client.id),
+                  edits: this.cardEdits.snapshot(data.boardId),
+                  icebreakers,
+                },
+                { anonymous: state.board.anonymous ?? false, userId: user.sub },
+              ),
             );
             if (isNew)
               this.coordinator.emit(
@@ -2550,21 +2605,26 @@ export class BoardsGateway {
             );
             client.emit(
               'board:state',
-              projectSnapshot({
-                ...state,
-                ...cursor,
-                boardProtocol: BOARD_PROTOCOL,
-                presentation: this.coordinator.presentation.read(data.boardId),
-                presentationHands: this.coordinator.presentation.readHands(
-                  data.boardId,
-                  user.sub,
-                ),
-                requestId: data.requestId,
-                serverTime: Date.now(),
-                ownEdit: this.cardEdits.own(data.boardId, client.id),
-                edits: this.cardEdits.snapshot(data.boardId),
-                icebreakers,
-              }),
+              projectSnapshot(
+                {
+                  ...state,
+                  ...cursor,
+                  boardProtocol: BOARD_PROTOCOL,
+                  presentation: this.coordinator.presentation.read(
+                    data.boardId,
+                  ),
+                  presentationHands: this.coordinator.presentation.readHands(
+                    data.boardId,
+                    user.sub,
+                  ),
+                  requestId: data.requestId,
+                  serverTime: Date.now(),
+                  ownEdit: this.cardEdits.own(data.boardId, client.id),
+                  edits: this.cardEdits.snapshot(data.boardId),
+                  icebreakers,
+                },
+                { anonymous: state.board.anonymous ?? false, userId: user.sub },
+              ),
             );
             return {
               ok: true,
@@ -2638,6 +2698,7 @@ export class BoardsGateway {
                 data.boardId,
                 context.client,
                 this.getBoardClients(data.boardId).map((present) => present.id),
+                context.board.anonymous ?? false,
               );
               this.assertReadPrincipal(client, user);
               return users;
@@ -3103,7 +3164,9 @@ export class BoardsGateway {
           );
           return {
             ok: true,
-            edit: projectEdit(old.edit),
+            edit: context.board.anonymous
+              ? projectOwnEdit(old.edit)!
+              : projectEdit(old.edit),
             commandId: data.commandId,
             joinRequestId: data.joinRequestId,
             replayed: true,
@@ -3141,17 +3204,20 @@ export class BoardsGateway {
         };
         context.afterCommit(() => {
           this.assertEditClient(client, data.boardId);
-          result.edit = this.cardEdits.acquire(
+          const acquired = this.cardEdits.acquire(
             data.boardId,
             data.cardId,
             client.id,
             client.data.user!.sub,
             client.data.user!.name,
           );
+          result.edit = context.board.anonymous
+            ? projectOwnEdit(acquired)!
+            : acquired;
           memos.set(data.commandId, {
             fingerprint,
             joinRequestId: data.joinRequestId,
-            edit: result.edit,
+            edit: acquired,
             acceptedAt: Date.now(),
             retainUntil:
               Math.max(Date.now() + 600000, data.issuedAt + 600000) + 1,
@@ -4155,6 +4221,7 @@ export class BoardsGateway {
     ) => Promise<HttpOutcome>,
   ): Promise<HttpCommandResult> {
     try {
+      rejectAnonymousUpdate(input);
       validateCommand(input);
       const fingerprint = commandFingerprint(op, business);
       return await this.runHttp<DurableSuccess & { value?: HttpValue }>(
@@ -4534,12 +4601,18 @@ export class BoardsGateway {
           // enqueue a profile delta. A captured HTTP DTO may already be stale.
           users = await this.boardsRepo.withBoardTransaction(
             boardId,
-            ({ client: db }) =>
-              this.boardsService.getUsersByBoard(
+            ({ client: db, board }) => {
+              this.coordinator.rememberBoard({
+                id: boardId,
+                anonymous: board.anonymous ?? false,
+              });
+              return this.boardsService.getUsersByBoard(
                 boardId,
                 db,
                 this.getBoardClients(boardId).map((entry) => entry.id),
-              ),
+                board.anonymous ?? false,
+              );
+            },
           );
         } catch (error) {
           this.coordinator.dirty(boardId);

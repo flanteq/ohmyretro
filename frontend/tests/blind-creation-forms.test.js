@@ -27,6 +27,7 @@ vi.mock('../src/lib/retro-series', () => ({
       series: { id: 'series', name: 'Existing series' },
       continuation: { canContinue: true, version: 1 },
       seed: {
+        anonymous: true,
         hide_ideas: true,
         hide_votes: true,
         columns: [
@@ -122,6 +123,60 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 describe('one default-off Blind creation switch', () => {
+  it.each(['normal', 'root', 'child'])(
+    'anonymous %s cards never render names, avatars or identity tooltips',
+    async (presentationMode) => {
+      const card = {
+        id: 'idea',
+        text: 'An idea',
+        author: 'foreign',
+        isMine: false,
+        likesCount: 0,
+        likedByMe: false,
+        comments: 1,
+      };
+      const board = {
+        state: {
+          board: { anonymous: true, phase: 'brainstorm' },
+          cards: [card],
+          comments: [
+            {
+              id: 'reply',
+              card: 'idea',
+              text: 'A reply',
+              author: 'foreign',
+              isMine: false,
+            },
+          ],
+          users: [
+            { id: 'foreign', name: 'Secret author', avatar: '/secret-avatar' },
+          ],
+          edits: [{ cardId: 'idea', editing: true, name: 'Secret editor' }],
+          columns: [],
+          actionItems: [],
+        },
+        activeEdit: ref(null),
+        savingEdit: ref(false),
+        editUsable: ref(false),
+        ready: ref(true),
+        busy: ref(false),
+        visibilityEpoch: ref(0),
+        grabbed: new Set(),
+        drag: { state: {} },
+        can: () => false,
+        isCardLocked: () => true,
+      };
+      const html = await renderToString(
+        createSSRApp(RetroCard, { card, board, presentationMode }),
+      );
+      expect(html).not.toMatch(
+        /Secret author|Secret editor|secret-avatar|class="avatar|class="card-author"/,
+      );
+      expect(html).toContain('app.anonymity.author');
+      if (presentationMode === 'normal')
+        expect(html).toContain('app.anonymity.editing');
+    },
+  );
   it('uses all raw cards and votes for existing-board eligibility instead of the empty display projection', async () => {
     const board = {
       state: {
@@ -197,11 +252,13 @@ describe('one default-off Blind creation switch', () => {
     '%s starts unchecked and submits both flags for default, on and off',
     async (name, component, props) => {
       const { html, setup } = await form(component, props);
-      expect(html.match(/role="switch"/g) || []).toHaveLength(1);
+      expect(html.match(/role="switch"/g) || []).toHaveLength(2);
       expect(setup.blindMode).toBe(false);
+      expect(setup.anonymous).toBe(name === 'ContinueRetro');
       setup.name = 'New retrospective';
       for (const enabled of [false, true, false]) {
         setup.blindMode = enabled;
+        setup.anonymous = enabled;
         await setup.create();
         const options = harness.mutate.mock.calls.at(-1)?.[1];
         expect(options).toBeDefined();
@@ -210,6 +267,7 @@ describe('one default-off Blind creation switch', () => {
         expect(payload).toMatchObject({
           hide_ideas: enabled,
           hide_votes: enabled,
+          anonymous: enabled,
         });
         if (name === 'ContinueRetro')
           expect(payload.columns).toEqual([

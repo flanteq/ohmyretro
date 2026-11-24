@@ -884,7 +884,7 @@ r3Describe(
       expect(messages).toEqual([]);
     });
 
-    it.each(['presentation-v2', 'visibility-v1'])(
+    it.each(['presentation-v2', 'visibility-v1', 'visibility-v2'])(
       'rejects incompatible %s before returning board state',
       async (boardProtocol) => {
         const owner = await f.user('google'),
@@ -930,7 +930,15 @@ r3Describe('R10 compatible migration defaults', () => {
           'utf8',
         ),
       );
+      // Current repository INSERT includes the later independent anonymous flag.
+      await f.pool.query(
+        readFileSync(
+          join(__dirname, '../../migrations/016_board_anonymity.sql'),
+          'utf8',
+        ),
+      );
       expect(await f.boards.getBoardById(old.id)).toMatchObject({
+        anonymous: false,
         hide_ideas: false,
         hide_votes: false,
       });

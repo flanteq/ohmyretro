@@ -26,6 +26,7 @@ const props = defineProps({
   compact: Boolean,
   exportEnabled: { type: Boolean, default: true },
   keepVisible: Boolean,
+  anonymous: Boolean,
   menuLabel: String,
 });
 const actorSession = captureSession();
@@ -51,6 +52,9 @@ const label = computed(() =>
 );
 const permitted = computed(
   () => status.value?.canExport && status.value?.closed,
+);
+const authorsAllowed = computed(
+  () => !props.anonymous && status.value?.authorsAllowed,
 );
 
 async function refreshStatus() {
@@ -137,7 +141,7 @@ async function download(format, close) {
       method: 'POST',
       body: {
         format,
-        includeAuthors: status.value.authorsAllowed && includeAuthors.value,
+        includeAuthors: Boolean(authorsAllowed.value && includeAuthors.value),
         locale: locale.value,
       },
       type: REPORT_TYPES[format],
@@ -297,7 +301,7 @@ onBeforeUnmount(dispose);
             </template>
             <template v-else-if="permitted">
               <button
-                v-if="status.authorsAllowed"
+                v-if="authorsAllowed"
                 type="button"
                 role="menuitemcheckbox"
                 :aria-checked="includeAuthors"
@@ -308,7 +312,11 @@ onBeforeUnmount(dispose);
                 /></span>
                 <span>{{ t('app.export.authors') }}</span>
               </button>
-              <div class="export-separator" role="separator"></div>
+              <div
+                v-if="authorsAllowed"
+                class="export-separator"
+                role="separator"
+              ></div>
               <button
                 v-for="format in status.formats"
                 :key="format"

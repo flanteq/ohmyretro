@@ -20,7 +20,19 @@ import {
 } from './session';
 import { t } from './i18n';
 import { INPUT_LIMITS, validateText } from './input-validation';
-import { ideasHidden, votesHidden, projectBoardView } from './board-visibility';
+import {
+  ideasHidden,
+  votesHidden,
+  projectBoardView,
+  isMine,
+  likedByMe,
+} from './board-visibility';
+import {
+  anonymousSnapshot,
+  anonymousFrame,
+  ownEdit,
+  anonymousReaction,
+} from './board-privacy';
 import { requestError } from './request-error';
 import { can as check } from './policy';
 import {
@@ -59,6 +71,7 @@ export function useBoard(boardId) {
     users: [],
     icebreakers: [],
     edits: [],
+    ownEdit: null,
     actionItems: [],
     presentation: emptyPresentation(),
     presentationHands: emptyPresentationHands(),
@@ -93,7 +106,24 @@ export function useBoard(boardId) {
     reactions = ref([]);
   const visibleCard = (id) =>
     !ideasHidden(state.board) ||
-    state.cards.some((card) => card.id === id && card.author === actorId);
+    state.cards.some((card) => card.id === id && isMine(card, actorId));
+  const ownLease = () =>
+    state.board.anonymous
+      ? state.ownEdit
+      : state.edits.find((lease) => lease.userId === actorId);
+  const hasOwnLease = (edit) =>
+    Boolean(
+      edit &&
+      (state.board.anonymous
+        ? state.ownEdit?.cardId === edit.cardId &&
+          state.ownEdit?.editId === edit.editId
+        : state.edits.some(
+            (lease) =>
+              lease.cardId === edit.cardId &&
+              lease.editId === edit.editId &&
+              lease.userId === actorId,
+          )),
+    );
   watch(
     () => [ideasHidden(state.board), votesHidden(state.board)],
     ([hiddenIdeas, hiddenVotes], [previousIdeas, previousVotes]) => {
@@ -106,9 +136,8 @@ export function useBoard(boardId) {
         edit.text = '';
         cancelEdit();
       }
-      for (const lease of state.edits)
-        if (lease.userId === actorId && !visibleCard(lease.cardId))
-          cancelViewLease(lease);
+      const lease = ownLease();
+      if (lease && !visibleCard(lease.cardId)) cancelViewLease(lease);
       clearGrabbed();
     },
     { flush: 'sync' },
@@ -445,7 +474,10 @@ export function useBoard(boardId) {
           (id) =>
             !visibleCard(id) ||
             (entry.ideaViewEpoch !== ideaViewEpoch.value &&
-              state.cards.find((card) => card.id === id)?.author !== actorId),
+              !isMine(
+                state.cards.find((card) => card.id === id),
+                actorId,
+              )),
         )
     ) {
       finishRequest(
@@ -549,6 +581,8 @@ export function useBoard(boardId) {
             recoverRequest(entry);
             return;
           }
+          if (state.board.anonymous && response.edit)
+            response = { ...response, edit: ownEdit(response.edit) };
           const outcome =
             response.ok === true
               ? { ...response, status: response.status || 'applied' }
@@ -632,12 +666,19 @@ export function useBoard(boardId) {
         return false;
       }
     }
+    let nextOwnEdit = state.ownEdit;
+    let ownEditChanged = false;
     for (const { event, payload } of batch.changes) {
       if (event === 'state:presentation:hand') {
         if (applyHandDelta(state, payload, actorId) === 'gap') {
           requestSnapshot();
           return false;
         }
+      } else if (event === 'state:edit:own' && state.board.anonymous) {
+        // A release/acquire pair is one committed state. Never expose its
+        // transient private null to the editor's permission/lease checks.
+        nextOwnEdit = ownEdit(payload);
+        ownEditChanged = true;
       } else applyBoardEvent(state, event, payload);
       if (event === 'state:board:phase') clearGrabbed();
       if (['event:card:move', 'event:card:group'].includes(event))
@@ -648,6 +689,7 @@ export function useBoard(boardId) {
         return false;
       }
     }
+    if (ownEditChanged) state.ownEdit = nextOwnEdit;
     releaseObservedPresentationRequest();
     if (
       batch.changes.some(({ event }) =>
@@ -664,6 +706,7 @@ export function useBoard(boardId) {
     state.presentation = emptyPresentation();
     state.presentationHands = emptyPresentationHands();
     clearReactions();
+    state.ownEdit = null;
     for (const key of [
       'board',
       'columns',
@@ -814,7 +857,7 @@ export function useBoard(boardId) {
         requestId,
         ...(initial
           ? {
-              boardProtocol: 'visibility-v2',
+              boardProtocol: 'anonymous-v3',
               admissionId,
               admissionMode: admissionAttempted ? 'resume' : 'enter',
             }
@@ -832,7 +875,7 @@ export function useBoard(boardId) {
         if (
           initial &&
           response?.ok === true &&
-          response.boardProtocol !== 'visibility-v2'
+          response.boardProtocol !== 'anonymous-v3'
         ) {
           admissionFailure({ code: 'PROTOCOL_MISMATCH' });
           return;
@@ -880,7 +923,7 @@ export function useBoard(boardId) {
       pending.binding !== joinRequestId
     )
       return;
-    if (snapshot.boardProtocol !== 'visibility-v2') {
+    if (snapshot.boardProtocol !== 'anonymous-v3') {
       admissionFailure({ code: 'PROTOCOL_MISMATCH' });
       return;
     }
@@ -896,6 +939,7 @@ export function useBoard(boardId) {
       clearSnapshot(false);
       return;
     }
+    snapshot = anonymousSnapshot(snapshot);
     const accepted = acceptBoardSnapshot(stream, snapshot, pending.generation);
     if (!accepted.snapshot) return;
     if (!accepted.needsSync) resetReadRecovery();
@@ -912,6 +956,7 @@ export function useBoard(boardId) {
       'actionItems',
     ])
       state[key] = snapshot[key] || (key === 'board' ? {} : []);
+    state.ownEdit = ownEdit(snapshot.ownEdit);
     state.presentation = { ...snapshot.presentation };
     state.presentationHands = {
       ...snapshot.presentationHands,
@@ -939,7 +984,7 @@ export function useBoard(boardId) {
         editBinding === joinRequestId &&
         snapshot.ownEdit?.editId === activeEdit.value.editId &&
         snapshot.ownEdit?.cardId === activeEdit.value.cardId &&
-        state.edits.some((edit) => edit.editId === activeEdit.value.editId) &&
+        hasOwnLease(activeEdit.value) &&
         can(
           'card:edit',
           state.cards.find((card) => card.id === activeEdit.value.cardId),
@@ -961,14 +1006,18 @@ export function useBoard(boardId) {
       entry.originBinding === joinRequestId &&
       snapshot.ownEdit?.cardId === entry.intent.payload.cardId
     ) {
-      const own = state.edits.find(
-        (edit) =>
-          edit.editId === snapshot.ownEdit.editId &&
-          edit.cardId === snapshot.ownEdit.cardId &&
-          edit.userId === actorId,
-      );
+      const own = state.board.anonymous
+        ? state.ownEdit
+        : state.edits.find(
+            (edit) =>
+              edit.editId === snapshot.ownEdit.editId &&
+              edit.cardId === snapshot.ownEdit.cardId &&
+              edit.userId === actorId,
+          );
       if (
         own &&
+        own.editId === snapshot.ownEdit.editId &&
+        own.cardId === entry.intent.payload.cardId &&
         can(
           'card:edit',
           state.cards.find((card) => card.id === own.cardId),
@@ -1081,7 +1130,7 @@ export function useBoard(boardId) {
   const myRole = computed(() => me.value?.role || null);
   const usedLikes = computed(() =>
     state.cards.reduce(
-      (count, card) => count + (card.likes?.includes(actorId) ? 1 : 0),
+      (count, card) => count + (likedByMe(card, actorId) ? 1 : 0),
       0,
     ),
   );
@@ -1116,12 +1165,7 @@ export function useBoard(boardId) {
       editConnection === connectionGeneration &&
       editBinding === joinRequestId &&
       state.board.phase !== 'discussion' &&
-      state.edits.some(
-        (lease) =>
-          lease.cardId === edit.cardId &&
-          lease.editId === edit.editId &&
-          lease.userId === actorId,
-      ) &&
+      hasOwnLease(edit) &&
       can(
         'card:edit',
         state.cards.find((card) => card.id === edit.cardId),
@@ -1280,11 +1324,19 @@ export function useBoard(boardId) {
     )
       return;
     reactionPending.value = true;
+    const connection = connectionGeneration,
+      binding = joinRequestId;
     try {
       const outcome = await socialCommand('presentation:reaction', {
         expectedTargetGeneration: state.presentation.targetGeneration,
         emoji,
       });
+      if (
+        !isCurrent() ||
+        connection !== connectionGeneration ||
+        binding !== joinRequestId
+      )
+        return outcome;
       if (boardCommandApplied(outcome))
         reactionUntil.value = Math.max(reactionUntil.value, boardTime() + 8000);
       else if (Number.isFinite(outcome?.retryAfterMs))
@@ -1324,6 +1376,7 @@ export function useBoard(boardId) {
       status.value = 'offline';
       clearGrabbed();
       state.edits = [];
+      state.ownEdit = null;
       clearSnapshot(false);
       progressRequest = null;
       for (const entry of queuedRequests.splice(0))
@@ -1346,7 +1399,11 @@ export function useBoard(boardId) {
     socket.on('board:state', receiveSnapshot);
     socket.on('board:event', (frame) => {
       if (!isCurrent() || frame?.joinRequestId !== joinRequestId) return;
-      const accepted = acceptBoardEvent(stream, frame, stream.generation);
+      const accepted = acceptBoardEvent(
+        stream,
+        anonymousFrame(frame, state.board.anonymous),
+        stream.generation,
+      );
       stream = accepted.stream;
       for (const batch of accepted.batches) if (!applyChanges(batch)) return;
       if (accepted.needsSync) requestSnapshot();
@@ -1373,11 +1430,18 @@ export function useBoard(boardId) {
       )
         return;
       if (frame.event === 'event:presentation:reaction') {
-        const value = frame.payload,
+        const value = state.board.anonymous
+            ? anonymousReaction(frame.payload)
+            : frame.payload,
           now = boardTime();
         if (
           !ready.value ||
-          !validReaction(value, state.presentation, now) ||
+          !validReaction(
+            value,
+            state.presentation,
+            now,
+            state.board.anonymous,
+          ) ||
           seenReactions.has(value.eventId) ||
           document.hidden
         )
@@ -1482,7 +1546,7 @@ export function useBoard(boardId) {
     if (
       response?.edit &&
       (!visibleCard(card.id) ||
-        (card.author !== actorId && viewEpoch !== ideaViewEpoch.value))
+        (!isMine(card, actorId) && viewEpoch !== ideaViewEpoch.value))
     ) {
       cancelViewLease(response.edit);
       return false;
@@ -1492,8 +1556,8 @@ export function useBoard(boardId) {
       !response.edit ||
       !ready.value ||
       !visibleCard(card.id) ||
-      (card.author !== actorId && viewEpoch !== ideaViewEpoch.value) ||
-      !state.edits.some((edit) => edit.editId === response.edit.editId)
+      (!isMine(card, actorId) && viewEpoch !== ideaViewEpoch.value) ||
+      !hasOwnLease(response.edit)
     )
       return false;
     editConnection = connectionGeneration;

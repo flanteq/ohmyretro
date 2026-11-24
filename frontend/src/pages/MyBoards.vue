@@ -20,6 +20,7 @@ import {
 } from '../lib/session';
 import { t, formatDate, locale } from '../lib/i18n';
 import Icon from '../components/Icon.vue';
+import HintTooltip from '../components/HintTooltip.vue';
 import CreateBoard from '../components/CreateBoard.vue';
 import BoardCapacity from '../components/BoardCapacity.vue';
 import DateRangePicker from '../components/DateRangePicker.vue';
@@ -231,6 +232,36 @@ const boardNoticeText = computed(() => {
     );
   return t(`errors.${notice.code}`);
 });
+const clippedTitles = ref(new Set());
+function measureTitles() {
+  if (!isCurrent()) return;
+  const titles = [
+    ...document.querySelectorAll('.myboards-page [data-board-title]'),
+  ];
+  const clipped = new Set(
+    window.matchMedia('(max-width: 760px)').matches
+      ? []
+      : titles
+          .filter((element) => element.scrollHeight > element.clientHeight + 1)
+          .map((element) => element.dataset.boardTitle),
+  );
+  // The title link is the tooltip anchor at every width. Disabling the tooltip
+  // on mobile closes it without unmounting or hiding the focused link.
+  clippedTitles.value = clipped;
+}
+watch(
+  [groups, locale],
+  async () => {
+    await nextTick();
+    measureTitles();
+  },
+  { flush: 'post' },
+);
+onMounted(() => {
+  window.addEventListener('resize', measureTitles);
+  measureTitles();
+});
+onBeforeUnmount(() => window.removeEventListener('resize', measureTitles));
 const actorSession = captureSession();
 let disposed = false;
 const isCurrent = () => !disposed && isSessionCurrent(actorSession);
@@ -511,7 +542,7 @@ onBeforeUnmount(() => {
           :aria-controls="filtersOpen ? filtersId : undefined"
           @click="toggleFilters"
         >
-          <Icon name="sort" :size="16" />{{ t('app.series.moreFilters') }}
+          <Icon name="filter" :size="16" />{{ t('app.series.moreFilters') }}
           <Icon
             name="down"
             :size="14"
@@ -639,11 +670,70 @@ onBeforeUnmount(() => {
             :class="`tone-${index % 4}`"
           >
             <div class="tile-top">
-              <span
-                class="phase-label"
-                :class="{ 'phase-closed': board.phase === 'closed' }"
-                >{{ t(`ui.phase.${board.phase}`) }}</span
+              <div class="tile-top-row">
+                <span class="tile-badges">
+                  <span
+                    class="phase-label"
+                    :class="{ 'phase-closed': board.phase === 'closed' }"
+                    >{{ t(`ui.phase.${board.phase}`) }}</span
+                  >
+                  <span
+                    class="board-tile-role"
+                    :data-role="board.role"
+                    :aria-label="`${t('app.series.roleFilter')}: ${roleLabel(board.role)}`"
+                    ><Icon :name="board.role" :size="12" />{{
+                      roleLabel(board.role)
+                    }}</span
+                  >
+                </span>
+                <span class="tile-status-icons">
+                  <span
+                    v-if="board.anonymous"
+                    class="tile-anonymous-flag"
+                    role="img"
+                    :aria-label="t('app.anonymity.label')"
+                    :title="t('app.anonymity.label')"
+                    ><Icon name="anonymous" :size="20"
+                  /></span>
+                  <Icon
+                    v-if="board.board_type === 'protected'"
+                    name="lock"
+                    :size="20"
+                  />
+                </span>
+              </div>
+            </div>
+            <div class="tile-heading">
+              <HintTooltip
+                :id="`board-title-${board.id}`"
+                :label="t('app.series.fullBoardName')"
+                :text="board.name"
+                :disabled="!clippedTitles.has(board.id)"
               >
+                <template
+                  #trigger="{
+                    setTrigger,
+                    describedBy,
+                    onPointerEnter,
+                    onPointerLeave,
+                    onFocus,
+                    onBlur,
+                  }"
+                >
+                  <RouterLink
+                    :ref="setTrigger"
+                    :to="`/board/${board.id}`"
+                    class="board-tile-title"
+                    :data-board-title="board.id"
+                    :aria-describedby="describedBy"
+                    @pointerenter="onPointerEnter"
+                    @pointerleave="onPointerLeave"
+                    @focus="onFocus"
+                    @blur="onBlur"
+                    >{{ board.name }}</RouterLink
+                  >
+                </template>
+              </HintTooltip>
               <button
                 v-if="board.series"
                 type="button"
@@ -652,25 +742,9 @@ onBeforeUnmount(() => {
                 :aria-label="`${t('app.series.history')}: ${board.series.name}`"
                 @click="historyBoard = board.id"
               >
-                {{ board.series.name }}
+                {{ t('app.series.series') }}: {{ board.series.name }}
               </button>
-              <Icon
-                v-if="board.board_type === 'protected'"
-                name="lock"
-                :size="16"
-              />
             </div>
-            <RouterLink :to="`/board/${board.id}`" class="board-tile-title">{{
-              board.name
-            }}</RouterLink>
-            <span
-              class="board-tile-role"
-              :data-role="board.role"
-              :aria-label="`${t('app.series.roleFilter')}: ${roleLabel(board.role)}`"
-              ><Icon :name="board.role" :size="12" />{{
-                roleLabel(board.role)
-              }}</span
-            >
             <div class="tile-meta">
               <span
                 class="tile-meta-slot tile-meta-members"
@@ -741,6 +815,7 @@ onBeforeUnmount(() => {
                 class="tile-actions"
               >
                 <ExportMenu
+                  :anonymous="board.anonymous"
                   v-if="board.phase === 'closed'"
                   :board-id="board.id"
                   :role="board.role"

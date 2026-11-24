@@ -816,7 +816,7 @@ r3Describe('R3 durable commands, repair and activity on PostgreSQL', () => {
       ).rows[0].last_activity_at,
     ).toEqual(before);
   });
-  it('upgrades a populated tracked 001–004 installation without rewriting old fields and applies fresh 005 atomically', async () => {
+  it('upgrades a populated tracked 001–015 installation to 016 preserving authorship, immutable defaults, fresh schema and repeat ledger', async () => {
     for (const fresh of [false, true]) {
       const name = `retro_r3_test_upgrade_${randomUUID().replaceAll('-', '')}`;
       const url = new URL(process.env.R3_TEST_DATABASE_URL!);
@@ -825,68 +825,129 @@ r3Describe('R3 durable commands, repair and activity on PostgreSQL', () => {
       const db = new Pool({ connectionString: url.href, max: 2 });
       const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'r3-upgrade-'));
       try {
-        for (const file of [
-          '001_init.sql',
-          '002_board_phase.sql',
-          '003_reset_inactive_timers.sql',
-          '004_board_integrity.sql',
-        ])
+        const migrations = path.join(__dirname, '../../migrations');
+        for (const file of (await fs.readdir(migrations)).filter(
+          (file) =>
+            /^\d{3}_.*\.sql$/.test(file) && Number(file.slice(0, 3)) <= 15,
+        ))
           await fs.copyFile(
-            path.join(__dirname, '../../migrations', file),
+            path.join(migrations, file),
             path.join(directory, file),
           );
+        const authorId = randomUUID(),
+          existingBoardId = randomUUID(),
+          columnId = randomUUID(),
+          cardId = randomUUID();
         if (!fresh) {
           await runMigrations({ connectionString: url.href, directory });
           await db.query<Record<string, unknown>>(
-            "INSERT INTO users(name,type) VALUES('existing','guest'); INSERT INTO boards(name,created_at,phase,is_guest,expires_at) VALUES('existing',now()-interval '3 days','discussion',true,now()+interval '2 days')",
+            "INSERT INTO users(id,name,type) VALUES($1,'existing author','guest')",
+            [authorId],
           );
+          await db.query(
+            "INSERT INTO boards(id,name,created_at,phase,is_guest,expires_at,hide_ideas,hide_votes) VALUES($1,'existing',now()-interval '3 days','discussion',true,now()+interval '2 days',true,true)",
+            [existingBoardId],
+          );
+          await db.query(
+            'INSERT INTO board_columns(id,board_id,name) VALUES($1,$2,$3)',
+            [columnId, existingBoardId, 'Existing'],
+          );
+          await db.query(
+            'INSERT INTO column_cards(id,column_id,author_id,text) VALUES($1,$2,$3,$4)',
+            [cardId, columnId, authorId, 'Persisted idea'],
+          );
+          await db.query(
+            'INSERT INTO card_comments(card_id,author_id,text) VALUES($1,$2,$3)',
+            [cardId, authorId, 'Persisted comment'],
+          );
+          await db.query(
+            'INSERT INTO card_likes(card_id,author_id) VALUES($1,$2)',
+            [cardId, authorId],
+          );
+          expect(
+            (
+              await db.query<{ n: number }>(
+                'SELECT count(*)::int AS n FROM schema_migrations',
+              )
+            ).rows[0].n,
+          ).toBe(15);
         }
+        const authorRows = async () => ({
+          cards: (
+            await db.query<Record<string, unknown>>(
+              'SELECT * FROM column_cards ORDER BY id',
+            )
+          ).rows,
+          comments: (
+            await db.query<Record<string, unknown>>(
+              'SELECT * FROM card_comments ORDER BY id',
+            )
+          ).rows,
+          likes: (
+            await db.query<Record<string, unknown>>(
+              'SELECT * FROM card_likes ORDER BY card_id,author_id',
+            )
+          ).rows,
+        });
+        const authorsBefore = fresh
+          ? { cards: [], comments: [], likes: [] }
+          : await authorRows();
         const before = fresh
           ? []
           : (
               await db.query<{ row: Record<string, unknown> }>(
-                'SELECT to_jsonb(b) AS row FROM boards b',
+                'SELECT to_jsonb(b) AS row FROM boards b ORDER BY id',
               )
             ).rows;
-        const start = Date.now();
         await runMigrations({ connectionString: url.href });
         const after = (
-          await db.query<{
-            commit_revision: string;
-            last_activity_at: Date;
-            row: Record<string, unknown>;
-          }>(
-            "SELECT to_jsonb(b)-'last_activity_at'-'commit_revision'-'series_id' AS row,last_activity_at FROM boards b",
+          await db.query<{ row: Record<string, unknown> }>(
+            'SELECT to_jsonb(b) AS row FROM boards b ORDER BY id',
           )
         ).rows;
-        expect(after.map((row) => ({ row: row.row }))).toEqual(
+        expect(after).toEqual(
           before.map(({ row }) => ({
-            row: { ...row, hide_ideas: false, hide_votes: false },
+            row: { ...row, anonymous: false },
           })),
         );
-        if (!fresh) {
-          expect(after[0].last_activity_at.getTime()).toBeGreaterThanOrEqual(
-            start - 1000,
-          );
-          expect(after[0].last_activity_at.getTime()).toBeLessThanOrEqual(
-            Date.now() + 1000,
-          );
-        }
+        expect(await authorRows()).toEqual(authorsBefore);
+        const ordinary = (
+          await db.query<{ id: string; anonymous: boolean }>(
+            "INSERT INTO boards(name) VALUES('default after 016') RETURNING id,anonymous",
+          )
+        ).rows[0];
+        expect(ordinary.anonymous).toBe(false);
+        const anonymous = (
+          await db.query<{ id: string; anonymous: boolean }>(
+            "INSERT INTO boards(name,anonymous) VALUES('anonymous after 016',true) RETURNING id,anonymous",
+          )
+        ).rows[0];
+        expect(anonymous.anonymous).toBe(true);
+        await expect(
+          db.query('UPDATE boards SET anonymous=true WHERE id=$1', [
+            fresh ? ordinary.id : existingBoardId,
+          ]),
+        ).rejects.toThrow('BOARD_ANONYMOUS_IMMUTABLE');
+        await expect(
+          db.query('UPDATE boards SET anonymous=false WHERE id=$1', [
+            anonymous.id,
+          ]),
+        ).rejects.toThrow('BOARD_ANONYMOUS_IMMUTABLE');
         expect(
           (
             await db.query<{ n: number }>(
               'SELECT count(*)::int AS n FROM schema_migrations',
             )
           ).rows[0].n,
-        ).toBe(15);
+        ).toBe(16);
         const ledger = (
           await db.query<Record<string, unknown>>(
             'SELECT * FROM schema_migrations ORDER BY version',
           )
         ).rows;
         expect(ledger.at(-1)).toMatchObject({
-          version: 15,
-          name: '015_board_visibility.sql',
+          version: 16,
+          name: '016_board_anonymity.sql',
           kind: 'applied',
         });
         await runMigrations({ connectionString: url.href });
@@ -897,6 +958,23 @@ r3Describe('R3 durable commands, repair and activity on PostgreSQL', () => {
             )
           ).rows,
         ).toEqual(ledger);
+        expect(await authorRows()).toEqual(authorsBefore);
+        expect(
+          (
+            await db.query<{ anonymous: boolean }>(
+              'SELECT anonymous FROM boards WHERE id=$1',
+              [fresh ? ordinary.id : existingBoardId],
+            )
+          ).rows[0].anonymous,
+        ).toBe(false);
+        expect(
+          (
+            await db.query<{ anonymous: boolean }>(
+              'SELECT anonymous FROM boards WHERE id=$1',
+              [anonymous.id],
+            )
+          ).rows[0].anonymous,
+        ).toBe(true);
       } finally {
         await db.end();
         await f.pool.query<Record<string, unknown>>(
@@ -905,5 +983,5 @@ r3Describe('R3 durable commands, repair and activity on PostgreSQL', () => {
         await fs.rm(directory, { recursive: true, force: true });
       }
     }
-  }, 15000);
+  }, 30000);
 });

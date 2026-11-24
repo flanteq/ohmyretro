@@ -68,6 +68,7 @@ export class SeriesService {
           accessMode: r.board!.password_hash ? 'protected' : 'public',
           hide_ideas: r.board!.hide_ideas ?? false,
           hide_votes: r.board!.hide_votes ?? false,
+          anonymous: r.board!.anonymous ?? false,
         },
       };
     });
@@ -127,6 +128,7 @@ export class SeriesService {
             name: r.board_name,
             phase: r.board_phase,
             createdAt: r.board_created_at,
+            anonymous: r.board_anonymous,
           },
         };
       });
@@ -150,6 +152,11 @@ export class SeriesService {
         const result = await this.boards.transaction(async (db) => {
           await this.sessions.lock(db, user);
           const parent = await this.repo.board(db, parentId, user.sub, true);
+          if (parent)
+            this.coordinator.rememberBoard({
+              id: parentId,
+              anonymous: parent.board.anonymous ?? false,
+            });
           const replay = await this.receipts.lookup(
             db,
             user.sub,
@@ -223,7 +230,7 @@ export class SeriesService {
               : null;
           // Actor authorizes the command; owner/membership and retention are independently server-resolved.
           await db.query(
-            'INSERT INTO boards(id,name,is_guest,expires_at,password_hash,series_id,hide_ideas,hide_votes) VALUES($1,$2,false,NULL,$3,$4,$5,$6)',
+            'INSERT INTO boards(id,name,is_guest,expires_at,password_hash,series_id,hide_ideas,hide_votes,anonymous) VALUES($1,$2,false,NULL,$3,$4,$5,$6,$7)',
             [
               childId,
               input.board.name.trim(),
@@ -231,6 +238,7 @@ export class SeriesService {
               seriesId,
               input.board.hide_ideas ?? board.hide_ideas ?? false,
               input.board.hide_votes ?? board.hide_votes ?? false,
+              input.board.anonymous ?? board.anonymous ?? false,
             ],
           );
           const leaders = await this.boards.getBoardRoles(parentId, db);

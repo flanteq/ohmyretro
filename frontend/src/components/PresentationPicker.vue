@@ -63,14 +63,6 @@ const current = computed(() =>
   >
     <div class="presentation-panel-heading">
       <h2><Icon name="presentation" />{{ t('app.presentation.cards') }}</h2>
-      <button
-        type="button"
-        class="icon-button"
-        :aria-label="t('app.close')"
-        @click="$emit('close')"
-      >
-        <Icon name="close" />
-      </button>
     </div>
     <button
       v-if="board.canPresent.value"

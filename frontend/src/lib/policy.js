@@ -1,10 +1,10 @@
-import { groupedChild } from './board-visibility';
+import { groupedChild, isMine } from './board-visibility';
 export const roleRank = { owner: 3, moderator: 2, participant: 1, readonly: 0 };
 export function can(policies, role, phase, userId, action, subject) {
   if (!role || !policies) return false;
   if (action === 'comment:create' && groupedChild(subject)) return false;
   if (policies.global?.[action]?.includes(role)) return true;
-  const own = subject?.author === userId;
+  const own = isMine(subject, userId);
   const actions = policies.board?.[role] || [];
   const phaseRules = policies.phase?.[phase] || {};
   return (

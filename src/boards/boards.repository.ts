@@ -109,11 +109,15 @@ export class BoardsRepository {
     expires_at: Date | null,
     password_hash: string | null,
     client?: PoolClient,
-    visibility: { hide_ideas?: boolean; hide_votes?: boolean } = {},
+    visibility: {
+      hide_ideas?: boolean;
+      hide_votes?: boolean;
+      anonymous?: boolean;
+    } = {},
   ) {
     const { rows } = await (client ?? this.pool).query<BoardRow>(
       `
-      INSERT INTO boards (name, is_guest, expires_at, password_hash,hide_ideas,hide_votes) VALUES ($1, $2, $3, $4,$5,$6) RETURNING *
+      INSERT INTO boards (name, is_guest, expires_at, password_hash,hide_ideas,hide_votes,anonymous) VALUES ($1, $2, $3, $4,$5,$6,$7) RETURNING *
       `,
       [
         name,
@@ -122,6 +126,7 @@ export class BoardsRepository {
         password_hash,
         visibility.hide_ideas ?? false,
         visibility.hide_votes ?? false,
+        visibility.anonymous ?? false,
       ],
     );
     return rows[0];
@@ -430,7 +435,7 @@ export class BoardsRepository {
       const changed = await client.query<BoardPhaseState>(
         `UPDATE boards b SET phase='closed',hide_ideas=false,hide_votes=false,commit_revision=commit_revision+1 WHERE b.id=$1 AND b.phase<>'closed'
         AND b.last_activity_at<now()-INTERVAL '12 hours'
-        RETURNING id,name,phase,max_likes,created_at,is_guest,expires_at,commit_revision,hide_ideas,hide_votes`,
+        RETURNING id,name,phase,max_likes,created_at,is_guest,expires_at,commit_revision,hide_ideas,hide_votes,anonymous`,
         [boardId],
       );
       if (!changed.rowCount) return null;
@@ -606,7 +611,7 @@ export class BoardsRepository {
             hide_ideas = CASE WHEN $2::board_phase IN ('voting','discussion','closed') THEN false ELSE hide_ideas END,
             hide_votes = CASE WHEN $2::board_phase IN ('discussion','closed') THEN false ELSE hide_votes END
           WHERE id = $1 AND ($3::board_phase IS NULL OR phase = $3)
-          RETURNING id, name, phase, max_likes, created_at, is_guest, expires_at,hide_ideas,hide_votes
+          RETURNING id, name, phase, max_likes, created_at, is_guest, expires_at,hide_ideas,hide_votes,anonymous
         `,
         [boardId, phase, expectedPhase ?? null],
       );
@@ -676,7 +681,7 @@ export class BoardsRepository {
            WHEN 'discussion' THEN 'closed'::board_phase
          END
          WHERE id = ANY($1::uuid[])
-         RETURNING id, name, phase, max_likes, created_at, is_guest, expires_at,hide_ideas,hide_votes, commit_revision`,
+         RETURNING id, name, phase, max_likes, created_at, is_guest, expires_at,hide_ideas,hide_votes,anonymous, commit_revision`,
         [timers.map((timer) => timer.board_id)],
       );
       const byBoard = new Map(

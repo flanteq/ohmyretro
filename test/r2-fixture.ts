@@ -11,6 +11,7 @@ import { BoardsRepository } from '../src/boards/boards.repository';
 import { BoardsService } from '../src/boards/boards.service';
 import { BoardsGateway } from '../src/boards/boards.gateway';
 import { BoardCoordinator } from '../src/boards/board-coordinator';
+import { BOARD_PROTOCOL } from '../src/boards/board-protocol';
 import { ColumnsRepository } from '../src/columns/columns.repository';
 import { CardsRepository } from '../src/cards/cards.repository';
 import { CardsService } from '../src/cards/cards.service';
@@ -135,7 +136,11 @@ export async function r2Board(db: DbService) {
     },
   });
   const joinRequestId = randomUUID();
-  socket.data.boardBinding = { boardId: made.boardId, joinRequestId };
+  socket.data.boardBinding = {
+    boardId: made.boardId,
+    joinRequestId,
+    boardProtocol: BOARD_PROTOCOL,
+  };
   gatewayInternals(gateway).socketToUser.set(
     socket.id,
     `${made.boardId}:${actor.sub}`,

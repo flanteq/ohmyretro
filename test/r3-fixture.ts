@@ -138,6 +138,7 @@ export async function r3Fixture(
           ]
         : []),
       ...(visibility ? ['015_board_visibility.sql'] : []),
+      ...(visibility ? ['016_board_anonymity.sql'] : []),
     ])
       await pool.query(
         readFileSync(join(__dirname, '../migrations', name), 'utf8'),
@@ -219,12 +220,14 @@ export async function r3Fixture(
     owner: AuthUser,
     phase: RetroPhase = 'brainstorm',
     password: string | null = null,
+    anonymous = false,
   ) => {
     const made = await service.createBoard(owner, {
       name: 'R1 fixture',
       columns: ['0', '1'],
       column_names: ['Good', 'Improve'],
       password,
+      anonymous,
     });
     if (!made.boardId) throw new Error('Fixture board was not created');
     await boards.changePhase(made.boardId, phase);
@@ -256,7 +259,7 @@ export async function r3Fixture(
     client.data.boardBinding = {
       boardId,
       joinRequestId,
-      boardProtocol: 'visibility-v2',
+      boardProtocol: 'anonymous-v3',
     };
     const capacityToken = gatewayInternals(gateway).capacity.reserve({
       boardId,
@@ -459,7 +462,7 @@ export function bindUnitSocket(
   if (typeof client.emit !== 'function') client.emit = jest.fn();
   if (typeof client.leave !== 'function') client.leave = jest.fn();
   client.data.boardBinding ??= { boardId, joinRequestId: randomUUID() };
-  client.data.boardBinding.boardProtocol = 'visibility-v2';
+  client.data.boardBinding.boardProtocol = 'anonymous-v3';
   gatewayInternals(gateway).socketToUser.set(
     client.id,
     `${boardId}:${client.data.user.sub}`,

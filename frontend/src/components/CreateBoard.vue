@@ -7,6 +7,7 @@ import { rememberCreatedBoard } from '../lib/board-creation';
 import Icon from './Icon.vue';
 import SelectMenu from './SelectMenu.vue';
 import VisibilityOptions from './VisibilityOptions.vue';
+import AnonymityOption from './AnonymityOption.vue';
 import { createBoardApiScope } from '../lib/api';
 import { boardCommandApplied, boardCommandError } from '../lib/board-command';
 import {
@@ -38,6 +39,7 @@ const template = ref('classic_scrum'),
   name = ref(''),
   password = ref(''),
   blindMode = ref(false),
+  anonymous = ref(false),
   busy = ref(false);
 const templates = computed(() => t('pages.myboards.templates'));
 const columns = ref([]);
@@ -95,6 +97,7 @@ async function create() {
         password: password.value || null,
         hide_ideas: blindMode.value,
         hide_votes: blindMode.value,
+        anonymous: anonymous.value,
       },
     });
     if (!boardCommandApplied(board)) {
@@ -183,6 +186,7 @@ async function create() {
         </div>
       </fieldset>
       <VisibilityOptions v-model="blindMode" :disabled="busy" />
+      <AnonymityOption v-model="anonymous" :disabled="busy" />
       <label
         >{{ t('app.access')
         }}<input

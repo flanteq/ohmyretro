@@ -1,6 +1,7 @@
 import { reactive } from 'vue';
 import { api } from './api';
 import { boardActionItemsReadDenied } from './http-action-items';
+import { sourceRead } from './board-privacy';
 
 // Each mounted surface owns its reads; a stale page/session cannot publish data.
 export function createSeriesResource({ isCurrent, onDenied, request = api }) {
@@ -23,8 +24,8 @@ export function createSeriesResource({ isCurrent, onDenied, request = api }) {
         cache: 'no-store',
       });
       if (!current() || id !== sequence || pending.signal.aborted) return null;
-      state.data = data;
-      return data;
+      state.data = sourceRead(data);
+      return state.data;
     } catch (error) {
       if (!current() || id !== sequence || pending.signal.aborted) return null;
       state.error = error;

@@ -58,16 +58,10 @@ pnpm run test:client
 переменных окружения не означают успешную проверку БД. Для SQL-гонок,
 миграций и браузерных тестов нужны отдельные временные базы.
 
-Локальные `docker-compose.test.yml`, `frontend/playwright.config.mjs` и
-`scripts/test-migrations.cjs` исключены из Git по политике проекта. Команды ниже
-предполагают, что эти helpers подготовлены; чистый checkout их не содержит.
-
-Изолированный Docker-запуск создаёт собственную сеть и PostgreSQL:
-
-```sh
-docker compose -p ohmyretro-check -f docker-compose.test.yml up --build --abort-on-container-exit --exit-code-from tests
-docker compose -p ohmyretro-check -f docker-compose.test.yml down
-```
+Команды `test:browser` и `test:migrations` используют конфигурацию и helpers
+из репозитория: `frontend/playwright.ci.config.mjs` и `scripts/ci/`.
+Локальные compose-файлы и прежние персональные конфигурации можно хранить
+вне Git; проверки release workflow от них не зависят.
 
 Для браузерного запуска вне Docker установите Chromium и задайте `DATABASE_URL`
 **временной тестовой базы**, а также тестовый `JWT_SECRET`:
@@ -114,3 +108,22 @@ LDAP/OAuth-провайдеров.
 а не настройка установки: ENV, `config.yml`, API и интерфейс его не изменяют.
 Изменение флага требует пересборки обеих частей приложения. Формат даты, права,
 версии записей и определение просрочки по UTC проверяются независимо от флага.
+
+## Проверки выпуска
+
+[Release workflow](../.github/workflows/release-image.yml) задаёт воспроизводимое
+окружение PostgreSQL 16, все флаги серверных PG-проверок и имена отдельных
+тестовых баз. Он запускает проверку типов приложения и тестов, lint без правок,
+все серверные и клиентские unit/integration-тесты, полный runner миграций и
+выбранные браузерные регрессии: авторизация, восстановление синхронизации,
+редактирование карточек, серии, календарь и презентация. Остальные браузерные
+наборы доступны через `pnpm run test:browser`; некоторые требуют специальных
+изолированных component/identity fixtures и не входят в release gate.
+
+`node scripts/ci/check-test-results.cjs <report.json>` запрещает пустой прогон,
+ошибки и пропуски в JSON-отчётах серверных и клиентских тестов.
+`prepare-databases.cjs` предназначен только для свежего изолированного стенда:
+он требует `NODE_ENV=test`, адрес `db:5432/postgres` и отказывается использовать
+уже существующие тестовые базы. Это не команда подготовки рабочей установки.
+
+Порядок выпуска и настройки GitHub описаны в [руководстве выпуска](releasing.md).

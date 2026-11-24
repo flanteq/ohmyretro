@@ -1,4 +1,5 @@
 <script setup>
+import { sourceItem, sourceRead } from '../lib/board-privacy';
 import {
   ref,
   computed,
@@ -122,8 +123,8 @@ const deletion = createActionItemDeletion({
     const result = await api(`/api/action-items/my/${id}`);
     if (!current() || epoch !== accessEpoch) throw cancelledRequest();
     if (result.todayUtc) todayUtc.value = result.todayUtc;
-    if (selected.value === id) detail.value = result.actionItem;
-    return result.actionItem;
+    if (selected.value === id) detail.value = sourceItem(result.actionItem);
+    return sourceItem(result.actionItem);
   },
   forget: forgetItem,
   onReadError: (error, id) => {
@@ -240,7 +241,7 @@ async function readDetail() {
         await router.replace({ query: nextQuery });
         return;
       }
-      detail.value = result.actionItem;
+      detail.value = sourceItem(result.actionItem);
       if (result.todayUtc) todayUtc.value = result.todayUtc;
     }
   } catch (error) {
@@ -311,7 +312,7 @@ async function load() {
       query !== queryKey.value
     )
       return;
-    sections.value = result.sections;
+    sections.value = sourceRead(result).sections;
     overduePage.value = result.sections.overdue.pagination.page;
     tasksPage.value = result.sections.tasks.pagination.page;
     todayUtc.value = result.todayUtc || '';

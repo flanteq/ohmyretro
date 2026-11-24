@@ -95,6 +95,11 @@ export function optionalBoolean(value: unknown, field: string) {
   if (value !== undefined && typeof value !== 'boolean')
     throw new InputError('VALIDATION_ERROR', field, 'INVALID_TYPE');
 }
+export function rejectAnonymousUpdate(value: unknown) {
+  object(value);
+  if (Object.prototype.hasOwnProperty.call(value, 'anonymous'))
+    throw new InputError('VALIDATION_ERROR', 'anonymous', 'IMMUTABLE');
+}
 export function boardCreate(value: {
   name: string;
   columns: string[];
@@ -103,7 +108,9 @@ export function boardCreate(value: {
   password?: string | null;
   hide_ideas?: boolean;
   hide_votes?: boolean;
+  anonymous?: boolean;
 }) {
+  optionalBoolean(value.anonymous, 'anonymous');
   optionalBoolean(value.hide_ideas, 'hide_ideas');
   optionalBoolean(value.hide_votes, 'hide_votes');
   text(
@@ -159,6 +166,7 @@ export function boardCreate(value: {
 }
 export function boardShape(event: string, value: unknown) {
   object(value);
+  rejectAnonymousUpdate(value);
   uuid(value.boardId, 'boardId');
   uuid(value.joinRequestId, 'joinRequestId');
   if (event.startsWith('board:')) uuid(value.requestId, 'requestId');

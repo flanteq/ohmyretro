@@ -70,6 +70,7 @@ export class UsersRepository {
     boardId: string,
     client?: PoolClient,
     onlineIds: string[] = [],
+    anonymous = false,
   ) {
     const { rows } = await (client ?? this.pool).query<{
       id: string;
@@ -82,7 +83,7 @@ export class UsersRepository {
         u.name,
         u.avatar_version
       FROM users u
-      WHERE u.id IN (
+      WHERE (NOT $3::boolean AND u.id IN (
         SELECT author_id FROM column_cards WHERE column_id IN (
           SELECT id FROM board_columns WHERE board_id = $1
         )
@@ -102,9 +103,12 @@ export class UsersRepository {
         )
         UNION
         SELECT user_id FROM board_members WHERE board_id = $1 AND role IS NOT NULL
-      ) OR u.id = ANY($2::uuid[]);
+      )) OR ($3::boolean AND u.id IN (
+        SELECT user_id FROM board_admissions WHERE board_id=$1
+        UNION SELECT user_id FROM board_members WHERE board_id=$1
+      )) OR u.id = ANY($2::uuid[]);
       `,
-      [boardId, onlineIds],
+      [boardId, onlineIds, anonymous],
     );
     if (!rows) return [];
     return rows.map(({ id, name, avatar_version }) => ({

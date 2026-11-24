@@ -16,7 +16,13 @@ import {
 
 type ExportBoard = Pick<
   BoardRow,
-  'id' | 'phase' | 'is_guest' | 'expires_at' | 'commit_revision' | 'created_at'
+  | 'id'
+  | 'phase'
+  | 'is_guest'
+  | 'expires_at'
+  | 'commit_revision'
+  | 'created_at'
+  | 'anonymous'
 > & { protected: boolean };
 
 @Injectable()
@@ -80,7 +86,7 @@ export class ExportRepository {
   private async authorize(db: PoolClient, boardId: string, user: AuthUser) {
     const board = (
       await db.query<ExportBoard>(
-        `SELECT id,phase,is_guest,expires_at,commit_revision,created_at,
+        `SELECT id,phase,is_guest,expires_at,commit_revision,created_at,anonymous,
          NULLIF(password_hash,'') IS NOT NULL AS protected
          FROM boards WHERE id=$1 FOR SHARE`,
         [boardId],
@@ -116,7 +122,7 @@ export class ExportRepository {
       return {
         canExport: board.phase === 'closed' && eligible,
         closed: board.phase === 'closed',
-        authorsAllowed: true,
+        authorsAllowed: !board.anonymous,
         formats: ['pdf', 'markdown'],
       };
     });
@@ -133,6 +139,7 @@ export class ExportRepository {
       const { board, eligible } = await this.authorize(db, boardId, user);
       if (!eligible) throw new Error('EXPORT_FORBIDDEN');
       if (board.phase !== 'closed') throw new Error('EXPORT_NOT_CLOSED');
+      const includeAuthors = options.includeAuthors && !board.anonymous;
       accepted?.();
       // First count IDs only, without touching potentially unbounded legacy text.
       const counts = (
@@ -169,7 +176,7 @@ export class ExportRepository {
            + COALESCE((SELECT sum(octet_length(c.text)::bigint + octet_length(c.created_at::text) + CASE WHEN $2 THEN COALESCE(octet_length(u.name),0) ELSE 0 END) FROM column_cards c JOIN cols ON cols.id=c.column_id LEFT JOIN users u ON u.id=c.author_id),0)
            + COALESCE((SELECT sum(octet_length(c.text)::bigint + octet_length(c.created_at::text) + CASE WHEN $2 THEN COALESCE(octet_length(u.name),0) ELSE 0 END) FROM card_comments c JOIN cards ON cards.id=c.card_id LEFT JOIN users u ON u.id=c.author_id),0)
            + COALESCE((SELECT sum(octet_length(a.title)::bigint+octet_length(a.description)+octet_length(a.status)+COALESCE(octet_length(a.due_date::text),0)+COALESCE(octet_length(u.name),0)) FROM action_items a LEFT JOIN users u ON u.id=a.assignee_id WHERE a.source_board_id=$1),0) AS bytes`,
-          [boardId, options.includeAuthors, board.created_at.toISOString()],
+          [boardId, includeAuthors, board.created_at.toISOString()],
         )
       ).rows[0];
       if (BigInt(budget.bytes) > BigInt(EXPORT_LIMITS.sourceBytes))
@@ -202,7 +209,7 @@ export class ExportRepository {
           (SELECT count(*)::int FROM card_likes l WHERE l.card_id=c.id) AS votes
         FROM column_cards c JOIN board_columns col ON col.id=c.column_id LEFT JOIN users u ON u.id=c.author_id
         WHERE col.board_id=$1 ORDER BY c.created_at,c.id LIMIT $3`,
-          [boardId, options.includeAuthors, EXPORT_LIMITS.cards + 1],
+          [boardId, includeAuthors, EXPORT_LIMITS.cards + 1],
         )
       ).rows;
       const comments = (
@@ -216,7 +223,7 @@ export class ExportRepository {
         SELECT com.card_id,com.text,com.created_at::text AS created,CASE WHEN $2 THEN u.name ELSE NULL END AS author
         FROM card_comments com JOIN column_cards c ON c.id=com.card_id JOIN board_columns col ON col.id=c.column_id
         LEFT JOIN users u ON u.id=com.author_id WHERE col.board_id=$1 ORDER BY com.created_at,com.id LIMIT $3`,
-          [boardId, options.includeAuthors, EXPORT_LIMITS.comments + 1],
+          [boardId, includeAuthors, EXPORT_LIMITS.comments + 1],
         )
       ).rows;
       if (

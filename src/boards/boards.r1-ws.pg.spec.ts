@@ -96,7 +96,7 @@ r1Describe('R1 real Socket.IO and HTTP serialization', () => {
     bindings.set(socket, joinRequestId);
     socket.emit('board:join', {
       admissionId: randomUUID(),
-      boardProtocol: 'visibility-v2' as const,
+      boardProtocol: 'anonymous-v3' as const,
       admissionMode: 'enter',
       boardId: id,
       joinRequestId,

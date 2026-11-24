@@ -1,7 +1,13 @@
 import { myBoardsQuery } from './my-boards-query';
 import { pick, projectBoard, projectRefs } from './board-projections';
 import type { DurableSuccess } from './boards.gateway';
-import { object, uuid, password, page } from '../common/runtime-validation';
+import {
+  object,
+  uuid,
+  password,
+  page,
+  rejectAnonymousUpdate,
+} from '../common/runtime-validation';
 import { RateLimiter } from '../auth/rate-limiter';
 import { SessionService } from '../auth/session.service';
 import { BoardsGateway } from './boards.gateway';
@@ -57,6 +63,7 @@ export class BoardsController {
       password?: string | null;
       hide_ideas?: boolean;
       hide_votes?: boolean;
+      anonymous?: boolean;
       commandId: string;
       issuedAt: number;
     },
@@ -81,6 +88,7 @@ export class BoardsController {
           password: body.password ?? null,
           hide_ideas: body.hide_ideas,
           hide_votes: body.hide_votes,
+          anonymous: body.anonymous,
         },
         body,
       );
@@ -99,6 +107,7 @@ export class BoardsController {
     const auth = req.auth;
     if (!auth?.isAuthenticated) throw new UnauthorizedException();
     object(body);
+    rejectAnonymousUpdate(body);
     uuid(body.boardId, 'boardId');
     validateCommand(body);
     password(body.password, false);

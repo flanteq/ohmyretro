@@ -1,5 +1,12 @@
 import { emptyPresentationHands, isPresentationId } from './presentation-state';
-import { visibilityFields } from './board-visibility';
+import { visibilityFields, voteCount } from './board-visibility';
+import {
+  anonymousCard,
+  anonymousComment,
+  anonymousEdit,
+  ownEdit,
+  sourceItem,
+} from './board-privacy';
 export const emptyPresentation = () => ({
   version: 0,
   sessionId: null,
@@ -71,7 +78,7 @@ export function applyBoardEvent(state, event, payload) {
     };
   }
   if (event === 'event:action-item:upsert') {
-    const item = { ...payload };
+    const item = { ...sourceItem(payload) };
     delete item.capabilities;
     const items = state.actionItems || (state.actionItems = []);
     const index = items.findIndex((entry) => entry.id === item.id);
@@ -84,18 +91,43 @@ export function applyBoardEvent(state, event, payload) {
     delete state.board.actionItemCapabilities;
     delete state.board.continuation;
   }
-  const updateCard = (card) => card && replaceById(state.cards, card);
+  const anonymous = state.board?.anonymous === true;
+  const updateCard = (card) => {
+    if (!card) return;
+    if (!anonymous) return replaceById(state.cards, card);
+    const clean = anonymousCard(card);
+    const index = state.cards.findIndex((item) => item.id === clean.id);
+    // Full DTOs replace; text/placement/like/comment-counter patches preserve
+    // only allowed prior fields. Omission can never retain legacy identity.
+    const full =
+      typeof clean.text === 'string' &&
+      typeof clean.isMine === 'boolean' &&
+      Number.isSafeInteger(clean.likesCount);
+    if (index < 0) state.cards.push(clean);
+    else
+      state.cards[index] = full
+        ? clean
+        : { ...anonymousCard(state.cards[index]), ...clean };
+  };
   if (event === 'event:card:create') updateCard(payload);
   if (event === 'event:card:like') updateCard(payload);
   if (event === 'event:card:update') updateCard(payload);
   if (event === 'event:card:editing') {
-    state.edits = (state.edits || []).filter(
-      (edit) =>
-        edit.cardId !== payload.cardId ||
-        (payload.released && edit.editId !== payload.editId),
-    );
-    if (!payload.released) state.edits.push(payload);
+    if (anonymous) {
+      state.edits = (state.edits || []).filter(
+        (edit) => edit.cardId !== payload.cardId,
+      );
+      if (payload.editing) state.edits.push(anonymousEdit(payload));
+    } else {
+      state.edits = (state.edits || []).filter(
+        (edit) =>
+          edit.cardId !== payload.cardId ||
+          (payload.released && edit.editId !== payload.editId),
+      );
+      if (!payload.released) state.edits.push(payload);
+    }
   }
+  if (anonymous && event === 'state:edit:own') state.ownEdit = ownEdit(payload);
   if (event === 'event:card:delete') {
     state.cards = state.cards.filter((card) => card.id !== payload.card.id);
     state.comments = state.comments.filter(
@@ -117,7 +149,11 @@ export function applyBoardEvent(state, event, payload) {
   }
   if (event === 'event:comment:create') {
     updateCard({ id: payload.card.id, comments: payload.card.comments });
-    replaceById(state.comments, payload.comment);
+    if (anonymous) {
+      const comment = anonymousComment(payload.comment);
+      state.comments = state.comments.filter((item) => item.id !== comment.id);
+      state.comments.push(comment);
+    } else replaceById(state.comments, payload.comment);
   }
   if (event === 'event:comment:delete') {
     updateCard({ id: payload.card.id, comments: payload.card.comments });
@@ -154,6 +190,7 @@ export const boardEvents = [
   'event:action-item:upsert',
   'event:card:update',
   'event:card:editing',
+  'state:edit:own',
   'event:card:create',
   'event:card:like',
   'event:card:delete',
@@ -175,7 +212,7 @@ export function sortCards(cards, rule) {
   return [...cards].sort(
     (a, b) =>
       (rule === 'like'
-        ? (b.likes?.length || 0) - (a.likes?.length || 0)
+        ? (voteCount(b) || 0) - (voteCount(a) || 0)
         : rule === 'comments'
           ? Number(b.comments || 0) - Number(a.comments || 0)
           : 0) ||

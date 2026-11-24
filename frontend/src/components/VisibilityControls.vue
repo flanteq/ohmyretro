@@ -1,6 +1,7 @@
 <script setup>
 import { t } from '../lib/i18n';
 import { canConfigureVisibility } from '../lib/board-visibility';
+import HintTooltip from './HintTooltip.vue';
 const props = defineProps({ board: { type: Object, required: true } });
 const hidden = (mode) =>
   props.board.state.board[mode === 'ideas' ? 'hide_ideas' : 'hide_votes'] ===
@@ -26,10 +27,14 @@ function change(event, mode) {
     class="control-section visibility-options"
     aria-labelledby="visibility-title"
   >
-    <h3 id="visibility-title">{{ t('app.visibility.title') }}</h3>
-    <p id="visibility-hint" class="hint">
-      {{ t('app.visibility.switchHint') }}
-    </p>
+    <h3 id="visibility-title" class="control-label-heading">
+      {{ t('app.visibility.title') }}
+      <HintTooltip
+        id="visibility-hint"
+        :label="t('app.visibility.title')"
+        :text="t('app.visibility.switchHint')"
+      />
+    </h3>
     <div
       v-for="mode in ['ideas', 'votes']"
       :key="mode"

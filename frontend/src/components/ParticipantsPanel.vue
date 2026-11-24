@@ -31,21 +31,22 @@ const groups = computed(() => {
       entry,
     }))
     .filter((item) => item.user);
-  return [
+  if (!raised.length) return [{ key: 'others', users: state.users }];
+  const raisedIds = new Set(raised.map((item) => item.user.id));
+  const others = state.users.filter((user) => !raisedIds.has(user.id));
+  const result = [
     {
       key: 'raised',
-      label: 'app.presentation.wantSpeak',
       users: raised.map((item) => item.user),
       entries: raised.map((item) => item.entry),
     },
-    {
-      key: 'others',
-      label: 'app.presentation.others',
-      users: state.users.filter(
-        (user) => !hands.some((entry) => entry.userId === user.id),
-      ),
-    },
   ];
+  if (others.length)
+    result.push({
+      key: 'others',
+      users: others,
+    });
+  return result;
 });
 function close(restoreFocus = false) {
   const id = open.value;
@@ -167,15 +168,8 @@ onBeforeUnmount(() => {
       class="participant-section"
       :class="{
         'participant-queue': group.key === 'raised',
-        'is-empty': !group.users.length,
       }"
     >
-      <h3 v-if="group.label">
-        {{ t(group.label) }} <span class="count">{{ group.users.length }}</span>
-      </h3>
-      <p v-if="group.key === 'raised' && !group.users.length" class="hint">
-        {{ t('app.presentation.noHands') }}
-      </p>
       <div class="participant-list">
         <div
           v-for="(user, index) in group.users"
@@ -212,9 +206,14 @@ onBeforeUnmount(() => {
                 }
               "
             >
-              <span v-if="group.key === 'raised'" class="hand-position">{{
-                index + 1
-              }}</span>
+              <span
+                v-if="group.key === 'raised'"
+                class="participant-hand-marker"
+                role="img"
+                :aria-label="t('app.presentation.handRaised')"
+                :title="t('app.presentation.handRaised')"
+                ><Icon name="hand" :size="16"
+              /></span>
               <span class="participant-avatar">
                 <Avatar :user="user" />
                 <span

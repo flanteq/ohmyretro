@@ -2,6 +2,7 @@ import { reactive, ref } from 'vue';
 import { api, createBoardApiScope } from './api';
 import { boardCommandApplied, boardCommandFailure } from './board-command';
 import { replaceById, applyBoardEvent } from './board-state';
+import { sourceRead } from './board-privacy';
 
 export const boardActionItemsReadDenied = (error) =>
   (error?.status === 403 && error.code === 'ACCESS_DENIED') ||
@@ -59,7 +60,9 @@ export function createHttpActionItems(
     ready.value = false;
     readFailure.value = null;
     try {
-      const result = await request(`/api/boards/${boardId}/action-items`);
+      const result = sourceRead(
+        await request(`/api/boards/${boardId}/action-items`),
+      );
       if (!isCurrent() || requestId !== sequence) return false;
       if (result.board?.id !== boardId || !Array.isArray(result.items))
         throw new Error('PROTOCOL_MISMATCH');

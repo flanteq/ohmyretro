@@ -23,6 +23,7 @@ export class CardEditLocks {
     private emit: (
       boardId: string,
       edit: CardEdit | { cardId: string; editId: string; released: true },
+      socketId: string,
     ) => void,
   ) {}
   epoch(boardId: string) {
@@ -101,7 +102,7 @@ export class CardEditLocks {
     } as Lease;
     this.leases.set(this.key(boardId, cardId), lease);
     this.schedule(lease);
-    this.emit(boardId, this.public(lease));
+    this.emit(boardId, this.public(lease), socketId);
     return this.public(lease);
   }
   assertOwner(
@@ -143,11 +144,15 @@ export class CardEditLocks {
     clearTimeout(lease.timer);
     this.leases.delete(this.key(lease.boardId, lease.cardId));
     try {
-      this.emit(lease.boardId, {
-        cardId: lease.cardId,
-        editId: lease.editId,
-        released: true,
-      });
+      this.emit(
+        lease.boardId,
+        {
+          cardId: lease.cardId,
+          editId: lease.editId,
+          released: true,
+        },
+        lease.socketId,
+      );
     } catch {
       /* Publication cannot interrupt lease cleanup. */
     }

@@ -101,7 +101,7 @@ async function rawSocket(page, boardId) {
   const snapshot = await new Promise((resolve) => {
     socket.once('board:state', resolve);
     socket.emit('board:join', {
-      boardProtocol: 'visibility-v2',
+      boardProtocol: 'anonymous-v3',
       boardId,
       joinRequestId,
       requestId: protocolUuid(),
@@ -386,7 +386,7 @@ test('editing a nested card locks its stack, and role/phase changes revoke edito
         .filter({ hasText: 'Nested editor' });
       await row.locator('.participant-trigger').click();
       await page
-        .getByRole('menuitemradio', { name: 'Только просмотр', exact: true })
+        .getByRole('menuitemradio', { name: 'Наблюдатель', exact: true })
         .click();
       await expect(
         byId(participant, childId).locator('.card-edit-form'),

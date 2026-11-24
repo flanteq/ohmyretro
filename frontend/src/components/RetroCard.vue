@@ -4,6 +4,7 @@ import {
   likedByMe,
   voteCount,
   votesHidden,
+  isMine,
 } from '../lib/board-visibility';
 import {
   ref,
@@ -93,6 +94,14 @@ const { activeEdit, savingEdit } = props.board;
 const authorButton = ref(null),
   authorOpen = ref(false),
   authorInfoId = useId();
+const cardElement = ref(null);
+const anonymous = computed(() => state.board.anonymous === true);
+const anonymousLabel = (subject) =>
+  t(
+    isMine(subject, session.user.id)
+      ? 'app.anonymity.you'
+      : 'app.anonymity.author',
+  );
 watch(authorOpen, (open, _, onCleanup) => {
   if (!open) return;
   const outside = (event) => {
@@ -216,10 +225,49 @@ watch(hasCardMenuActions, (allowed) => {
   actionsMenu.value?.close(restore);
   if (restore && !compactFooter.value)
     nextTick(() =>
-      (linkedItemsButton.value || authorButton.value)?.focus({
+      (
+        linkedItemsButton.value ||
+        authorButton.value ||
+        cardElement.value
+      )?.focus({
         preventScroll: true,
       }),
     );
+});
+watch(editing, async (active, previous) => {
+  if (!previous || active || presenting.value || can('card:edit', props.card))
+    return;
+  const focused = document.activeElement;
+  const form = editInput.value?.closest('.card-edit-form');
+  const card = cardElement.value;
+  if (!form?.contains(focused)) return;
+  await nextTick();
+  if (
+    !card?.isConnected ||
+    focused.isConnected ||
+    editing.value ||
+    can('card:edit', props.card) ||
+    props.board.isCurrent?.() === false ||
+    (document.activeElement !== document.body &&
+      document.activeElement !== focused)
+  )
+    return;
+  // A revoked editor has left the DOM. Restore its keyboard position only if
+  // the user has not already moved focus, without disturbing allowed saves or
+  // cancels, or an own lease retained through demotion.
+  const target = [
+    linkedItemsButton.value,
+    authorButton.value,
+    actionsMenu.value?.$el?.querySelector('button'),
+    card,
+  ].find(
+    (element) =>
+      element?.isConnected &&
+      !element.disabled &&
+      element.getAttribute('aria-disabled') !== 'true' &&
+      element.getClientRects().length,
+  );
+  target?.focus({ preventScroll: true });
 });
 watch(
   [footerElement, () => state.presentation?.sessionId],
@@ -233,7 +281,11 @@ watch(
       compactFooter.value = compact;
       if (restore && !compact && !hasCardMenuActions.value)
         nextTick(() =>
-          (linkedItemsButton.value || authorButton.value)?.focus({
+          (
+            linkedItemsButton.value ||
+            authorButton.value ||
+            cardElement.value
+          )?.focus({
             preventScroll: true,
           }),
         );
@@ -470,6 +522,8 @@ async function group(id) {
 </script>
 <template>
   <article
+    ref="cardElement"
+    tabindex="-1"
     class="retro-card"
     :class="{
       'nested-card': nested,
@@ -524,8 +578,12 @@ async function group(id) {
           v-if="editLease && !presenting"
           class="card-edit-badge"
           role="status"
-          ><Icon name="edit" :size="12" />{{ t('app.editingBy') }}
-          {{ editLease.name }}</span
+          ><Icon name="edit" :size="12" /><template v-if="anonymous">{{
+            t('app.anonymity.editing')
+          }}</template
+          ><template v-else
+            >{{ t('app.editingBy') }} {{ editLease.name }}</template
+          ></span
         >
         <form
           v-if="editing"
@@ -572,7 +630,10 @@ async function group(id) {
           class="card-footer"
           :class="{ 'compact-card-footer': compactFooter }"
         >
-          <div v-if="!presenting" class="card-author-container">
+          <span v-if="anonymous" class="card-author-static">{{
+            anonymousLabel(card)
+          }}</span>
+          <div v-else-if="!presenting" class="card-author-container">
             <button
               ref="authorButton"
               type="button"
@@ -906,17 +967,22 @@ async function group(id) {
               >
                 <div class="comment-heading">
                   <span class="comment-author">
-                    <span
-                      class="comment-name"
-                      :title="
-                        state.users.find((user) => user.id === comment.author)
-                          ?.name
-                      "
-                      >{{
-                        state.users.find((user) => user.id === comment.author)
-                          ?.name
-                      }}</span
-                    ><span>:</span>
+                    <template v-if="anonymous"
+                      >{{ anonymousLabel(comment) }}:</template
+                    >
+                    <template v-else>
+                      <span
+                        class="comment-name"
+                        :title="
+                          state.users.find((user) => user.id === comment.author)
+                            ?.name
+                        "
+                        >{{
+                          state.users.find((user) => user.id === comment.author)
+                            ?.name
+                        }}</span
+                      ><span>:</span>
+                    </template>
                   </span>
                   <button
                     v-if="!presenting && can('comment:delete', comment)"

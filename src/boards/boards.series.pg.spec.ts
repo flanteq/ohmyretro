@@ -235,7 +235,9 @@ r3Describe('R8 linear series PostgreSQL invariants and canonical reads', () => {
     expect(history.items).toHaveLength(4);
     expect(
       history.items.every(
-        (x) => Object.keys(x).sort().join(',') === 'createdAt,id,name,phase',
+        (x) =>
+          Object.keys(x).sort().join(',') ===
+          'anonymous,createdAt,id,name,phase',
       ),
     ).toBe(true);
     const inherited = await s.inherited(p.owner, e.id, 1);

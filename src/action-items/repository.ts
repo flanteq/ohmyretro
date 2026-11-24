@@ -179,7 +179,7 @@ export class ActionItemsRepository {
       }>(
         `WITH utc AS MATERIALIZED (SELECT (statement_timestamp() AT TIME ZONE 'UTC')::date AS today),
       visible AS MATERIALIZED (
-      SELECT a.*,a.version::text AS wire_version,b.name AS board_name,b.phase AS board_phase,b.is_guest,b.password_hash,
+      SELECT a.*,a.version::text AS wire_version,b.name AS board_name,b.phase AS board_phase,b.anonymous AS board_anonymous,b.is_guest,b.password_hash,
       to_char(b.created_at,'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS board_created_at,
       COALESCE(a.status IN ('open','in_progress') AND a.due_date<utc.today,false) AS overdue,
       COALESCE((SELECT role::text FROM board_members m WHERE m.board_id=b.id AND m.user_id=$1),'participant') AS viewer_role,
@@ -206,7 +206,7 @@ export class ActionItemsRepository {
       await db.query<PersonalActionItemSectionRow>(
         `WITH utc AS MATERIALIZED (SELECT (statement_timestamp() AT TIME ZONE 'UTC')::date AS today),
       accessible AS MATERIALIZED (
-        SELECT a.*,a.version::text AS wire_version,b.name AS board_name,b.phase AS board_phase,b.is_guest,
+        SELECT a.*,a.version::text AS wire_version,b.name AS board_name,b.phase AS board_phase,b.anonymous AS board_anonymous,b.is_guest,
           to_char(b.created_at,'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS board_created_at,
           COALESCE(a.status IN ('open','in_progress') AND a.due_date<utc.today,false) AS overdue,
           COALESCE((SELECT role::text FROM board_members m WHERE m.board_id=b.id AND m.user_id=$1),'participant') AS viewer_role,

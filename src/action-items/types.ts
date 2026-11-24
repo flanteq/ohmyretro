@@ -93,6 +93,7 @@ export type PersonalActionItemRow = {
   viewer_role: BoardRole;
   board_name: string;
   board_phase: RetroPhase;
+  board_anonymous: boolean;
   board_created_at: string;
   is_guest: boolean;
 };

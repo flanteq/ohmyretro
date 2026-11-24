@@ -573,7 +573,7 @@ test('role dropdown overlays participants without shifting or scrolling the list
   ).toBeFocused();
   await page.keyboard.press('ArrowDown');
   await expect(
-    menu.getByRole('menuitemradio', { name: 'Только просмотр', exact: true }),
+    menu.getByRole('menuitemradio', { name: 'Наблюдатель', exact: true }),
   ).toBeFocused();
   expect(await geometry()).toEqual(before);
   await page.locator('.participants-panel').screenshot({
@@ -590,13 +590,13 @@ test('role dropdown overlays participants without shifting or scrolling the list
   const anchor = await triggers.last().boundingBox();
   expect(popup.y + popup.height).toBeLessThanOrEqual(anchor.y);
   const lastOption = menu.getByRole('menuitemradio', {
-    name: 'Только просмотр',
+    name: 'Наблюдатель',
     exact: true,
   });
   await expect(lastOption).toBeInViewport({ ratio: 1 });
   await lastOption.click();
   await expect(menu).toHaveCount(0);
-  await expect(triggers.last()).toContainText('Только просмотр');
+  await expect(triggers.last()).toContainText('Наблюдатель');
   await triggers.last().click();
   await page.keyboard.press('Escape');
   await expect(menu).toHaveCount(0);
@@ -701,9 +701,9 @@ test('participants appear once and roles change from a row menu during brainstor
         });
     });
     await row
-      .getByRole('menuitemradio', { name: 'Только просмотр', exact: true })
+      .getByRole('menuitemradio', { name: 'Наблюдатель', exact: true })
       .click();
-    await expect(row).toContainText('Только просмотр');
+    await expect(row).toContainText('Наблюдатель');
     expect((await row.locator('.participant-role').boundingBox()).height).toBe(
       16,
     );

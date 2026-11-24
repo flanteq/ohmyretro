@@ -24,6 +24,7 @@ export type ContinueInput = CommandInput & {
     name: string;
     hide_ideas?: boolean;
     hide_votes?: boolean;
+    anonymous?: boolean;
     columns: { name: string; color: string }[];
     access: { mode: 'public' } | { mode: 'protected'; password: string };
   };

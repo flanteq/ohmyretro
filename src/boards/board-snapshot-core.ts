@@ -14,10 +14,12 @@ type ImmutableJson<T> = T extends Date
       ? { readonly [K in keyof T]: ImmutableJson<T[K]> }
       : T;
 
-// Only mapped ordinary-board SQL data. No roles, profiles, permissions, leases,
+// Only server-owned SQL data, including authorship used by viewer projections.
+// No roles, profiles, permissions, leases,
 // requester fields or subscription cursor may enter this retained core.
 function allowlisted(state: State) {
   const board = pick(state.board, [
+    'anonymous',
     'id',
     'hide_ideas',
     'hide_votes',

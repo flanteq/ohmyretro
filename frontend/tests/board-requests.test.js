@@ -74,7 +74,7 @@ vi.mock('../src/lib/i18n', () => ({ t: (key) => key }));
 vi.mock('../src/lib/board-notice', () => ({
   setBoardNotice: harness.boardNotice,
 }));
-import { effectScope, nextTick } from 'vue';
+import { effectScope, nextTick, watch } from 'vue';
 import { useBoard } from '../src/lib/useBoard';
 import { observeBoardServerTime } from '../src/lib/board-command';
 class Socket {
@@ -123,7 +123,7 @@ class Socket {
   }
 }
 const state = () => ({
-  boardProtocol: 'visibility-v2',
+  boardProtocol: 'anonymous-v3',
   presentation: {
     version: 0,
     sessionId: null,
@@ -176,7 +176,7 @@ function sync(fixture, patch = {}) {
   });
   request.reply({
     ok: true,
-    boardProtocol: 'visibility-v2',
+    boardProtocol: 'anonymous-v3',
     ...cursor,
     requestId: request.data.requestId,
   });
@@ -238,6 +238,40 @@ const flush = async () => {
   await Promise.resolve();
   await nextTick();
 };
+const anonymousState = (mine = true) => ({
+  board: { ...state().board, anonymous: true, phase: 'brainstorm' },
+  cards: [
+    {
+      id: 'one',
+      text: 'Original',
+      column: 'a',
+      parent: null,
+      isMine: mine,
+      likesCount: 0,
+      likedByMe: false,
+    },
+  ],
+  users: [{ id: 'me', role: 'moderator' }],
+});
+async function anonymousEditor(f, editId = 'private-one') {
+  const pending = f.board.beginEdit(f.board.state.cards[0]);
+  const call = commands(f).at(-1);
+  const edit = { cardId: 'one', editId };
+  batch(f, [
+    { event: 'event:card:editing', payload: { cardId: 'one', editing: true } },
+    { event: 'state:edit:own', payload: edit },
+  ]);
+  ack(f, call, {
+    edit: {
+      ...edit,
+      userId: 'legacy',
+      socketId: 'legacy',
+      name: 'Legacy name',
+    },
+  });
+  expect(await pending).toBe(true);
+  return f.board.activeEdit.value;
+}
 const latestJoin = (fixture) =>
   fixture.socket.calls.filter((call) => call.event === 'board:join').at(-1);
 beforeEach(() => {
@@ -1786,7 +1820,7 @@ it.each([undefined, 'visibility-v1', 'presentation-v2'])(
   'Prep-capable protocol rejects old %s snapshots without changing the identity',
   (boardProtocol) => {
     const f = mount({ snapshot: false });
-    expect(latestJoin(f).data.boardProtocol).toBe('visibility-v2');
+    expect(latestJoin(f).data.boardProtocol).toBe('anonymous-v3');
     sync(f, { boardProtocol });
     expect(f.board.ready.value).toBe(false);
     expect(f.board.failure.value.message).toBe('PROTOCOL_MISMATCH');
@@ -1993,5 +2027,216 @@ describe('comment pending visual metadata', () => {
     expect((await comment).status).toBe('cancelled');
     expect(f.board.busy.value).toBe(false);
     expect(f.board.commentOnlyBusy.value).toBe(false);
+  });
+});
+
+describe('R12 exact anonymous ownership', () => {
+  it('checks the final private lease once for an entire release/acquire batch', async () => {
+    const f = mount({ snapshot: false });
+    sync(f, anonymousState());
+    const editor = await anonymousEditor(f);
+    const observed = [];
+    const stop = watch(f.board.editUsable, (usable) => observed.push(usable), {
+      flush: 'sync',
+    });
+    batch(f, [
+      {
+        event: 'event:card:editing',
+        payload: { cardId: 'one', editing: false },
+      },
+      { event: 'state:edit:own', payload: null },
+      {
+        event: 'event:card:editing',
+        payload: { cardId: 'one', editing: true },
+      },
+      {
+        event: 'state:edit:own',
+        payload: { cardId: 'one', editId: editor.editId },
+      },
+    ]);
+    await flush();
+    expect(observed).toEqual([]);
+    expect(f.board.activeEdit.value).toBe(editor);
+    expect(f.board.editUsable.value).toBe(true);
+    stop();
+  });
+  const showing = () => ({
+    version: 1,
+    sessionId: '11111111-1111-4111-8111-111111111111',
+    targetCardId: '22222222-2222-4222-8222-222222222222',
+    targetGeneration: 1,
+    leaderLostDeadline: null,
+    visitedRootCardIds: ['22222222-2222-4222-8222-222222222222'],
+  });
+  it('accepts anonymous reactions and derives a self cooldown from ACK and rate limits', async () => {
+    const f = mount({ snapshot: false });
+    sync(f, { ...anonymousState(), presentation: showing() });
+    const sent = f.board.sendPresentationReaction('heart');
+    ack(f, commands(f).at(-1));
+    await sent;
+    expect(f.board.reactionUntil.value).toBe(Date.now() + 8000);
+    f.socket.server('board:signal', {
+      ...f.cursor,
+      event: 'event:presentation:reaction',
+      payload: {
+        sessionId: showing().sessionId,
+        targetGeneration: 1,
+        eventId: '33333333-3333-4333-8333-333333333333',
+        emoji: 'heart',
+        createdAt: Date.now(),
+        expiresAt: Date.now() + 2000,
+      },
+    });
+    expect(f.board.reactions.value).toHaveLength(1);
+    expect(f.board.reactions.value[0]).not.toHaveProperty('actorId');
+    vi.advanceTimersByTime(8000);
+    const limited = f.board.sendPresentationReaction('heart');
+    const call = commands(f).at(-1);
+    call.reply({
+      ok: false,
+      commandId: call.data.commandId,
+      code: 'RATE_LIMITED',
+      retryAfterMs: 2500,
+    });
+    await limited;
+    expect(f.board.reactionUntil.value).toBe(Date.now() + 2500);
+  });
+  it('a late successful reaction ACK cannot affect a replacement binding', async () => {
+    const f = mount({ snapshot: false });
+    sync(f, { ...anonymousState(), presentation: showing() });
+    const sent = f.board.sendPresentationReaction('heart');
+    const call = commands(f).at(-1);
+    f.socket.server('disconnect');
+    f.socket.server('connect');
+    sync(f, { ...anonymousState(), presentation: showing() });
+    ack(f, call);
+    await sent;
+    expect(f.board.reactionUntil.value).toBe(0);
+  });
+  it.each([true, false])(
+    'keeps only an eligible own editor through demotion (mine=%s)',
+    async (mine) => {
+      const f = mount({ snapshot: false });
+      sync(f, anonymousState(mine));
+      const original = await anonymousEditor(f);
+      original.text = 'Unsaved private draft';
+      expect(original).not.toHaveProperty('userId');
+      expect(original).not.toHaveProperty('socketId');
+      batch(f, [
+        {
+          event: 'event:role:set',
+          payload: { client: 'me', role: 'participant' },
+        },
+        ...(!mine
+          ? [
+              {
+                event: 'event:card:editing',
+                payload: { cardId: 'one', editing: false },
+              },
+              { event: 'state:edit:own', payload: null },
+            ]
+          : []),
+      ]);
+      await flush();
+      if (mine) {
+        expect(f.board.activeEdit.value).toBe(original);
+        expect(original.text).toBe('Unsaved private draft');
+        expect(f.board.editUsable.value).toBe(true);
+        expect(
+          commands(f).filter((call) => call.event === 'card:edit:start'),
+        ).toHaveLength(1);
+      } else {
+        expect(f.board.activeEdit.value).toBeNull();
+        expect(f.board.editUsable.value).toBe(false);
+      }
+    },
+  );
+  it('a release then another socket acquire on the same card cannot retain the old editor', async () => {
+    const f = mount({ snapshot: false });
+    sync(f, anonymousState());
+    await anonymousEditor(f);
+    batch(f, [
+      {
+        event: 'event:card:editing',
+        payload: { cardId: 'one', editing: false },
+      },
+      { event: 'state:edit:own', payload: null },
+      {
+        event: 'event:card:editing',
+        payload: { cardId: 'one', editing: true },
+      },
+    ]);
+    await flush();
+    expect(f.board.isCardLocked('one')).toBe(true);
+    expect(f.board.activeEdit.value).toBeNull();
+    expect(f.board.rawState.edits).toEqual([{ cardId: 'one', editing: true }]);
+  });
+  it('recovers a lost START using private snapshot ownEdit without editor user IDs', async () => {
+    const f = mount({ snapshot: false });
+    sync(f, anonymousState());
+    const pending = f.board.beginEdit(f.board.state.cards[0]);
+    f.board.retry();
+    sync(f, {
+      ...anonymousState(),
+      edits: [{ cardId: 'one', editing: true }],
+      ownEdit: { cardId: 'one', editId: 'private-recovered' },
+    });
+    expect(await pending).toBe(true);
+    expect(f.board.activeEdit.value.editId).toBe('private-recovered');
+    expect(
+      commands(f).filter((call) => call.event === 'card:edit:start'),
+    ).toHaveLength(1);
+  });
+  it('a second socket of the same identity sees occupancy without obtaining a private lease', () => {
+    const f = mount({ snapshot: false });
+    sync(f, {
+      ...anonymousState(),
+      edits: [{ cardId: 'one', editing: true }],
+      ownEdit: null,
+    });
+    expect(f.board.can('card:edit', f.board.state.cards[0])).toBe(true);
+    expect(f.board.isCardLocked('one')).toBe(true);
+    expect(f.board.editUsable.value).toBe(false);
+    expect(f.board.activeEdit.value).toBeNull();
+  });
+  it('uses self flags through Blind, patches, sorting and budget without raw author or voter IDs', () => {
+    const f = mount({ snapshot: false });
+    sync(f, {
+      ...anonymousState(),
+      board: { ...anonymousState().board, hide_ideas: true, hide_votes: true },
+      cards: [
+        ...anonymousState().cards.map((card) => ({
+          ...card,
+          author: 'legacy',
+          likes: ['legacy'],
+          likesCount: 2,
+          likedByMe: true,
+        })),
+        {
+          id: 'other',
+          text: 'Foreign',
+          isMine: false,
+          likesCount: 1,
+          likedByMe: true,
+        },
+      ],
+    });
+    expect(f.board.state.cards.map((card) => card.id)).toEqual(['one']);
+    expect(f.board.state.cards[0].likesCount).toBeNull();
+    expect(f.board.usedLikes.value).toBe(2);
+    expect(f.board.rawState.cards[0]).not.toHaveProperty('author');
+    expect(f.board.rawState.cards[0]).not.toHaveProperty('likes');
+    batch(f, [
+      {
+        event: 'event:card:like',
+        payload: { id: 'one', column: 'a', likesCount: 1, likedByMe: false },
+      },
+    ]);
+    expect(f.board.rawState.cards[0]).toMatchObject({
+      isMine: true,
+      text: 'Original',
+      likesCount: 1,
+    });
+    expect(f.board.usedLikes.value).toBe(1);
   });
 });

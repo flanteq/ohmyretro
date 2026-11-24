@@ -32,11 +32,15 @@ describe('Card editing leases', () => {
     expect(locks.snapshot('board')).toEqual([edit]);
     jest.advanceTimersByTime(1000);
     expect(locks.snapshot('board')).toEqual([]);
-    expect(emit).toHaveBeenLastCalledWith('board', {
-      cardId: 'card',
-      editId: edit.editId,
-      released: true,
-    });
+    expect(emit).toHaveBeenLastCalledWith(
+      'board',
+      {
+        cardId: 'card',
+        editId: edit.editId,
+        released: true,
+      },
+      'tab-a',
+    );
   });
   it('does not allow an old cancel/save to affect a newer editing session', () => {
     const old = acquire();
@@ -118,11 +122,15 @@ describe('Card editing leases', () => {
       expect(lease.expiresAt).toBe(originalExpiry + 1000);
       locks.cancel('board', alias, edit.editId, 'Socket-A');
       expect(locks.snapshot('board')).toEqual([]);
-      expect(emit).toHaveBeenLastCalledWith('board', {
-        cardId: lower,
-        editId: edit.editId,
-        released: true,
-      });
+      expect(emit).toHaveBeenLastCalledWith(
+        'board',
+        {
+          cardId: lower,
+          editId: edit.editId,
+          released: true,
+        },
+        'Socket-A',
+      );
       const next = locks.acquire('board', alias, 'Socket-A', 'user', 'Name');
       locks.cancel('board', first, edit.editId, 'Socket-A');
       expect(locks.snapshot('board')).toEqual([next]);

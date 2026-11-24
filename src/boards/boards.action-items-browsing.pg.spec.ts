@@ -121,7 +121,7 @@ r3Describe(
           joinRequestId,
           requestId: randomUUID(),
           admissionId: randomUUID(),
-          boardProtocol: 'visibility-v2' as const,
+          boardProtocol: 'anonymous-v3' as const,
           admissionMode: 'enter',
         }),
       ).toMatchObject({ ok: true });
@@ -333,6 +333,7 @@ r3Describe(
         id: s.board.id,
         name: 'R1 fixture',
         phase: 'discussion',
+        anonymous: false,
       });
       expect(value.items).toHaveLength(1);
       expect(value.items[0]).not.toHaveProperty('sourceCard');

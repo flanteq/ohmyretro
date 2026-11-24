@@ -62,7 +62,7 @@ async function fixture(page, options = {}) {
   };
   const snapshot = (payload) => ({
     ...payload,
-    boardProtocol: 'visibility-v2',
+    boardProtocol: 'anonymous-v3',
     presentation: {
       version: 0,
       sessionId: null,

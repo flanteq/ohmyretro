@@ -253,7 +253,7 @@ for (const [width, theme] of [
         reader = await readonlyContext.newPage();
       await join(participant, 'R9 participant', url);
       await join(reader, 'R9 reader', url);
-      await role(owner, 'R9 reader', 'Только просмотр');
+      await role(owner, 'R9 reader', 'Наблюдатель');
       await click(owner, owner.locator('.participants-toggle'));
       await click(
         participant,

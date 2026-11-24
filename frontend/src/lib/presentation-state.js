@@ -83,14 +83,16 @@ export function applyHandDelta(state, delta, actorId) {
   };
   return 'applied';
 }
-export function validReaction(value, presentation, now) {
+export function validReaction(value, presentation, now, anonymous = false) {
   return Boolean(
     value &&
     presentation.sessionId &&
     value.sessionId === presentation.sessionId &&
     value.targetGeneration === presentation.targetGeneration &&
     isPresentationId(value.eventId) &&
-    isPresentationId(value.actorId) &&
+    (anonymous
+      ? !Object.hasOwn(value, 'actorId')
+      : isPresentationId(value.actorId)) &&
     REACTION_KEYS.includes(value.emoji) &&
     positive(value.createdAt) &&
     positive(value.expiresAt) &&

@@ -40,6 +40,16 @@ export class BoardCoordinator {
   private pending = new Map<string, BoardChange[]>();
   private subscriptions = new Map<string, BoardSubscription>();
   private markers = new Map<string, string>();
+  private anonymousBoards = new Map<string, boolean>();
+  rememberBoard(board: { id: string; anonymous: boolean }) {
+    this.anonymousBoards.set(board.id, board.anonymous);
+  }
+  anonymous(boardId: string) {
+    return this.anonymousBoards.get(boardId);
+  }
+  forgetBoard(boardId: string) {
+    this.anonymousBoards.delete(boardId);
+  }
   private deletedBoards = new Set<string>();
   private publishFailures = new Set<string>();
   private deletedHandler: (boardId: string) => void = () => {};
@@ -51,9 +61,24 @@ export class BoardCoordinator {
   beforeChange(context: BoardTransaction) {
     return this.reconciler(context);
   }
-  readonly edits = new CardEditLocks((boardId, edit) =>
-    this.emit(boardId, 'event:card:editing', edit),
-  );
+  readonly edits = new CardEditLocks((boardId, edit, socketId) => {
+    const changes: BoardChange[] = [
+      {
+        event: 'event:card:editing',
+        payload: projectEvent('event:card:editing', edit),
+      },
+    ];
+    if (this.anonymous(boardId))
+      changes.push({
+        event: 'state:edit:own',
+        payload:
+          'released' in edit
+            ? null
+            : { cardId: edit.cardId, editId: edit.editId },
+        socketId,
+      });
+    this.emitChanges(boardId, changes);
+  });
   setDeletedHandler(handler: (boardId: string) => void) {
     this.deletedHandler = handler;
   }
@@ -137,9 +162,12 @@ export class BoardCoordinator {
   }
   emit(boardId: string, event: string, payload: unknown, socketId?: string) {
     const change = { event, payload: projectEvent(event, payload), socketId };
+    this.emitChanges(boardId, [change]);
+  }
+  private emitChanges(boardId: string, changes: BoardChange[]) {
     const pending = this.pending.get(boardId);
-    if (pending) pending.push(change);
-    else this.publish(boardId, [change]);
+    if (pending) pending.push(...changes);
+    else this.publish(boardId, changes);
   }
   signal(boardId: string, event: string, payload: unknown, volatile = false) {
     for (const sub of this.subscriptions.values())
@@ -200,6 +228,8 @@ export class BoardCoordinator {
     board: Pick<BoardPhaseState, 'id'> & Partial<BoardPhaseState>,
     cleanup = true,
   ) {
+    if (board.anonymous !== undefined)
+      this.rememberBoard({ id: board.id, anonymous: board.anonymous });
     this.stopPresentation(board.id);
     const { commit_revision, ...visible } = board;
     delete visible.last_activity_at;

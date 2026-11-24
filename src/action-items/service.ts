@@ -234,6 +234,7 @@ export class ActionItemsService {
           id: context.board.id,
           name: context.board.name,
           phase: context.board.phase,
+          anonymous: context.board.anonymous,
         },
         items: await this.viewers(items, context, user, role),
       };
@@ -308,6 +309,7 @@ export class ActionItemsService {
               name: board.name,
               phase: board.phase,
               createdAt: board.created_at.toISOString(),
+              anonymous: board.anonymous,
             },
           },
         };
@@ -387,6 +389,7 @@ export class ActionItemsService {
         name: row.board_name,
         phase: row.board_phase,
         createdAt: row.board_created_at,
+        anonymous: row.board_anonymous,
       },
     };
   }

@@ -132,6 +132,8 @@ postgresDescribe('CreateBoard with isolated PostgreSQL', () => {
       '001_init.sql',
       '002_board_phase.sql',
       '003_reset_inactive_timers.sql',
+      '004_board_integrity.sql',
+      '005_board_sync.sql',
       '006_auth_identity.sql',
       '007_auth_sessions.sql',
       '008_avatar_metadata.sql',
@@ -141,6 +143,8 @@ postgresDescribe('CreateBoard with isolated PostgreSQL', () => {
       '012_board_member_qualification.sql',
       '013_action_item_cancellation.sql',
       '014_retro_series.sql',
+      '015_board_visibility.sql',
+      '016_board_anonymity.sql',
     ]) {
       await pool.query(
         readFileSync(join(__dirname, '../../migrations', migration), 'utf8'),
@@ -285,13 +289,20 @@ postgresDescribe('CreateBoard with isolated PostgreSQL', () => {
       expires_at: Date;
       password_hash: string;
     }>('SELECT * FROM boards WHERE id = $1', [result.boardId]);
-    expect(Object.keys(result).sort()).toEqual(['boardId', 'createdAt', 'url']);
+    expect(Object.keys(result).sort()).toEqual([
+      'anonymous',
+      'boardId',
+      'createdAt',
+      'url',
+    ]);
+    expect(result.anonymous).toBe(false);
     expect(result.createdAt).toEqual(boards[0].created_at);
     expect(boards[0]).toMatchObject({
       name: input.name,
       phase: 'created',
       is_guest: true,
       password_hash: null,
+      anonymous: false,
     });
     expect(boards[0].expires_at.getTime()).toBeGreaterThanOrEqual(
       before + 7 * 86400000,

@@ -20,3 +20,8 @@ docs-internal
 AGENTS.md
 .codex
 .agents
+
+.github
+.work
+.env.*
+!.env.example

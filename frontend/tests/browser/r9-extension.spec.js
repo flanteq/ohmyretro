@@ -132,7 +132,7 @@ for (const width of [1440, 390]) {
         .filter({ hasText: 'Extension reader' });
       await readerRow.locator('.participant-trigger').click();
       await readerRow
-        .getByRole('menuitemradio', { name: 'Только просмотр', exact: true })
+        .getByRole('menuitemradio', { name: 'Наблюдатель', exact: true })
         .click();
       if (
         width <= 1100 &&
@@ -462,7 +462,7 @@ for (const width of [1440, 390]) {
       await roleTrigger.click();
       await expect(hand.locator('.participant-role-menu')).toBeVisible();
       await hand
-        .getByRole('menuitemradio', { name: 'Только просмотр', exact: true })
+        .getByRole('menuitemradio', { name: 'Наблюдатель', exact: true })
         .press('Escape');
       await expect(hand.locator('.participant-role-menu')).toHaveCount(0);
       await expect(roleTrigger).toBeFocused();
@@ -482,7 +482,7 @@ for (const width of [1440, 390]) {
       await expect(reader.locator('.participant-trigger')).toHaveCount(0);
       await roleTrigger.click();
       await hand
-        .getByRole('menuitemradio', { name: 'Только просмотр', exact: true })
+        .getByRole('menuitemradio', { name: 'Наблюдатель', exact: true })
         .click();
       await expect(
         reader.locator('.presentation-root .comment-form'),

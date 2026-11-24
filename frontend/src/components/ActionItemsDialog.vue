@@ -40,6 +40,7 @@ import { createActionItemDeletion } from '../lib/action-item-deletion';
 import { applyBoardEvent } from '../lib/board-state';
 import { actionItemToday, actionItemDueDateError } from '../lib/action-items';
 import { ideasHidden } from '../lib/board-visibility';
+import { sourceItem } from '../lib/board-privacy';
 const props = defineProps({
   board: Object,
   offboard: Boolean,
@@ -116,9 +117,9 @@ const deletion = createActionItemDeletion({
       throw cancelledRequest();
     if (current()) {
       detailToday.value = result.todayUtc || '';
-      if (selectedId.value === id) detail.value = result.actionItem;
+      if (selectedId.value === id) detail.value = sourceItem(result.actionItem);
     }
-    return result.actionItem;
+    return sourceItem(result.actionItem);
   },
   forget: knownItemMissing,
   onReadError: (error, id) => {
@@ -539,7 +540,7 @@ async function readDetailNow() {
       expectedVersion !== selectedVersion.value
     )
       return;
-    detail.value = result.actionItem;
+    detail.value = sourceItem(result.actionItem);
     detailToday.value = result.todayUtc || '';
   } catch (error) {
     if (!current()) return;

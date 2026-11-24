@@ -55,6 +55,9 @@ onBeforeUnmount(() => {
           board.name
         }}</RouterLink>
         <div class="history-meeting-state">
+          <span v-if="board.anonymous" class="phase-label">{{
+            t('app.anonymity.label')
+          }}</span>
           <span class="phase-label">{{ t(`ui.phase.${board.phase}`) }}</span
           ><span v-if="board.id === boardId" class="history-current">{{
             t('app.series.currentMeeting')

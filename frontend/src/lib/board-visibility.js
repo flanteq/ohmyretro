@@ -6,12 +6,20 @@ export const votesHidden = (board) =>
   board.hide_votes === true;
 export const groupedChild = (card) =>
   card?.groupedChild ?? Boolean(card?.parent);
+export const isMine = (subject, actorId) =>
+  typeof subject?.isMine === 'boolean'
+    ? subject.isMine
+    : Boolean(actorId && subject?.author === actorId);
 export const likedByMe = (card, actorId) =>
   Array.isArray(card?.likes)
     ? card.likes.includes(actorId)
     : card?.likedByMe === true;
 export const voteCount = (card) =>
-  Array.isArray(card?.likes) ? card.likes.length : null;
+  Array.isArray(card?.likes)
+    ? card.likes.length
+    : Number.isSafeInteger(card?.likesCount) && card.likesCount >= 0
+      ? card.likesCount
+      : null;
 export const effectiveSort = (rule, board) =>
   rule === 'like' && votesHidden(board) ? 'time' : rule;
 export function canConfigureVisibility(board, mode, rawCards, desired) {
@@ -31,9 +39,7 @@ export function canConfigureVisibility(board, mode, rawCards, desired) {
   if (!Array.isArray(rawCards)) return false;
   return mode === 'ideas'
     ? rawCards.length === 0
-    : rawCards.every(
-        (card) => Array.isArray(card.likes) && card.likes.length === 0,
-      );
+    : rawCards.every((card) => voteCount(card) === 0);
 }
 
 // Blind mode is a visual projection. Full ordinary state remains synchronized
@@ -44,7 +50,7 @@ export function projectBoardView(state, actorId) {
   if (!hiddenIdeas && !hiddenVotes)
     return { cards: state.cards, comments: state.comments, edits: state.edits };
   let cards = hiddenIdeas
-    ? state.cards.filter((card) => card.author === actorId)
+    ? state.cards.filter((card) => isMine(card, actorId))
     : state.cards;
   const ids = new Set(cards.map((card) => card.id));
   const comments = hiddenIdeas
@@ -75,6 +81,7 @@ export function projectBoardView(state, actorId) {
       ...card,
       likedByMe: likedByMe(card, actorId),
       likes: null,
+      ...(state.board.anonymous ? { likesCount: null } : {}),
     }));
   return { cards, comments, edits };
 }

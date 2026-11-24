@@ -67,6 +67,7 @@ export class BoardsService {
       password?: string | null;
       hide_ideas?: boolean;
       hide_votes?: boolean;
+      anonymous?: boolean;
     },
     command?: CommandInput,
   ) {
@@ -119,6 +120,7 @@ export class BoardsService {
         {
           hide_ideas: board_data.hide_ideas,
           hide_votes: board_data.hide_votes,
+          anonymous: board_data.anonymous,
         },
       );
       for (let i = 0; i < board_data.columns.length; i++) {
@@ -161,6 +163,7 @@ export class BoardsService {
     const boardId = board?.id ?? receiptState.replay?.refs.boardId;
     return {
       boardId,
+      ...(board ? { anonymous: board.anonymous ?? false } : {}),
       url: `/board/${boardId}`,
       createdAt: board?.created_at ?? null,
       ...(command
@@ -224,6 +227,7 @@ export class BoardsService {
       board_type: board.password_hash
         ? ('protected' as const)
         : ('public' as const),
+      anonymous: board.anonymous ?? false,
     };
   }
 
@@ -316,8 +320,14 @@ export class BoardsService {
     boardId: string,
     client?: PoolClient,
     onlineIds: string[] = [],
+    anonymous = false,
   ) {
-    return this.usersRepo.getUsersByBoard(boardId, client, onlineIds);
+    return this.usersRepo.getUsersByBoard(
+      boardId,
+      client,
+      onlineIds,
+      anonymous,
+    );
   }
 
   async getUserLikesCount(

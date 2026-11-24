@@ -64,7 +64,7 @@
       "owner": "Owner",
       "participant": "Participant",
       "picker": "Set role for ###USER###",
-      "readonly": "Read-only"
+      "readonly": "Observer"
     },
     "tabs": {
       "loginGuest": "Quick join",

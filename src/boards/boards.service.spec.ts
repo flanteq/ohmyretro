@@ -174,6 +174,7 @@ describe('BoardsService.createBoard', () => {
 
     finishCommit();
     await expect(pending).resolves.toEqual({
+      anonymous: false,
       boardId: 'created',
       url: '/board/created',
       createdAt,

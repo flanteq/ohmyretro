@@ -129,13 +129,13 @@ export class SeriesRepository {
     return (
       await db.query<SeriesReadRow>(
         `WITH RECURSIVE ${ANCHOR}, visible AS MATERIALIZED(
-      SELECT b.id,b.name,b.phase,b.created_at FROM allowed a JOIN boards b ON b.series_id=a.series_id
+      SELECT b.id,b.name,b.phase,b.created_at,b.anonymous FROM allowed a JOIN boards b ON b.series_id=a.series_id
       LEFT JOIN board_members m ON m.board_id=b.id AND m.user_id=$1 WHERE ${ACL}
     ), totals AS(SELECT count(*)::int AS total,GREATEST(1,ceil(count(*)::numeric/8)::int) AS pages FROM visible),
     paging AS(SELECT *,LEAST($3::int,pages) AS page FROM totals)
     SELECT EXISTS(SELECT 1 FROM anchor) AS found,EXISTS(SELECT 1 FROM allowed) AS accessible,
       (SELECT json_build_object('id',s.id,'name',s.name) FROM retro_series s JOIN allowed a ON a.series_id=s.id) AS series,p.*,
-      COALESCE((SELECT json_agg(json_build_object('id',v.id,'name',v.name,'phase',v.phase,'createdAt',v.created_at) ORDER BY v.created_at DESC,v.id DESC)
+      COALESCE((SELECT json_agg(json_build_object('id',v.id,'name',v.name,'phase',v.phase,'createdAt',v.created_at,'anonymous',v.anonymous) ORDER BY v.created_at DESC,v.id DESC)
       FROM (SELECT * FROM visible ORDER BY created_at DESC,id DESC LIMIT 8 OFFSET ((p.page-1)*8)) v),'[]'::json) AS items FROM paging p`,
         [sub, id, Math.min(page, 2147483647)],
       )
@@ -148,7 +148,7 @@ export class SeriesRepository {
       SELECT n.previous_node_id AS id FROM retro_series_nodes n JOIN allowed a ON a.id=n.id WHERE n.previous_node_id IS NOT NULL
       UNION ALL SELECT n.previous_node_id FROM retro_series_nodes n JOIN ancestors a ON n.id=a.id WHERE n.previous_node_id IS NOT NULL
     ), visible AS MATERIALIZED(
-      SELECT i.*,i.version::text AS wire_version,b.name AS board_name,b.phase AS board_phase,b.created_at AS board_created_at,b.is_guest,
+      SELECT i.*,i.version::text AS wire_version,b.name AS board_name,b.phase AS board_phase,b.created_at AS board_created_at,b.anonymous AS board_anonymous,b.is_guest,
        COALESCE(m.role::text,'participant') AS viewer_role,u.name AS assignee_name
       FROM ancestors p JOIN boards b ON b.id=p.id JOIN action_items i ON i.source_board_id=b.id
       LEFT JOIN board_members m ON m.board_id=b.id AND m.user_id=$1 LEFT JOIN users u ON u.id=i.assignee_id
@@ -168,6 +168,7 @@ export class SeriesRepository {
 }
 // SQL result converted without further DB reads; capabilities use the same ACL snapshot.
 export type InheritedRow = {
+  board_anonymous: boolean;
   id: string;
   source_board_id: string;
   source_card_id: string | null;

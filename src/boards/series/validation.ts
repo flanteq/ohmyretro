@@ -33,7 +33,15 @@ export function continueInput(value: unknown): ContinueInput {
       'INVALID_VALUE',
     );
   object(value.board);
-  keys(value.board, ['name', 'columns', 'access', 'hide_ideas', 'hide_votes']);
+  keys(value.board, [
+    'name',
+    'columns',
+    'access',
+    'hide_ideas',
+    'hide_votes',
+    'anonymous',
+  ]);
+  optionalBoolean(value.board.anonymous, 'board.anonymous');
   optionalBoolean(value.board.hide_ideas, 'board.hide_ideas');
   optionalBoolean(value.board.hide_votes, 'board.hide_votes');
   text(

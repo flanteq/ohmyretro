@@ -432,11 +432,23 @@ for (const width of [320, 1440])
     await page.keyboard.press('Shift+Tab');
     await expect(popup).toHaveCount(0);
     await expect(control(page, 'range-trigger')).toBeFocused();
+    // Compact desktop tiles can keep the anchor onscreen even at maximum
+    // document scroll in the original 950px viewport. Exercise actual clipping.
+    await page.setViewportSize({ width, height: 500 });
     await openPicker(page);
     await day(page, '2026-02-12').click();
     await page.evaluate(() =>
       window.scrollTo(0, document.documentElement.scrollHeight),
     );
+    await expect
+      .poll(() =>
+        control(page, 'range-trigger').evaluate(
+          (element) =>
+            element.getBoundingClientRect().bottom <=
+            (window.visualViewport?.offsetTop || 0),
+        ),
+      )
+      .toBe(true);
     await expect(popup).toHaveCount(0);
     expect(mock.requests).toHaveLength(1);
     expect(mock.errors).toEqual([]);

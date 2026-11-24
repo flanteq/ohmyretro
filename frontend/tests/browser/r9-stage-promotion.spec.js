@@ -190,7 +190,7 @@ for (const width of [1440, 390]) {
       await changeRole(owner, 'Модератор');
       await cardsOpened(viewer);
       await closeCards(viewer);
-      await changeRole(owner, 'Только просмотр');
+      await changeRole(owner, 'Наблюдатель');
       await expect(
         viewer.locator('[data-presentation-panel="cards"]'),
       ).toHaveCount(0);

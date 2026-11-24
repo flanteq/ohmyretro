@@ -1,5 +1,5 @@
-// Today's ordinary-board protocol. Internal author data remains available for
-// policy checks. Each projection's return type excludes internal fields.
+// Allowlisted internal publications and final viewer projections. Author data
+// stays available for server policy and is removed at the anonymous wire boundary.
 export function pick<T extends object, K extends keyof T>(
   value: T,
   keys: readonly K[],
@@ -14,6 +14,7 @@ export function pick<T extends object, K extends keyof T>(
   return out;
 }
 const BOARD = [
+  'anonymous',
   'hide_ideas',
   'hide_votes',
   'id',
@@ -181,6 +182,74 @@ export function projectEdit<T extends object>(value: T) {
   );
 }
 
+// This context is server-owned. It is never part of a wire envelope or cache key.
+export type BoardViewer = { anonymous: boolean; userId: string };
+export type OwnCardEdit = { cardId: string; editId: string };
+export function projectOwnEdit(value: unknown): OwnCardEdit | null {
+  if (value === null) return null;
+  const source = record(value);
+  if (typeof source.cardId !== 'string' || typeof source.editId !== 'string')
+    throw new Error('SERVER_ERROR');
+  return { cardId: source.cardId, editId: source.editId };
+}
+// Only transient event arrays enter this index. Snapshot cache accounting and
+// lifetime stay unchanged; preparing a snapshot reads its votes once per viewer.
+const eventVoteIndexes = new WeakMap<object, ReadonlySet<string>>();
+function anonymousVotes(
+  value: unknown,
+  viewer: BoardViewer,
+  indexVotes = false,
+) {
+  const likes = list(value);
+  const cached = indexVotes ? eventVoteIndexes.get(likes) : undefined;
+  if (cached)
+    return { likesCount: likes.length, likedByMe: cached.has(viewer.userId) };
+  if (!likes.every((id) => typeof id === 'string'))
+    throw new Error('SERVER_ERROR');
+  if (indexVotes) {
+    const ids = new Set(likes);
+    eventVoteIndexes.set(likes, ids);
+    return { likesCount: likes.length, likedByMe: ids.has(viewer.userId) };
+  }
+  return { likesCount: likes.length, likedByMe: likes.includes(viewer.userId) };
+}
+export function projectCardForViewer(
+  value: unknown,
+  viewer: BoardViewer,
+  indexVotes = false,
+) {
+  if (!viewer.anonymous || value === null) return projectCard(value);
+  const source = record(value);
+  return {
+    ...fields(source, [
+      'id',
+      'text',
+      'column',
+      'created',
+      'comments',
+      'children',
+      'parent',
+      'old_parent',
+    ]),
+    ...anonymousVotes(source.likes, viewer, indexVotes),
+    isMine: source.author === viewer.userId,
+  };
+}
+export function projectCommentForViewer(value: unknown, viewer: BoardViewer) {
+  if (!viewer.anonymous || value === null) return projectComment(value);
+  const source = record(value);
+  return {
+    ...fields(source, ['id', 'text', 'card', 'created']),
+    isMine: source.author === viewer.userId,
+  };
+}
+function projectEditForViewer(value: unknown, viewer: BoardViewer) {
+  const source = record(value);
+  return viewer.anonymous
+    ? { cardId: source.cardId, editing: source.released !== true }
+    : projectEdit(source);
+}
+
 export function projectPresentation(value: unknown) {
   return fields(value, [
     'version',
@@ -279,7 +348,7 @@ export function prepareSnapshotCommon(value: {
   return common;
 }
 
-export function projectSnapshot(value: unknown) {
+export function projectSnapshot(value: unknown, viewer?: BoardViewer) {
   const source = record(value);
   const out = fields(value, [
     'board',
@@ -313,6 +382,7 @@ export function projectSnapshot(value: unknown) {
     ? preparedCommon.get(source.columns)
     : undefined;
   if (
+    !viewer?.anonymous &&
     common &&
     common.cards === source.cards &&
     common.comments === source.comments
@@ -324,14 +394,22 @@ export function projectSnapshot(value: unknown) {
     out.columns = list(source.columns).map((c) =>
       fields(c, ['id', 'board_id', 'name', 'style', 'position', 'created_at']),
     );
-    out.cards = list(source.cards).map(projectCard);
-    out.comments = list(source.comments).map(projectComment);
+    out.cards = list(source.cards).map((card) =>
+      viewer ? projectCardForViewer(card, viewer) : projectCard(card),
+    );
+    out.comments = list(source.comments).map((comment) =>
+      viewer
+        ? projectCommentForViewer(comment, viewer)
+        : projectComment(comment),
+    );
   }
   out.users = list(source.users).map(projectPresence);
   out.actionItems = list(source.actionItems ?? []).map((item) =>
     projectActionItem(item, true),
   );
-  out.edits = list(source.edits).map((edit) => projectEdit(record(edit)));
+  out.edits = list(source.edits).map((edit) =>
+    viewer ? projectEditForViewer(edit, viewer) : projectEdit(record(edit)),
+  );
   out.ownEdit = fields(source.ownEdit, ['cardId', 'editId']);
   out.icebreakers = strings(source.icebreakers);
   out.userLikes = count(source.userLikes);
@@ -352,6 +430,7 @@ function count(value: unknown): number | string {
   throw new Error('SERVER_ERROR');
 }
 export function projectEvent(event: string, value: unknown): unknown {
+  if (event === 'state:edit:own') return projectOwnEdit(value);
   if (event === 'state:likes:count') return count(value);
   if (event === 'event:icebreakers:renew') return strings(value);
   if (event === 'event:card:grab' || event === 'event:card:release') {
@@ -445,4 +524,81 @@ export function projectEvent(event: string, value: unknown): unknown {
     default:
       throw new Error('SERVER_ERROR');
   }
+}
+
+// Input is the allowlisted internal publication, before any socket receives it.
+// The same policy covers every nested full entity. Placement/text patches retain
+// their existing partial-update semantics.
+export function projectEventForViewer(
+  event: string,
+  value: unknown,
+  viewer: BoardViewer,
+): unknown {
+  if (!viewer.anonymous) return value;
+  if (event === 'state:edit:own') return projectOwnEdit(value);
+  if (event === 'event:card:create')
+    return projectCardForViewer(value, viewer, true);
+  if (event === 'event:card:editing')
+    return projectEditForViewer(value, viewer);
+  if (event === 'event:card:like') {
+    const source = record(value);
+    return {
+      ...fields(source, ['id', 'column']),
+      ...anonymousVotes(source.likes, viewer, true),
+    };
+  }
+  if (event === 'event:presentation:reaction')
+    return fields(value, [
+      'sessionId',
+      'targetGeneration',
+      'eventId',
+      'emoji',
+      'createdAt',
+      'expiresAt',
+    ]);
+  if (event === 'event:card:group') {
+    const source = record(value),
+      extra = record(source.extraData);
+    return {
+      card: projectCardForViewer(source.card, viewer, true),
+      affectedChildren: list(source.affectedChildren).map((card) =>
+        projectCardForViewer(card, viewer, true),
+      ),
+      extraData: {
+        fromParent: projectCardForViewer(extra.fromParent, viewer, true),
+        toParent: projectCardForViewer(extra.toParent, viewer, true),
+      },
+    };
+  }
+  if (event === 'event:card:move') {
+    const source = record(value),
+      extra = record(source.extraData);
+    return {
+      card: projectPlacement(source.card),
+      affectedChildren: list(source.affectedChildren).map(projectPlacement),
+      extraData: {
+        fromColumn: extra.fromColumn,
+        fromParent: projectCardForViewer(extra.fromParent, viewer, true),
+      },
+    };
+  }
+  if (event === 'event:card:delete') {
+    const source = record(value);
+    return {
+      card: projectPlacement(source.card),
+      affectedChildren: list(source.affectedChildren).map(projectPlacement),
+      affectedParent: projectCardForViewer(source.affectedParent, viewer, true),
+    };
+  }
+  if (event === 'event:comment:create' || event === 'event:comment:delete') {
+    const source = record(value);
+    return {
+      card: projectCardForViewer(source.card, viewer, true),
+      comment:
+        event === 'event:comment:create'
+          ? projectCommentForViewer(source.comment, viewer)
+          : fields(source.comment, ['id']),
+    };
+  }
+  return value;
 }

@@ -163,11 +163,15 @@ r3Describe('R8 HTTP contract with real auth/session/SQL/projections', () => {
     );
     expect(history.items).toHaveLength(2);
     expect(Object.keys(history.items[0]).sort()).toEqual([
+      'anonymous',
       'createdAt',
       'id',
       'name',
       'phase',
     ]);
+    for (const item of history.items) {
+      expect(item.anonymous).toBe(false);
+    }
     const item = await f.sessions.read(owner, (db) =>
       f.actionItems.repo.create(
         parent.id,

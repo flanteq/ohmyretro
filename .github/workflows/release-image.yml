@@ -1,0 +1,138 @@
+name: Release container
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-image-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  checks:
+    name: Release checks (amd64)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    container: node:26.13.0-bookworm
+    services:
+      db:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: isolated-ci-only
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s --health-timeout 5s --health-retries 20
+    env:
+      NODE_ENV: test
+      CI: 'true'
+      JWT_SECRET: isolated-ci-jwt-not-a-production-secret
+      APP_PUBLIC_ORIGINS: http://127.0.0.1:3000,http://localhost:3000
+      CI_DATABASE_ADMIN_URL: postgresql://postgres:isolated-ci-only@db:5432/postgres
+      DATABASE_URL: postgresql://postgres:isolated-ci-only@db:5432/retro_test
+      CREATE_R1_TEST_DATABASE_URL: postgresql://postgres:isolated-ci-only@db:5432/retro_r1_test_20261113
+      R2_TEST_DATABASE_URL: postgresql://postgres:isolated-ci-only@db:5432/retro_r2_test_runtime_20261113
+      R3_TEST_DATABASE_URL: postgresql://postgres:isolated-ci-only@db:5432/retro_r3_test_20261113
+      CREATE_BOARD_TEST_DATABASE_URL: postgresql://postgres:isolated-ci-only@db:5432/retro_create_board_test_be01a
+      R2_MIGRATION_TEST_DATABASE_URL: postgresql://postgres:isolated-ci-only@db:5432/retro_r2_test_migrations_20261113
+      RUN_R1_PG_TESTS: '1'
+      RUN_R2_PG_TESTS: '1'
+      RUN_R3_PG_TESTS: '1'
+      RUN_CREATE_BOARD_PG_TESTS: '1'
+      RUN_R51_AVATAR_PROFILE: '1'
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Validate release tag and changelog
+        run: node scripts/ci/release-metadata.cjs
+      - name: Install pinned package manager and dependencies
+        run: |
+          npm install --global pnpm@10.28.2
+          pnpm install --frozen-lockfile
+      - name: Prepare isolated databases
+        run: node scripts/ci/prepare-databases.cjs
+      - name: Type checking and lint (no automatic fixes)
+        run: |
+          pnpm exec tsc --noEmit --incremental false
+          pnpm exec tsc --project tsconfig.spec.json --noEmit --incremental false
+          pnpm exec eslint 'src/**/*.ts' 'test/**/*.ts'
+      - name: Server unit and PostgreSQL regressions
+        run: |
+          pnpm exec jest --runInBand --testTimeout 30000 --json --outputFile=test-results/server.json
+          node scripts/ci/check-test-results.cjs test-results/server.json
+      - name: Client regressions
+        run: |
+          pnpm exec vitest run --config frontend/vite.config.mjs --reporter=json --outputFile=test-results/client.json
+          node scripts/ci/check-test-results.cjs test-results/client.json
+      - name: Full migration failure and recovery checks
+        run: pnpm run test:migrations
+      - name: Build server and client
+        run: pnpm run build
+      - name: Install Chromium
+        run: pnpm exec playwright install --with-deps chromium
+      - name: Core browser regressions
+        run: >-
+          pnpm exec playwright test --config frontend/playwright.ci.config.mjs
+          r4-auth.spec.js r3-sync.spec.js card-editing.spec.js
+          r8-series.spec.js r8-date-range.spec.js r9-presentation.spec.js
+      - name: Reject skipped or empty browser run
+        run: node scripts/ci/check-browser-results.cjs test-results/browser.json
+      - name: Save test reports
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: release-checks
+          path: |
+            test-results/
+            playwright-report/
+          retention-days: 14
+
+  publish:
+    name: Build, smoke test and publish
+    needs: checks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version-file: .nvmrc
+      - name: Release metadata
+        id: release
+        run: node scripts/ci/release-metadata.cjs
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+      - name: Build local image (not published yet)
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
+        with:
+          context: .
+          target: runtime
+          platforms: linux/amd64
+          load: true
+          push: false
+          tags: ${{ steps.release.outputs.image }}
+          labels: |
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.version=${{ steps.release.outputs.version }}
+      - name: Check exact built image and restart
+        env:
+          RELEASE_IMAGE: ${{ steps.release.outputs.image }}
+        run: sh scripts/ci/smoke-image.sh
+      - name: Log into GHCR
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Push the tested image without rebuilding
+        env:
+          RELEASE_IMAGE: ${{ steps.release.outputs.image }}
+        run: docker push "$RELEASE_IMAGE"

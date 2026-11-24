@@ -42,6 +42,7 @@ import {
   votesHidden,
 } from '../lib/board-visibility';
 import VisibilityControls from '../components/VisibilityControls.vue';
+import HintTooltip from '../components/HintTooltip.vue';
 import Icon from '../components/Icon.vue';
 import RetroCard from '../components/RetroCard.vue';
 import ExportMenu from '../components/ExportMenu.vue';
@@ -795,7 +796,7 @@ async function changeClosed() {
     :data-connection="status"
     @keydown="presentationActive && presentationPanels.escape($event)"
   >
-    <div v-show="!presentationActive" class="board-heading">
+    <div class="board-heading">
       <div class="board-heading-title">
         <RouterLink
           to="/myboards"
@@ -805,6 +806,9 @@ async function changeClosed() {
         /></RouterLink>
         <div class="board-title-line">
           <h1 tabindex="-1">{{ state.board.name || boardName }}</h1>
+          <span v-if="state.board.anonymous" class="phase-label">{{
+            t('app.anonymity.label')
+          }}</span>
           <span v-if="status !== 'paused'" class="phase-status-group">
             <span class="phase-label">{{
               state.board.phase
@@ -865,10 +869,18 @@ async function changeClosed() {
           :style="
             presentationStageBounds
               ? {
-                  left: `${presentationStageBounds.headingLeft}px`,
+                  left: `${
+                    presentationPanels.narrow.value
+                      ? presentationStageBounds.left
+                      : presentationStageBounds.headingLeft
+                  }px`,
                   width: `${presentationStageBounds.width}px`,
+                  top: presentationPanels.narrow.value
+                    ? `${presentationStageBounds.top + 6}px`
+                    : undefined,
+                  visibility: 'visible',
                 }
-              : undefined
+              : { visibility: 'hidden' }
           "
         >
           {{ t('app.presentation.heading') }}
@@ -878,7 +890,7 @@ async function changeClosed() {
           class="button secondary presentation-people-trigger"
           :class="{ active: presentationPanels.people.value }"
           data-presentation-panel="people"
-          :aria-label="`${t('app.people')}: ${state.presentationHands.entries.length}`"
+          :aria-label="`${t('app.people')}: ${state.users.length}`"
           :title="t('app.people')"
           :aria-expanded="presentationPanels.people.value"
           aria-controls="board-participants"
@@ -889,9 +901,7 @@ async function changeClosed() {
           <Icon name="users" :size="16" /><span
             class="presentation-control-label"
             >{{ t('app.people') }}</span
-          ><span class="count">{{
-            state.presentationHands.entries.length
-          }}</span>
+          ><span class="count">{{ state.users.length }}</span>
         </button>
         <span
           v-if="state.board.timers?.duration_minutes"
@@ -1096,6 +1106,7 @@ async function changeClosed() {
           }}</span>
         </button>
         <ExportMenu
+          :anonymous="state.board.anonymous"
           v-show="exportEnabled"
           class="board-toolbar-export"
           :board-id="boardId"
@@ -1340,15 +1351,6 @@ async function changeClosed() {
               <section v-if="can('board:manage')">
                 <div class="presentation-panel-heading">
                   <h2><Icon name="settings" />{{ t('app.manage') }}</h2>
-                  <button
-                    v-if="presentationActive"
-                    type="button"
-                    class="icon-button presentation-panel-close"
-                    :aria-label="t('app.close')"
-                    @click="presentationPanels.setRight(null, true)"
-                  >
-                    <Icon name="close" />
-                  </button>
                 </div>
                 <section
                   class="control-section"
@@ -1377,57 +1379,61 @@ async function changeClosed() {
                     @finish="changeClosed"
                   />
                   <template v-if="can('board:manage:timer')">
-                    <label>
-                      {{ t('app.timer') }}
-                      <div class="input-row">
-                        <input
-                          v-model.number="minutes"
-                          type="number"
-                          min="1"
-                          :max="INPUT_LIMITS.timerMinutes"
-                          :aria-label="t('app.minutes')"
-                        />
-                        <button
-                          class="icon-button"
-                          :class="{
-                            'comment-pending-control':
-                              board.commentOnlyBusy.value &&
-                              isIntegerInRange(
-                                minutes,
-                                1,
-                                INPUT_LIMITS.timerMinutes,
-                              ),
-                          }"
-                          :disabled="
-                            busy ||
-                            !isIntegerInRange(
+                    <div class="control-label-heading timer-label-heading">
+                      <label for="timer-minutes">{{ t('app.timer') }}</label>
+                      <HintTooltip
+                        id="timer-flow-hint"
+                        :label="t('app.timer')"
+                        :text="t('app.timerAutoAdvance')"
+                      />
+                    </div>
+                    <div class="input-row">
+                      <input
+                        id="timer-minutes"
+                        v-model.number="minutes"
+                        type="number"
+                        min="1"
+                        :max="INPUT_LIMITS.timerMinutes"
+                        :aria-label="t('app.minutes')"
+                        aria-describedby="timer-flow-hint"
+                      />
+                      <button
+                        class="icon-button"
+                        :class="{
+                          'comment-pending-control':
+                            board.commentOnlyBusy.value &&
+                            isIntegerInRange(
                               minutes,
                               1,
                               INPUT_LIMITS.timerMinutes,
-                            )
-                          "
-                          :aria-label="t('app.start')"
-                          @click="command('timer:start', { minutes })"
-                        >
-                          <Icon name="play" />
-                        </button>
-                        <button
-                          class="icon-button"
-                          :class="{
-                            'comment-pending-control':
-                              board.commentOnlyBusy.value,
-                          }"
-                          :disabled="busy"
-                          :aria-label="t('app.stop')"
-                          @click="command('timer:stop')"
-                        >
-                          <Icon name="stop" />
-                        </button>
-                      </div>
-                    </label>
-                    <small class="timer-flow-hint">{{
-                      t('app.timerAutoAdvance')
-                    }}</small>
+                            ),
+                        }"
+                        :disabled="
+                          busy ||
+                          !isIntegerInRange(
+                            minutes,
+                            1,
+                            INPUT_LIMITS.timerMinutes,
+                          )
+                        "
+                        :aria-label="t('app.start')"
+                        @click="command('timer:start', { minutes })"
+                      >
+                        <Icon name="play" />
+                      </button>
+                      <button
+                        class="icon-button"
+                        :class="{
+                          'comment-pending-control':
+                            board.commentOnlyBusy.value,
+                        }"
+                        :disabled="busy"
+                        :aria-label="t('app.stop')"
+                        @click="command('timer:stop')"
+                      >
+                        <Icon name="stop" />
+                      </button>
+                    </div>
                   </template>
                   <button
                     v-if="myRole === 'owner' && state.board.phase === 'closed'"
@@ -1443,7 +1449,14 @@ async function changeClosed() {
                   class="control-section"
                   aria-labelledby="voting-controls-title"
                 >
-                  <h3 id="voting-controls-title">{{ t('ui.phase.voting') }}</h3>
+                  <h3 id="voting-controls-title" class="control-label-heading">
+                    {{ t('ui.phase.voting') }}
+                    <HintTooltip
+                      id="voting-limit-hint"
+                      :label="t('ui.labels.likesLimit')"
+                      :text="`0 = ${t('app.unlimited')}`"
+                    />
+                  </h3>
                   <label>
                     {{ t('ui.labels.likesLimit') }}
                     <div class="input-row">
@@ -1453,6 +1466,7 @@ async function changeClosed() {
                         min="0"
                         :max="INPUT_LIMITS.likes"
                         :aria-label="t('ui.labels.likesLimit')"
+                        aria-describedby="voting-limit-hint"
                       />
                       <button
                         class="icon-button"
@@ -1472,7 +1486,6 @@ async function changeClosed() {
                       </button>
                     </div>
                   </label>
-                  <p class="hint">0 = {{ t('app.unlimited') }}</p>
                 </section>
                 <section v-if="myRole === 'owner'" class="control-section">
                   <button
