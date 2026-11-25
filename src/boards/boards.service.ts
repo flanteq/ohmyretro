@@ -6,11 +6,7 @@ import { VISIBILITY_FIELDS } from './board-visibility';
 import { SessionService } from '../auth/session.service';
 import type { BoardRow, CommandReceipt } from './boards.types';
 import type { BoardRole } from './boards.policy';
-import {
-  CommandInput,
-  commandFingerprint,
-  validateCommand,
-} from './board-command.types';
+import { CommandInput, validateCommand } from './board-command.types';
 import { CommandReceiptsRepository } from './command-receipts.repository';
 import { PoolClient } from 'pg';
 import { BoardCoordinator } from './board-coordinator';
@@ -74,7 +70,7 @@ export class BoardsService {
     if (command) validateCommand(command);
     const receipts = new CommandReceiptsRepository(this.boardsRepo);
     const fingerprint = command
-      ? commandFingerprint('http:board:create', board_data)
+      ? this.sessions.fingerprint('http:board:create', board_data)
       : '';
     const receiptState: { replay: CommandReceipt | null } = { replay: null };
     let passwordHash: string | null = null;

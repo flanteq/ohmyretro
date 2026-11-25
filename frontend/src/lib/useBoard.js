@@ -19,6 +19,7 @@ import {
   refreshSession,
 } from './session';
 import { t } from './i18n';
+import { onCalendarChange, refreshBusinessDay } from './display-time';
 import { INPUT_LIMITS, validateText } from './input-validation';
 import {
   ideasHidden,
@@ -967,7 +968,8 @@ export function useBoard(boardId) {
         ...snapshot.presentationHands.ownHand,
       },
     };
-    state.todayUtc = snapshot.todayUtc || '';
+    state.today = snapshot.today || '';
+    state.timeZone = snapshot.timeZone;
     for (const batch of accepted.batches)
       if (!applyChanges(batch)) {
         clearSnapshot(false);
@@ -1368,6 +1370,9 @@ export function useBoard(boardId) {
       ready.value = false;
       clearSnapshot(false);
       requestSnapshot(true);
+      // The initial route already loaded UI config. A transport reconnect can
+      // reach a restarted server with a different global calendar configuration.
+      if (connectionGeneration > 1) refreshSession(actorSession);
     });
     socket.on('disconnect', () => {
       resetReadRecovery();
@@ -1727,9 +1732,14 @@ export function useBoard(boardId) {
     if (
       typeof document === 'undefined' ||
       document.visibilityState !== 'hidden'
-    )
+    ) {
+      refreshBusinessDay();
       checkProgress();
+    }
   };
+  const stopCalendar = onCalendarChange(() => {
+    if (isCurrent() && ready.value && socket?.connected) requestSnapshot();
+  });
   if (
     typeof document !== 'undefined' &&
     typeof document.addEventListener === 'function'
@@ -1752,6 +1762,7 @@ export function useBoard(boardId) {
     },
   );
   onBeforeUnmount(() => {
+    stopCalendar();
     resetReadRecovery();
     disposed = true;
     cancelEdit();

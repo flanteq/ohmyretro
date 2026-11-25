@@ -19,6 +19,7 @@ import {
   isSessionCurrent,
 } from '../lib/session';
 import { t, formatDate, locale } from '../lib/i18n';
+import { displayTimeZone, onCalendarChange } from '../lib/display-time';
 import Icon from '../components/Icon.vue';
 import HintTooltip from '../components/HintTooltip.vue';
 import CreateBoard from '../components/CreateBoard.vue';
@@ -68,6 +69,8 @@ const search = reactive(emptyBoardSearch()),
   seriesOptions = ref([]);
 let searchTimer;
 const validDates = computed(() => validBoardSearchDates(search));
+const calendarLabel = (key) =>
+  t(`app.series.${key}`).replace('{timeZone}', displayTimeZone.value || '');
 const hasFilters = computed(
   () =>
     Object.values(search).some(Boolean) || actionItemsFilter.value !== 'all',
@@ -177,7 +180,7 @@ const activeFilterChips = computed(() => [
     .filter((key) => search[key])
     .map((key) => ({
       key,
-      label: `${t(`app.series.${key}`)}: ${search[key]}`,
+      label: `${calendarLabel(key)}: ${search[key]}`,
     })),
   ...(actionItemsFilter.value !== 'all'
     ? [
@@ -419,6 +422,11 @@ onMounted(() => {
 function foreground() {
   if (isCurrent() && document.visibilityState !== 'hidden') load();
 }
+onCalendarChange(() => {
+  loadSequence++;
+  capacity.invalidateReads();
+  foreground();
+});
 window.addEventListener('focus', foreground);
 window.addEventListener('online', foreground);
 document.addEventListener('visibilitychange', foreground);
@@ -586,8 +594,8 @@ onBeforeUnmount(() => {
                     createdTo: search.createdTo,
                   }"
                   :language="locale"
-                  :compact-label="t('app.series.dateFilter')"
-                  :label="t('app.series.createdRange')"
+                  :compact-label="calendarLabel('dateFilter')"
+                  :label="calendarLabel('createdRange')"
                   @update:model-value="
                     Object.assign(search, normalizeBoardDateRange($event))
                   "
@@ -774,8 +782,8 @@ onBeforeUnmount(() => {
               </span>
               <span
                 class="tile-meta-slot tile-meta-date"
-                :aria-label="`${t('app.series.createdRange')}: ${formatBoardTileDate(board.created_at, locale)}`"
-                :title="`${t('app.series.createdRange')}: ${formatBoardTileDate(board.created_at, locale)}`"
+                :aria-label="`${calendarLabel('createdRange')}: ${formatBoardTileDate(board.created_at, locale)}`"
+                :title="`${calendarLabel('createdRange')}: ${formatBoardTileDate(board.created_at, locale)}`"
               >
                 <Icon name="calendar" :size="14" /><time
                   :datetime="board.created_at"

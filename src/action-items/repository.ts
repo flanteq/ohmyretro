@@ -1,4 +1,5 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { APP_CONFIG, type AppConfig } from '../config/app-config';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import type { Pool, PoolClient } from 'pg';
 import {
   ActionItemCore,
@@ -18,13 +19,29 @@ to_char(updated_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS "updat
 export const ACCESSIBLE = `(NULLIF(b.password_hash,'') IS NULL OR EXISTS(SELECT 1 FROM board_members acl WHERE acl.board_id=b.id AND acl.user_id=$1 AND acl.role IS NOT NULL))`;
 @Injectable()
 export class ActionItemsRepository {
-  constructor(@Inject('PG_POOL') private readonly pool: Pool) {}
-  async todayUtc(db: PoolClient) {
-    return (
-      await db.query<{ today: string }>(
-        "SELECT (clock_timestamp() AT TIME ZONE 'UTC')::date::text AS today",
+  readonly timeZone: string;
+  constructor(
+    @Inject('PG_POOL') private readonly pool: Pool,
+    @Optional() @Inject(APP_CONFIG) config?: AppConfig,
+  ) {
+    this.timeZone = config?.app.displayTimeZone ?? 'UTC';
+  }
+  async calendar(db: PoolClient) {
+    const row = (
+      await db.query<{ today: string; todayUtc: string }>(
+        `WITH instant AS MATERIALIZED (SELECT clock_timestamp() AS now)
+       SELECT (now AT TIME ZONE $1)::date::text AS today,
+       (now AT TIME ZONE 'UTC')::date::text AS "todayUtc" FROM instant`,
+        [this.timeZone],
       )
-    ).rows[0].today;
+    ).rows[0];
+    return { ...row, timeZone: this.timeZone };
+  }
+  async todayUtc(db: PoolClient) {
+    return (await this.calendar(db)).todayUtc;
+  }
+  async today(db: PoolClient) {
+    return (await this.calendar(db)).today;
   }
   async list(boardId: string, db?: PoolClient) {
     const budget = await this.counts(boardId, db);
@@ -176,11 +193,12 @@ export class ActionItemsRepository {
         pages: number;
         items: PersonalActionItemRow[];
         today_utc: string;
+        today: string;
       }>(
-        `WITH utc AS MATERIALIZED (SELECT (statement_timestamp() AT TIME ZONE 'UTC')::date AS today),
+        `WITH utc AS MATERIALIZED (SELECT (statement_timestamp() AT TIME ZONE 'UTC')::date AS utc_today, (statement_timestamp() AT TIME ZONE $4)::date AS today),
       visible AS MATERIALIZED (
       SELECT a.*,a.version::text AS wire_version,b.name AS board_name,b.phase AS board_phase,b.anonymous AS board_anonymous,b.is_guest,b.password_hash,
-      to_char(b.created_at,'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS board_created_at,
+      to_char(b.created_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS board_created_at,
       COALESCE(a.status IN ('open','in_progress') AND a.due_date<utc.today,false) AS overdue,
       COALESCE((SELECT role::text FROM board_members m WHERE m.board_id=b.id AND m.user_id=$1),'participant') AS viewer_role,
       u.name AS assignee_name FROM action_items a JOIN boards b ON b.id=a.source_board_id LEFT JOIN users u ON u.id=a.assignee_id CROSS JOIN utc
@@ -188,9 +206,13 @@ export class ActionItemsRepository {
         AND ($3='all' OR ($3='unfinished' AND a.status IN ('open','in_progress')) OR ($3='overdue' AND a.status IN ('open','in_progress') AND a.due_date<utc.today))),
       paging AS (SELECT count(*)::int AS total,GREATEST(1,ceil(count(*)/20.0)::int) AS pages FROM visible),
       p AS (SELECT *,LEAST($2::int,pages) AS page FROM paging)
-      SELECT p.*,(SELECT today::text FROM utc) AS today_utc,
-      COALESCE((SELECT json_agg(r ORDER BY ${order('r')}) FROM (SELECT * FROM visible v ORDER BY ${order('v')} LIMIT 20 OFFSET ((SELECT page FROM p)-1)*20) r),'[]'::json) AS items FROM p`,
-        [sub, query.page, query.filter],
+      SELECT p.*,(SELECT utc_today::text FROM utc) AS today_utc,(SELECT today::text FROM utc) AS today,
+      COALESCE((SELECT json_agg(to_jsonb(r) || jsonb_build_object(
+        'created_at',to_char(r.created_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"'),
+        'updated_at',to_char(r.updated_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"'),
+        'cancelled_at',to_char(r.cancelled_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"'))
+        ORDER BY ${order('r')}) FROM (SELECT * FROM visible v ORDER BY ${order('v')} LIMIT 20 OFFSET ((SELECT page FROM p)-1)*20) r),'[]'::json) AS items FROM p`,
+        [sub, query.page, query.filter, this.timeZone],
       )
     ).rows[0];
   }
@@ -204,10 +226,10 @@ export class ActionItemsRepository {
       `CASE WHEN p.section='overdue' OR $5::text='deadline' THEN ${alias}.due_date END ASC NULLS LAST,${alias}.board_created_at DESC,${alias}.source_board_id DESC,${alias}.created_at DESC,${alias}.id DESC`;
     return (
       await db.query<PersonalActionItemSectionRow>(
-        `WITH utc AS MATERIALIZED (SELECT (statement_timestamp() AT TIME ZONE 'UTC')::date AS today),
+        `WITH utc AS MATERIALIZED (SELECT (statement_timestamp() AT TIME ZONE 'UTC')::date AS utc_today, (statement_timestamp() AT TIME ZONE $6)::date AS today),
       accessible AS MATERIALIZED (
         SELECT a.*,a.version::text AS wire_version,b.name AS board_name,b.phase AS board_phase,b.anonymous AS board_anonymous,b.is_guest,
-          to_char(b.created_at,'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS board_created_at,
+          to_char(b.created_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS board_created_at,
           COALESCE(a.status IN ('open','in_progress') AND a.due_date<utc.today,false) AS overdue,
           COALESCE((SELECT role::text FROM board_members m WHERE m.board_id=b.id AND m.user_id=$1),'participant') AS viewer_role,
           u.name AS assignee_name
@@ -223,8 +245,12 @@ export class ActionItemsRepository {
         LEFT JOIN visible v ON v.section=g.section GROUP BY g.section),
       paging AS (
         SELECT *,LEAST(CASE WHEN section='overdue' THEN $2::int ELSE $3::int END,pages) AS page FROM totals)
-      SELECT p.*,(SELECT today::text FROM utc) AS today_utc,
-        COALESCE((SELECT json_agg(r ORDER BY ${order('r')}) FROM (
+      SELECT p.*,(SELECT utc_today::text FROM utc) AS today_utc,(SELECT today::text FROM utc) AS today,
+        COALESCE((SELECT json_agg(to_jsonb(r) || jsonb_build_object(
+          'created_at',to_char(r.created_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"'),
+          'updated_at',to_char(r.updated_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"'),
+          'cancelled_at',to_char(r.cancelled_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"'))
+          ORDER BY ${order('r')}) FROM (
           SELECT * FROM visible v WHERE v.section=p.section ORDER BY ${order('v')}
           LIMIT 20 OFFSET (p.page-1)*20
         ) r),'[]'::json) AS items FROM paging p ORDER BY p.section`,
@@ -234,6 +260,7 @@ export class ActionItemsRepository {
           query.tasksPage,
           query.tasksFilter,
           query.sort,
+          this.timeZone,
         ],
       )
     ).rows;

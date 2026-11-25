@@ -1,3 +1,5 @@
+import { Inject } from '@nestjs/common';
+import { APP_CONFIG, type AppConfig } from '../config/app-config';
 import { SessionService } from '../auth/session.service';
 import {
   Controller,
@@ -24,29 +26,18 @@ export class FrontendController {
   constructor(
     private readonly boardsService: BoardsService,
     private readonly sessions: SessionService,
+    @Inject(APP_CONFIG) private readonly appConfig: AppConfig,
   ) {}
 
   @Get('api/ui')
   config() {
-    const enabled = (provider: string) =>
-      process.env[`${provider}_OAUTH`] === 'true' &&
-      Boolean(
-        process.env[`${provider}_CLIENT_ID`] &&
-        process.env[`${provider}_CLIENT_SECRET`] &&
-        process.env[`${provider}_CALLBACK_URL`],
-      );
     return {
+      displayTimeZone: this.appConfig.app.displayTimeZone,
+      serverTime: Date.now(),
       providers: {
-        google: enabled('GOOGLE'),
-        github: enabled('GITHUB'),
-        ldap:
-          process.env.LDAP_AUTH === 'true' &&
-          Boolean(
-            process.env.LDAP_URL &&
-            process.env.LDAP_BASE_DN &&
-            process.env.LDAP_BIND_DN &&
-            process.env.LDAP_USER_FILTER,
-          ),
+        google: this.appConfig.auth.google.enabled,
+        github: this.appConfig.auth.github.enabled,
+        ldap: this.appConfig.auth.ldap.enabled,
       },
       policies: {
         global: GLOBAL_POLICY,

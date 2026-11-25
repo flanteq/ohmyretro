@@ -30,6 +30,8 @@ async function main() {
     workerData: {
       options: { format: 'pdf', locale: 'ru', includeAuthors: false },
       report: {
+        participants: ['Анна', 'Борис'],
+        participantsMayBeIncomplete: false,
         title: 'Проверка отчёта',
         created: '2026-01-01',
         captured: '2026-01-01',
@@ -78,6 +80,8 @@ async function main() {
   }
   for (const path of [
     '/app/.env',
+    '/app/.env.example',
+    '/app/config',
     '/app/.git',
     '/app/docs-internal',
     '/app/.codex',

@@ -97,6 +97,8 @@ async function fixture(page, options = {}) {
     icebreakers: [],
     edits: [],
     actionItems: [item],
+    today: '2026-11-19',
+    timeZone: 'UTC',
     todayUtc: '2026-11-19',
     serverTime: Date.now(),
   });
@@ -186,6 +188,8 @@ async function fixture(page, options = {}) {
     else if (path === '/api/ui')
       body = {
         providers: {},
+        displayTimeZone: 'UTC',
+        serverTime: Date.parse('2026-11-19T12:00:00Z'),
         policies: {
           global: { 'board:manage': ['owner', 'moderator'] },
           board: {},
@@ -272,6 +276,8 @@ async function fixture(page, options = {}) {
       body = {
         series,
         items: [],
+        today: '2026-11-19',
+        timeZone: 'UTC',
         todayUtc: '2026-11-19',
         pagination: { total: 0, page: 1, pages: 1 },
       };
@@ -833,7 +839,11 @@ test('MyBoards context error retries via trigger and cancelled old response cann
   mock.contextCode(200);
   mock.occupied();
   mock.holdContext();
-  await actions(page).click();
+  // After the error toast/hover transition, driver click scrolling can dispatch
+  // a late scroll that intentionally cancels Dropdown preparation. Settle the
+  // trigger first and use its keyboard action to isolate the stale-read race.
+  await prepareMyBoardsTrigger(page);
+  await actions(page).press('ArrowDown');
   await expect(actions(page)).toHaveAttribute('aria-busy', 'true');
   await page.keyboard.press('Escape');
   mock.occupied(false);

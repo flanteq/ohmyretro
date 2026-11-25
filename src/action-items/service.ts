@@ -155,7 +155,7 @@ export class ActionItemsService {
       !DEV_ALLOW_PAST_ACTION_ITEM_DUE_DATES &&
       fields.dueDate !== null &&
       fields.dueDate !== item?.dueDate &&
-      fields.dueDate < (await this.repo.todayUtc(context.client))
+      fields.dueDate < (await this.repo.today(context.client))
     )
       throw new InputError('VALIDATION_ERROR', 'dueDate', 'DATE_IN_PAST');
     const budget = await this.repo.counts(board.id, context.client);
@@ -209,7 +209,7 @@ export class ActionItemsService {
       const item = await this.repo.get(boardId, id, context.client);
       if (!item) throw new Error('ACTION_ITEM_NOT_FOUND');
       return {
-        todayUtc: await this.repo.todayUtc(context.client),
+        ...(await this.repo.calendar(context.client)),
         actionItem: {
           ...(await this.viewers([item], context, user, role))[0],
           sourceCard: await this.repo.sourceCard(item, context.client),
@@ -229,7 +229,7 @@ export class ActionItemsService {
       }
       const items = await this.repo.list(boardId, context.client);
       return {
-        todayUtc: await this.repo.todayUtc(context.client),
+        ...(await this.repo.calendar(context.client)),
         board: {
           id: context.board.id,
           name: context.board.name,
@@ -300,7 +300,7 @@ export class ActionItemsService {
         if (!item || item.assigneeId !== user.sub)
           throw new Error('ACTION_ITEM_NOT_FOUND');
         const result = {
-          todayUtc: await this.repo.todayUtc(db),
+          ...(await this.repo.calendar(db)),
           actionItem: {
             ...(await this.viewers([item], context, user, role))[0],
             sourceCard: await this.repo.sourceCard(item, db),
@@ -324,6 +324,8 @@ export class ActionItemsService {
       return {
         items,
         todayUtc: result.today_utc,
+        today: result.today,
+        timeZone: this.repo.timeZone,
         pagination: {
           total: result.total,
           page: result.page,
@@ -350,6 +352,8 @@ export class ActionItemsService {
       };
       const result = {
         todayUtc: rows[0].today_utc,
+        today: rows[0].today,
+        timeZone: this.repo.timeZone,
         sections: { overdue: section('overdue'), tasks: section('tasks') },
       };
       await this.sessions.final(db, user);

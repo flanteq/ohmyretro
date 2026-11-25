@@ -1,3 +1,5 @@
+import { AppConfigModule } from '../../src/config/app-config';
+import { testConfig } from '../../test/config-fixture';
 import { Global, Module, INestApplication } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import cookieParser from 'cookie-parser';
@@ -52,7 +54,12 @@ r3Describe('R8 HTTP contract with real auth/session/SQL/projections', () => {
     })
     class Database {}
     const module = await Test.createTestingModule({
-      imports: [Database, BoardsModule, AuthModule],
+      imports: [
+        AppConfigModule.register(testConfig()),
+        Database,
+        BoardsModule,
+        AuthModule,
+      ],
     }).compile();
     app = module.createNestApplication({ logger: false });
     app.use(cookieParser());

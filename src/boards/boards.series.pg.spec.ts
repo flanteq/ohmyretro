@@ -1,3 +1,4 @@
+import { testSettings } from '../../test/auth-fixture';
 import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -176,7 +177,7 @@ r3Describe('R8 linear series PostgreSQL invariants and canonical reads', () => {
       b = input('0', 'Series');
     const results = await Promise.allSettled([
       s.continue(p.owner, p.id, a),
-      make(repo, new BoardCoordinator()).continue(mod, p.id, b),
+      make(repo, new BoardCoordinator(testSettings())).continue(mod, p.id, b),
     ]);
     expect(results.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
     expect(rejectedError(results).message).toBe('SERIES_CONTINUATION_STALE');
@@ -896,7 +897,7 @@ r3Describe('R8 linear series PostgreSQL invariants and canonical reads', () => {
       b = input(context.continuation.version);
     const results = await Promise.allSettled([
       s.continue(p.owner, p.id, a),
-      make(repo, new BoardCoordinator()).continue(mod, p.id, b),
+      make(repo, new BoardCoordinator(testSettings())).continue(mod, p.id, b),
     ]);
     expect(results.filter((x) => x.status === 'fulfilled')).toHaveLength(1);
     expect(rejectedError(results).message).toBe('SERIES_CONTINUATION_STALE');

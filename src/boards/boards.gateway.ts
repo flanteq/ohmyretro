@@ -79,7 +79,6 @@ import {
   CleanupRef,
   UUID,
   businessInput,
-  commandFingerprint,
   commandError,
   validateCommand,
   validateUnseen,
@@ -318,7 +317,7 @@ export class BoardsGateway {
           input.boardId,
           event,
           input as CommandInput,
-          commandFingerprint(event, businessInput(input)),
+          this.sessions.fingerprint(event, businessInput(input)),
         ),
       );
       if (!receipt) throw invalid;
@@ -396,7 +395,9 @@ export class BoardsGateway {
     private readonly sessions: SessionService,
     private readonly settings: SecuritySettings,
     private readonly rates: RateLimiter,
-    private readonly coordinator: BoardCoordinator = new BoardCoordinator(),
+    private readonly coordinator: BoardCoordinator = new BoardCoordinator(
+      settings,
+    ),
     receipts?: CommandReceiptsRepository,
     @Optional() private readonly actionItems?: ActionItemsService,
   ) {
@@ -491,7 +492,7 @@ export class BoardsGateway {
       this.rates.take('actor', user.sub);
       this.rates.take('board', boardId);
       release = this.rates.admit(user.sub, boardId);
-      const fingerprint = commandFingerprint(op, businessInput(input));
+      const fingerprint = this.sessions.fingerprint(op, businessInput(input));
       const result = await this.coordinator.run(boardId, async () => {
         assertSocket();
         let value: ActionItemViewer | null = null;
@@ -500,6 +501,9 @@ export class BoardsGateway {
           resourceGone = false,
           marker: string | undefined;
         let refs: CommandRefs = { boardId };
+        let calendar:
+          | { today: string; todayUtc: string; timeZone: string }
+          | undefined;
         let common: unknown;
         let removed: { id: string; boardId: string } | undefined;
         await this.sessionTransaction(user, async (db) => {
@@ -513,6 +517,7 @@ export class BoardsGateway {
           if (socket) await this.assertAdmission(socket, boardId, db);
           if (!board) throw new Error('BOARD_NOT_FOUND');
           const context = { board, client: db };
+          calendar = await this.actionItems!.repo.calendar(db);
           const role = await this.actionItems!.role(context, user.sub);
           if (!role) throw new Error('ACCESS_DENIED');
           await this.reconcile(context);
@@ -602,6 +607,7 @@ export class BoardsGateway {
           ok: true as const,
           status: changed ? ('applied' as const) : ('noop' as const),
           commandId: input.commandId,
+          ...calendar,
           replayed: !!replay,
           result: {
             refs: projectRefs(refs),
@@ -1336,7 +1342,7 @@ export class BoardsGateway {
         const durable = !!op;
         if (durable) validateCommand(data as CommandInput);
         const fingerprint = durable
-          ? commandFingerprint(op, businessInput(data))
+          ? this.sessions.fingerprint(op, businessInput(data))
           : '';
         const postCommit: (() => void | Promise<void>)[] = [];
         const receiptState: { replay: CommandReceipt | null } = {
@@ -2104,7 +2110,7 @@ export class BoardsGateway {
       const role = await this.actionItems.role({ board, client: db }, user.sub);
       return {
         ...state,
-        todayUtc: await this.actionItems.repo.todayUtc(db),
+        ...(await this.actionItems.repo.calendar(db)),
         board: {
           ...state.board,
           isGuest: board.is_guest,
@@ -3128,7 +3134,7 @@ export class BoardsGateway {
       client,
       async (context) => {
         validateCommand(data);
-        const fingerprint = commandFingerprint(
+        const fingerprint = this.sessions.fingerprint(
           'card:edit:start',
           businessInput(data),
         );
@@ -4165,7 +4171,7 @@ export class BoardsGateway {
   @SubscribeMessage('icebreaker:renew')
   @BoardMessage('icebreaker:renew')
   async handleIceBreakerRenew(
-    @MessageBody() data: BoardBinding,
+    @MessageBody() data: BoardBinding & Partial<CommandInput>,
     @ConnectedSocket() client: BoardSocket,
   ) {
     return this.mutation(
@@ -4188,7 +4194,11 @@ export class BoardsGateway {
           );
           context.emit('event:icebreakers:renew', icebreakers);
         });
-        return { ok: true };
+        return {
+          ok: true,
+          commandId: data.commandId,
+          joinRequestId: data.joinRequestId,
+        };
       },
       data,
     );
@@ -4223,7 +4233,7 @@ export class BoardsGateway {
     try {
       rejectAnonymousUpdate(input);
       validateCommand(input);
-      const fingerprint = commandFingerprint(op, business);
+      const fingerprint = this.sessions.fingerprint(op, business);
       return await this.runHttp<DurableSuccess & { value?: HttpValue }>(
         boardId,
         user,

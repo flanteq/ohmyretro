@@ -35,6 +35,11 @@ import { columnColor } from '../../../src/columns/column-colors';
 import ParticipantsPanel from '../components/ParticipantsPanel.vue';
 import PhaseControls from '../components/PhaseControls.vue';
 import SortMenu from '../components/SortMenu.vue';
+import BoardSearch from '../components/BoardSearch.vue';
+import {
+  resolveBoardSearchTarget,
+  boardSearchScrollOffset,
+} from '../lib/board-search';
 import { sortCards } from '../lib/board-state';
 import {
   effectiveSort,
@@ -287,6 +292,188 @@ const boardRoot = ref(null),
 const presentationActive = computed(() =>
   Boolean(state.presentation?.sessionId),
 );
+const searchAvailable = computed(
+  () =>
+    board.isCurrent() &&
+    status.value !== 'paused' &&
+    !presentationActive.value &&
+    route.params.id.toLowerCase() === boardId,
+);
+const searchResetKey = computed(() =>
+  JSON.stringify([
+    boardId,
+    route.params.id,
+    session.user?.id,
+    session.sessionId,
+    session.generation,
+    session.suspended,
+    state.board.phase,
+    state.board.hide_ideas,
+    state.board.hide_votes,
+    board.visibilityEpoch.value,
+    presentationActive.value,
+  ]),
+);
+const searchSelection = ref(null);
+let searchNavigation = 0;
+const searchCards = () => [
+  ...(columnsViewport.value?.querySelectorAll('[data-card-id]') || []),
+];
+function clearSearchSelection() {
+  ++searchNavigation;
+  searchSelection.value = null;
+  // No fading retained text, including when visibility changes before rendering.
+  boardRoot.value?.classList.remove('has-search-selection');
+  for (const card of searchCards())
+    card.classList.remove(
+      'is-search-target',
+      'is-search-ancestor',
+      'is-search-dimmed',
+    );
+}
+function applySearchSelection() {
+  const selection = searchSelection.value;
+  if (!selection) return;
+  const cards = searchCards();
+  const target = cards.find(
+    (card) => card.dataset.cardId === selection.targetId,
+  );
+  if (!target || !resolveBoardSearchTarget(state, selection)) {
+    clearSearchSelection();
+    return;
+  }
+  for (const card of cards) {
+    const ancestor = card !== target && card.contains(target);
+    const parent = card.parentElement?.closest('.retro-card');
+    // Dim one level only: unrelated roots, or siblings of a selected child.
+    const dimmed =
+      !ancestor &&
+      card !== target &&
+      !target.contains(card) &&
+      (!parent || parent.contains(target));
+    card.classList.toggle('is-search-target', card === target);
+    card.classList.toggle('is-search-ancestor', ancestor);
+    card.classList.toggle('is-search-dimmed', dimmed);
+  }
+}
+watch(
+  () => [searchResetKey.value, searchAvailable.value, ready.value],
+  clearSearchSelection,
+  { flush: 'sync' },
+);
+watch(
+  () => state.cards.map((card) => [card.id, card.parent, card.column]),
+  () => {
+    if (
+      searchSelection.value &&
+      !resolveBoardSearchTarget(state, searchSelection.value)
+    )
+      clearSearchSelection();
+  },
+  { flush: 'sync' },
+);
+watch(
+  () => state.cards.map((card) => [card.id, card.parent, card.column]),
+  applySearchSelection,
+  { flush: 'post' },
+);
+onMounted(() => {
+  document.addEventListener('pointerdown', clearSearchSelection, true);
+  document.addEventListener('click', clearSearchSelection, true);
+});
+onBeforeUnmount(() => {
+  document.removeEventListener('pointerdown', clearSearchSelection, true);
+  document.removeEventListener('click', clearSearchSelection, true);
+  clearSearchSelection();
+});
+function scrollToSearchCard(element) {
+  const list = element.closest('.column-cards');
+  const columns = columnsViewport.value;
+  if (!list || !columns) return;
+  const bounds = element.getBoundingClientRect();
+  const listBounds = list.getBoundingClientRect();
+  const columnBounds = columns.getBoundingClientRect();
+  const viewport = window.visualViewport;
+  const viewportTop = viewport?.offsetTop || 0;
+  const viewportLeft = viewport?.offsetLeft || 0;
+  const listTop = listBounds.top + list.clientTop;
+  const columnLeft = columnBounds.left + columns.clientLeft;
+  const layers = element.classList.contains('is-card-stack') ? 8 : 0;
+  const behavior = window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    ? 'auto'
+    : 'smooth';
+  list.scrollBy({
+    top: boardSearchScrollOffset(
+      bounds.top - 6,
+      bounds.bottom + layers + 6,
+      Math.max(listTop, viewportTop),
+      Math.min(
+        listTop + list.clientHeight,
+        columnBounds.bottom,
+        viewportTop + (viewport?.height || window.innerHeight),
+      ),
+    ),
+    behavior,
+  });
+  columns.scrollBy({
+    left: boardSearchScrollOffset(
+      bounds.left - 6,
+      bounds.right + 6,
+      Math.max(columnLeft, viewportLeft),
+      Math.min(
+        columnLeft + columns.clientWidth,
+        viewportLeft + (viewport?.width || window.innerWidth),
+      ),
+    ),
+    behavior,
+  });
+}
+async function selectSearchResult(result) {
+  const navigation = ++searchNavigation;
+  const initialFocus = document.activeElement;
+  const current = () =>
+    ready.value &&
+    searchAvailable.value &&
+    navigation === searchNavigation &&
+    result.resetKey === searchResetKey.value &&
+    document.activeElement === initialFocus;
+  if (!current()) return;
+  const resolved = resolveBoardSearchTarget(state, result);
+  if (!resolved) return;
+  if (resolved.root.id !== resolved.target.id) {
+    const view = cardViews.get(resolved.root.id);
+    if (!view) return;
+    view.restore({ ...view.capture(), expanded: true });
+  }
+  await nextTick();
+  if (resolved.root.id !== resolved.target.id) {
+    const rootElement = [
+      ...(boardRoot.value?.querySelectorAll('[data-card-id]') || []),
+    ].find((node) => node.dataset.cardId === result.rootId);
+    const expansion = rootElement?.querySelector(
+      ':scope > .card-face > .card-children',
+    );
+    // Vue starts enter transitions across two animation frames. Immediately
+    // after nextTick(), getAnimations() can still be empty and the grid at 0fr.
+    // Wait for Vue's actual enter completion, including its no-motion path.
+    while (
+      current() &&
+      expansion?.isConnected &&
+      expansion.classList.contains('card-group-enter-active')
+    ) {
+      await new Promise((resolve) => requestAnimationFrame(resolve));
+    }
+  }
+  if (!current() || !resolveBoardSearchTarget(state, result)) return;
+  const element = [
+    ...(boardRoot.value?.querySelectorAll('[data-card-id]') || []),
+  ].find((node) => node.dataset.cardId === result.targetId);
+  if (!element) return;
+  searchSelection.value = { rootId: result.rootId, targetId: result.targetId };
+  applySearchSelection();
+  element.focus({ preventScroll: true });
+  scrollToSearchCard(element);
+}
 watch(presentationActive, () => {
   blindTooltipOpen.value = false;
 });
@@ -786,6 +973,7 @@ async function changeClosed() {
     class="board-page"
     :class="{
       'is-presenting': presentationActive,
+      'has-search-selection': Boolean(searchSelection),
       'is-comment-pending':
         presentationActive &&
         ready &&
@@ -1064,6 +1252,15 @@ async function changeClosed() {
         />{{ timer }}</span
       >
       <SortMenu v-model="sort" :hide-votes="votesHidden(state.board)" />
+      <BoardSearch
+        :view="state"
+        :sort="sort"
+        :ready="ready"
+        :available="searchAvailable"
+        :dragging="Boolean(drag.state.cardId)"
+        :reset-key="searchResetKey"
+        @select="selectSearchResult"
+      />
       <span
         v-if="state.board.phase === 'voting'"
         class="votes-pill"

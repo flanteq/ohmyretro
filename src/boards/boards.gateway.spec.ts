@@ -1,9 +1,16 @@
 import { unitSessions, testSettings, testRates } from '../../test/auth-fixture';
 import type { FixtureSocket } from '../../test/test-types';
 import { stub } from '../../test/test-types';
-import { unitBoardRepository, bindUnitSocket } from '../../test/r3-fixture';
+import {
+  unitBoardRepository,
+  bindUnitSocket,
+  commandIntent,
+} from '../../test/r3-fixture';
 import { installFixtureCommands, FixtureGateway } from '../../test/r1-fixture';
 import { BoardsGateway } from './boards.gateway';
+import { PermissionService } from '../permissions/permissions.service';
+import { IcebreakerService } from '../icebreaker/icebreaker.service';
+import type { BoardRole, RetroPhase } from './boards.policy';
 
 const FIXTURE_IDS = {
   own: '00000000-0000-4000-8000-000000000001',
@@ -54,7 +61,6 @@ describe('BoardsGateway authorization boundaries', () => {
   }
   let client: ReturnType<typeof makeClient>;
   beforeEach(() => {
-    process.env.JWT_SECRET = 'r3-unit-only';
     cards = makeCards();
     boards = makeBoards();
     comments = {
@@ -164,4 +170,145 @@ describe('BoardsGateway authorization boundaries', () => {
       expect.anything(),
     );
   });
+});
+
+describe('Icebreaker renewal acknowledgement', () => {
+  let gateway: BoardsGateway;
+  let client: FixtureSocket;
+  let role: BoardRole;
+  let phase: RetroPhase;
+  let icebreakers: IcebreakerService;
+  let events: unknown[];
+  const input = () => ({
+    boardId: FIXTURE_IDS.own,
+    joinRequestId: client.data.boardBinding!.joinRequestId,
+    ...commandIntent(),
+  });
+
+  beforeEach(() => {
+    role = 'owner';
+    phase = 'created';
+    events = [];
+    const boards = stub<ConstructorParameters<typeof BoardsGateway>[0]>({
+      roleGet: () => Promise.resolve(role),
+    });
+    icebreakers = new IcebreakerService(
+      stub({
+        getTranslations: () => ({
+          icebreakers: { a: 'a', b: 'b', c: 'c', d: 'd', e: 'e', f: 'f' },
+        }),
+      }),
+    );
+    gateway = new BoardsGateway(
+      boards,
+      stub({}),
+      stub({}),
+      stub({}),
+      stub(unitBoardRepository(() => ({ phase }))),
+      new PermissionService(boards),
+      icebreakers,
+      unitSessions(),
+      testSettings(),
+      testRates(),
+    );
+    client = stub<FixtureSocket>({
+      data: {
+        user: {
+          sub: FIXTURE_IDS.actor,
+          name: 'Actor',
+          avatarUrl: null,
+          type: 'guest',
+        },
+      },
+      emit: (event: string, payload: unknown) => {
+        if (event === 'board:event') events.push(payload);
+      },
+    });
+    bindUnitSocket(gateway, client, FIXTURE_IDS.own);
+  });
+  afterEach(() => {
+    gateway.onModuleDestroy();
+    jest.restoreAllMocks();
+  });
+
+  it.each(['owner', 'moderator'] as const)(
+    'correlates the successful %s ACK after publishing each fresh question pair',
+    async (allowedRole) => {
+      role = allowedRole;
+      let previous = await icebreakers.getOrCreate(FIXTURE_IDS.own);
+      for (let i = 0; i < 2; i++) {
+        const data = input();
+        const ack = await gateway.handleIceBreakerRenew(data, client);
+        expect(ack).toEqual({
+          ok: true,
+          commandId: data.commandId,
+          joinRequestId: data.joinRequestId,
+        });
+        const current = await icebreakers.getOrCreate(FIXTURE_IDS.own);
+        expect(current).toHaveLength(2);
+        expect(new Set(current).size).toBe(2);
+        expect(current.some((key) => previous.includes(key))).toBe(false);
+        expect(events).toHaveLength(i + 1);
+        expect(events.at(-1)).toMatchObject({
+          changes: [{ event: 'event:icebreakers:renew', payload: current }],
+        });
+        previous = current;
+      }
+    },
+  );
+
+  it.each(['participant', 'readonly'] as const)(
+    'rejects the current %s role without regenerating or publishing',
+    async (deniedRole) => {
+      role = deniedRole;
+      const regenerate = jest.spyOn(icebreakers, 'regenerate');
+      const data = input();
+      expect(await gateway.handleIceBreakerRenew(data, client)).toMatchObject({
+        ok: false,
+        code: 'BOARD_MANAGE_FORBIDDEN',
+        commandId: data.commandId,
+      });
+      expect(regenerate).not.toHaveBeenCalled();
+      expect(events).toEqual([]);
+    },
+  );
+
+  it('preserves a real regeneration failure as a correlated error', async () => {
+    jest
+      .spyOn(icebreakers, 'regenerate')
+      .mockRejectedValue(new Error('failure'));
+    const data = input();
+    expect(await gateway.handleIceBreakerRenew(data, client)).toMatchObject({
+      ok: false,
+      code: 'SERVER_ERROR',
+      commandId: data.commandId,
+    });
+    expect(events).toEqual([]);
+  });
+
+  it('rejects an obsolete binding without regenerating', async () => {
+    const data = input();
+    client.data.boardBinding!.joinRequestId = FIXTURE_IDS.other;
+    const regenerate = jest.spyOn(icebreakers, 'regenerate');
+    expect(await gateway.handleIceBreakerRenew(data, client)).toMatchObject({
+      ok: false,
+      code: 'BOARD_NOT_JOINED',
+      commandId: data.commandId,
+    });
+    expect(regenerate).not.toHaveBeenCalled();
+    expect(events).toEqual([]);
+  });
+
+  it.each(['brainstorm', 'voting', 'discussion', 'closed'] as const)(
+    'retains the existing global management permission in %s',
+    async (currentPhase) => {
+      phase = currentPhase;
+      expect(
+        await gateway.handleIceBreakerRenew(input(), client),
+      ).toMatchObject({
+        ok: true,
+      });
+      expect(events).toHaveLength(1);
+    },
+  );
 });

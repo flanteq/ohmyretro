@@ -18,7 +18,7 @@ const props = defineProps({
   hideSource: Boolean,
   personal: Boolean,
   sourceInteractive: { type: Boolean, default: true },
-  todayUtc: String,
+  today: String,
   hiddenMetadata: { type: Array, default: () => [] },
 });
 const emit = defineEmits(['status', 'edit', 'source', 'delete']);
@@ -58,7 +58,7 @@ const hasMetadata = computed(() =>
     (key) => !props.hiddenMetadata.includes(key),
   ),
 );
-const overdue = computed(() => actionItemOverdue(props.item, props.todayUtc));
+const overdue = computed(() => actionItemOverdue(props.item, props.today));
 function changeStatus(status) {
   if (
     inactive.value ||

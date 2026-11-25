@@ -7,7 +7,6 @@ import { RateLimiter } from '../../auth/rate-limiter';
 import { BoardsRepository } from '../boards.repository';
 import { BoardCoordinator } from '../board-coordinator';
 import { CommandReceiptsRepository } from '../command-receipts.repository';
-import { commandFingerprint } from '../board-command.types';
 import { ColumnsRepository } from '../../columns/columns.repository';
 import { columnColor } from '../../columns/column-colors';
 import { text } from '../../common/runtime-validation';
@@ -132,12 +131,18 @@ export class SeriesService {
           },
         };
       });
-      return { ...base, todayUtc: row.todayUtc, items };
+      return {
+        ...base,
+        todayUtc: row.todayUtc,
+        today: row.today,
+        timeZone: row.timeZone,
+        items,
+      };
     });
   }
   async continue(user: AuthUser, parentId: string, raw: unknown) {
     const input = continueInput(raw);
-    const fingerprint = commandFingerprint('http:board:continue', {
+    const fingerprint = this.sessions.fingerprint('http:board:continue', {
       parentId,
       ...input,
       commandId: undefined,

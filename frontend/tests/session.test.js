@@ -46,6 +46,77 @@ async function bootstrap() {
   await auth.loadSession();
 }
 describe('session lifecycle', () => {
+  it('waits for UI timezone before publishing the first session', async () => {
+    const ui = deferred();
+    h.api.mockImplementation((path) =>
+      path.endsWith('/me') ? Promise.resolve(principal()) : ui.promise,
+    );
+    const pending = auth.loadSession();
+    const clock = await import('../src/lib/display-time');
+    expect(auth.session.ready).toBe(false);
+    expect(clock.displayTimeZone.value).toBeNull();
+    expect(
+      clock.formatInstant('2026-11-19T00:30:00Z', 'en', {
+        dateStyle: 'medium',
+      }),
+    ).toBe('');
+    ui.resolve({
+      displayTimeZone: 'America/Los_Angeles',
+      serverTime: Date.parse('2026-11-19T00:30:00Z'),
+    });
+    await pending;
+    expect(auth.session.ready).toBe(true);
+    expect(clock.displayTimeZone.value).toBe('America/Los_Angeles');
+    expect(clock.businessToday.value).toBe('2026-11-18');
+  });
+  it('cannot publish a stale UI timezone or clock after a newer forced load', async () => {
+    const old = deferred();
+    h.api
+      .mockImplementationOnce(() => old.promise)
+      .mockResolvedValueOnce({
+        displayTimeZone: 'Pacific/Kiritimati',
+        serverTime: Date.parse('2026-11-20T00:00:00Z'),
+      })
+      .mockResolvedValueOnce(principal())
+      .mockResolvedValueOnce({
+        displayTimeZone: 'America/Los_Angeles',
+        serverTime: Date.parse('2026-11-19T00:30:00Z'),
+      });
+    const first = auth.loadSession(),
+      second = auth.loadSession(true);
+    await second;
+    old.resolve(principal());
+    await first;
+    const clock = await import('../src/lib/display-time');
+    expect(auth.session.config.displayTimeZone).toBe('America/Los_Angeles');
+    expect(clock.displayTimeZone.value).toBe('America/Los_Angeles');
+    expect(clock.businessToday.value).toBe('2026-11-18');
+  });
+  it('keeps the last working timezone when UI refresh fails validation', async () => {
+    h.api.mockImplementation((path) =>
+      Promise.resolve(
+        path.endsWith('/me')
+          ? principal()
+          : {
+              displayTimeZone: 'Europe/Moscow',
+              serverTime: Date.parse('2026-11-19T00:30:00Z'),
+            },
+      ),
+    );
+    await auth.loadSession();
+    h.api.mockImplementation((path) =>
+      Promise.resolve(
+        path.endsWith('/me')
+          ? principal()
+          : { displayTimeZone: 'Invalid/Zone' },
+      ),
+    );
+    await expect(auth.loadSession(true)).rejects.toThrow();
+    const clock = await import('../src/lib/display-time');
+    expect(clock.displayTimeZone.value).toBe('Europe/Moscow');
+    expect(auth.session.config.displayTimeZone).toBe('Europe/Moscow');
+    expect(auth.session.ready).toBe(true);
+  });
   it('keeps the latest forced me result when older requests finish later', async () => {
     const first = deferred(),
       second = deferred();

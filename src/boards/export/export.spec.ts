@@ -1,7 +1,7 @@
 import { ExportService, ExportBusyError } from './export.service';
 import { ExportRepository } from './export.repository';
 import { disposition, exportOptions, BoardReport } from './export.types';
-import { renderMarkdown } from './report-render';
+import { renderMarkdown, reportParticipantLine } from './report-render';
 import { stub } from '../../../test/test-types';
 import { ExportController } from './export.controller';
 import { EventEmitter } from 'node:events';
@@ -9,6 +9,8 @@ import type { Request, Response } from 'express';
 import type { FrozenReport, ReportCard } from './export.types';
 
 const report: BoardReport = {
+  participants: ['Анна', 'Борис'],
+  participantsMayBeIncomplete: false,
   title: '<script>Название</script> [x](https://example.invalid)',
   created: '2026-11-17T00:00:00.000Z',
   captured: '2026-11-17T01:00:00.000Z',
@@ -69,6 +71,66 @@ function literalText(value: string) {
     .replace(/ {2}\n/g, '\n');
 }
 describe('R6 safe complete report contracts', () => {
+  it.each(['ru', 'en'] as const)(
+    'renders readable UTC minutes and report-generation labels in %s',
+    (locale) => {
+      const text = renderMarkdown(
+        {
+          ...report,
+          created: '2026-11-25T01:15:59.999+03:00',
+          captured: '2026-11-25T06:50:05.362Z',
+        },
+        { ...markdownOptions, locale },
+      ).toString('utf8');
+      expect(text).toContain(
+        `${locale === 'ru' ? 'Доска создана' : 'Board created'}: 2026-11-24 22:15 UTC`,
+      );
+      expect(text).toContain(
+        `${locale === 'ru' ? 'Протокол сформирован' : 'Report generated'}: 2026-11-25 06:50 UTC`,
+      );
+      expect(text).not.toContain('Снимок:');
+      expect(text).not.toContain('Captured:');
+      expect(text).not.toContain('06:50:05');
+    },
+  );
+  it('always renders saved participants with authors OFF and a conservative legacy hint', () => {
+    const value = { ...report, participantsMayBeIncomplete: true };
+    const text = renderMarkdown(value, {
+      ...markdownOptions,
+      includeAuthors: false,
+    }).toString('utf8');
+    expect(text).toContain('Участники: Анна, Борис');
+    expect(text).toContain('Состав участников может быть неполным');
+    expect(text.indexOf('Участники:')).toBeLessThan(text.indexOf('## Пустая'));
+    expect(text).not.toContain('Автор карточки');
+    expect(markdown()).not.toContain('Состав участников может быть неполным');
+    const empty = { ...report, participants: [] };
+    expect(markdown(empty)).toContain('Участники: нет сохранённых данных');
+    expect(reportParticipantLine(empty, 'en')).toBe(
+      'Participants: no saved data',
+    );
+  });
+  it('preserves every long or duplicate participant name and escapes roster markup', () => {
+    const participants = [
+      'Анна',
+      'Анна',
+      '[link](javascript:x)<img>',
+      'Много слов в длинном имени '.repeat(40),
+      'Д'.repeat(200),
+    ];
+    const value = { ...report, participants };
+    const roster = reportParticipantLine(value, 'ru');
+    expect(roster).toBe(`Участники: ${participants.join(', ')}`);
+    const text = markdown(value);
+    expect(text).toContain(
+      'Участники: Анна, Анна, \\[link\\](javascript:x)\\<img\\>',
+    );
+    expect(literalText(text).replace(/\s+/gu, ' ')).toContain(
+      roster.replace(/\s+/gu, ' '),
+    );
+    expect(text).toContain('Д'.repeat(200));
+    expect(text).not.toContain('…');
+  });
   it('renders independent action items after columns with explicit assignee when idea authors are off', () => {
     const value: BoardReport = {
       ...report,
@@ -140,8 +202,8 @@ describe('R6 safe complete report contracts', () => {
     expect(text).toContain('> Комментарий');
     const decoded = literalText(text);
     expect(decoded).toContain(report.title);
-    expect(decoded).toContain(`Доска создана: ${report.created}`);
-    expect(decoded).toContain(`Снимок: ${report.captured}`);
+    expect(decoded).toContain('Доска создана: 2026-11-17 00:00 UTC');
+    expect(decoded).toContain('Протокол сформирован: 2026-11-17 01:00 UTC');
     expect(decoded).toContain('Фаза: завершено');
     for (const item of [
       report.columns[1].cards[0],

@@ -12,10 +12,16 @@ const { randomBytes, randomUUID } = require('node:crypto');
 const { spawn } = require('node:child_process');
 const { Pool } = require('pg');
 const {
-  runMigrations: runKnownMigrations,
+  runMigrations: applyMigrations,
   loadManifest,
   LOCK,
 } = require('../migrate.cjs');
+const { testConfigForDatabase } = require('./app-config-fixture.cjs');
+const runKnownMigrations = ({ connectionString, ...options }) =>
+  applyMigrations({
+    config: testConfigForDatabase(connectionString),
+    ...options,
+  });
 let historicalDirectory;
 const runMigrations = (options) =>
   runKnownMigrations({ directory: historicalDirectory, ...options });
@@ -64,13 +70,13 @@ function diagnosticPool(config) {
 function child(url, directory, args = []) {
   const program = [
     '-e',
-    `require('./scripts/migrate.cjs').runMigrations({directory:process.env.R2_MIGRATION_DIRECTORY,baseline:${args.includes('baseline-current-through004')},preflight:${args.includes('preflight-current-through004')}}).catch(error=>{console.error(error?.message==='BASELINE_REQUIRED'?'BASELINE_REQUIRED':'MIGRATION_FAILED');process.exitCode=1})`,
+    `require('./scripts/migrate.cjs').runMigrations({config:require('./scripts/ci/app-config-fixture.cjs').testConfigForDatabase(process.env.CI_APP_DATABASE_URL),directory:process.env.R2_MIGRATION_DIRECTORY,baseline:${args.includes('baseline-current-through004')},preflight:${args.includes('preflight-current-through004')}}).catch(error=>{console.error(error?.message==='BASELINE_REQUIRED'?'BASELINE_REQUIRED':'MIGRATION_FAILED');process.exitCode=1})`,
   ];
   const processChild = spawn(process.execPath, program, {
     cwd: resolve(__dirname, '../..'),
     env: {
       PATH: process.env.PATH,
-      DATABASE_URL: url,
+      CI_APP_DATABASE_URL: url,
       R2_MIGRATION_DIRECTORY: directory || historicalDirectory,
     },
     stdio: ['ignore', 'pipe', 'pipe'],
@@ -497,7 +503,9 @@ async function main() {
       );
       const members = (
         await pool.query(
-          'SELECT board_id,user_id,role,created_at FROM board_members ORDER BY user_id',
+          `SELECT board_id,user_id,role,
+            to_char(created_at,'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS created_at
+            FROM board_members ORDER BY user_id`,
         )
       ).rows;
       const facts = (
@@ -505,7 +513,33 @@ async function main() {
           'SELECT board_id,user_id,qualified_at,basis FROM board_participation ORDER BY user_id',
         )
       ).rows;
-      const before = JSON.parse(await snapshot(pool));
+      // Only 017's eight legacy absolute columns change representation here.
+      // Keep every other value exact, including microseconds. The 011 values
+      // are UTC-naive components; after 017, explicitly project instants to UTC.
+      // Do not alter snapshot(): rollback/baseline fixtures require raw equality.
+      const utcUpgradeSnapshot = async (legacy) => {
+        const result = {};
+        for (const table of tables) {
+          const fields = table === 'board_timer' ? [] : ['created_at'];
+          if (table === 'boards') fields.push('expires_at');
+          const dates = fields.map((field) => {
+            const utc = legacy
+              ? `t.${field}`
+              : `(t.${field} AT TIME ZONE 'UTC')`;
+            return `'${field}',to_char(${utc},'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`;
+          });
+          const row = dates.length
+            ? `to_jsonb(t) || jsonb_build_object(${dates.join(',')})`
+            : 'to_jsonb(t)';
+          result[table] = (
+            await pool.query(
+              `SELECT ${row} AS row FROM public.${table} t ORDER BY (${row})::text`,
+            )
+          ).rows;
+        }
+        return result;
+      };
+      const before = await utcUpgradeSnapshot(true);
       delete before.board_members;
       const addedBoardDefaults = {
         series_id: null,
@@ -517,7 +551,7 @@ async function main() {
         for (const field of Object.keys(addedBoardDefaults))
           assert.equal(Object.hasOwn(row, field), false);
       await runKnownMigrations({ connectionString: url, directory: source });
-      const after = JSON.parse(await snapshot(pool));
+      const after = await utcUpgradeSnapshot(false);
       delete after.board_members;
       // Only these known additive columns may differ from the 011 data model.
       // Verify their exact defaults before comparing every original field.
@@ -530,7 +564,9 @@ async function main() {
       assert.deepEqual(
         (
           await pool.query(
-            'SELECT board_id,user_id,role,created_at FROM board_members WHERE role IS NOT NULL ORDER BY user_id',
+            `SELECT board_id,user_id,role,
+            to_char(created_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS created_at
+            FROM board_members WHERE role IS NOT NULL ORDER BY user_id`,
           )
         ).rows,
         members,

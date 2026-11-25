@@ -4,9 +4,13 @@ services:
     container_name: ohmyretro
     ports:
       - "127.0.0.1:3000:3000"
-    env_file:
-      - .env
     volumes:
+      - type: bind
+        source: /absolute/path/to/config
+        target: /config
+        read_only: true
+        bind:
+          create_host_path: false
       - type: bind
         # Replace this placeholder with an absolute directory outside the checkout.
         source: /absolute/path/to/avatars

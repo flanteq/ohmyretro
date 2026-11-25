@@ -1,5 +1,11 @@
+import { APP_CONFIG, type AppConfig } from '../config/app-config';
 import { object, text, InputError } from '../common/runtime-validation';
-import { Injectable, ExecutionContext } from '@nestjs/common';
+import {
+  Inject,
+  Injectable,
+  ExecutionContext,
+  UnauthorizedException,
+} from '@nestjs/common';
 import { AuthService } from './auth.service';
 import {
   Controller,
@@ -21,7 +27,12 @@ import { OAuthGuard } from './oauth.guard';
 
 @Injectable()
 export class ValidatedLdapGuard extends AuthGuard('ldap') {
+  constructor(@Inject(APP_CONFIG) private readonly config: AppConfig) {
+    super();
+  }
   canActivate(context: ExecutionContext) {
+    if (!this.config.auth.ldap.enabled)
+      throw new UnauthorizedException('AUTH_UNAUTHORIZED');
     const req = context.switchToHttp().getRequest<Request>();
     object(req.body);
     text(

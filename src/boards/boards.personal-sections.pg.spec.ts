@@ -1,3 +1,5 @@
+import { AppConfigModule } from '../../src/config/app-config';
+import { testConfig } from '../../test/config-fixture';
 import { Global, Module, INestApplication } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import cookieParser from 'cookie-parser';
@@ -35,7 +37,12 @@ r3Describe('R8 independent personal task sections', () => {
     })
     class Database {}
     const module = await Test.createTestingModule({
-      imports: [Database, BoardsModule, AuthModule],
+      imports: [
+        AppConfigModule.register(testConfig()),
+        Database,
+        BoardsModule,
+        AuthModule,
+      ],
     }).compile();
     app = module.createNestApplication({ logger: false });
     app.use(cookieParser());
@@ -167,7 +174,12 @@ r3Describe('R8 independent personal task sections', () => {
       tasks.push(await seed(i % 2 ? older : newer, user, due, status));
     }
     const first = await sections(user);
-    expect(Object.keys(first).sort()).toEqual(['sections', 'todayUtc']);
+    expect(Object.keys(first).sort()).toEqual([
+      'sections',
+      'timeZone',
+      'today',
+      'todayUtc',
+    ]);
     expect(first.todayUtc).toBe(day.today);
     expect(first.sections.overdue.pagination).toEqual({
       total: 21,
@@ -304,6 +316,8 @@ r3Describe('R8 independent personal task sections', () => {
     expect(Object.keys(legacy).sort()).toEqual([
       'items',
       'pagination',
+      'timeZone',
+      'today',
       'todayUtc',
     ]);
     expect(legacy.pagination).toEqual({ total: 62, pages: 4, page: 1 });

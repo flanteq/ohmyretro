@@ -90,18 +90,16 @@ const conflict = ref(false),
   metadataExpired = ref(false),
   statusExpired = ref(false);
 const detailToday = ref('');
-const todayUtc = computed(() =>
-  actionItemToday(detailToday.value || state.todayUtc),
-);
+const today = computed(() => actionItemToday(detailToday.value || state.today));
 const original = computed(() =>
   initial.value ? JSON.parse(initial.value) : actionItemForm(),
 );
 const dueMin = computed(() =>
-  actionItemDueDateMinimum(form, original.value, todayUtc.value),
+  actionItemDueDateMinimum(form, original.value, today.value),
 );
 function changeDueDate(value) {
   form.dueDate = value;
-  errorText.value = actionItemDueDateError(form, original.value, todayUtc.value)
+  errorText.value = actionItemDueDateError(form, original.value, today.value)
     ? t('app.actionItems.dateInPast')
     : '';
 }
@@ -116,7 +114,7 @@ const deletion = createActionItemDeletion({
     if (!current() || epoch !== state.actionItemDeletion?.epoch)
       throw cancelledRequest();
     if (current()) {
-      detailToday.value = result.todayUtc || '';
+      detailToday.value = result.today || '';
       if (selectedId.value === id) detail.value = sourceItem(result.actionItem);
     }
     return sourceItem(result.actionItem);
@@ -541,7 +539,7 @@ async function readDetailNow() {
     )
       return;
     detail.value = sourceItem(result.actionItem);
-    detailToday.value = result.todayUtc || '';
+    detailToday.value = result.today || '';
   } catch (error) {
     if (!current()) return;
     if (sequence !== readSequence) {
@@ -775,7 +773,7 @@ async function save() {
     ? ''
     : actionItemFormError(form, {
         initial: original.value,
-        todayUtc: actionItemToday(detailToday.value || state.todayUtc),
+        today: actionItemToday(detailToday.value || state.today),
       });
   if (invalid) {
     errorText.value = t(`app.actionItems.${invalid}`);
@@ -1586,7 +1584,7 @@ defineExpose({
                 :minimum="dueMin"
                 :disabled="saving || Boolean(uncertain) || !canEdit"
                 @open="
-                  detailToday = actionItemToday(detailToday || state.todayUtc)
+                  detailToday = actionItemToday(detailToday || state.today)
                 "
                 @update:model-value="changeDueDate"
               />

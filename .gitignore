@@ -68,6 +68,11 @@ report.[0-9]*.[0-9]*.[0-9]*.[0-9]*.json
 
 /client-dist
 
+# Installation configuration and certificates (example.config.yml is public)
+/config/
+/config.yml
+/config.local.yml
+
 /static/avatars/
 
 # Private planning and local work

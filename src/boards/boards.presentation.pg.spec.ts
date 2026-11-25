@@ -1,3 +1,5 @@
+import { AppConfigModule } from '../../src/config/app-config';
+import { testConfig } from '../../test/config-fixture';
 import { Global, Module, INestApplication } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import { ScheduleModule } from '@nestjs/schedule';
@@ -74,7 +76,13 @@ r3Describe(
       })
       class Database {}
       const module = await Test.createTestingModule({
-        imports: [Database, BoardsModule, AuthModule, ScheduleModule.forRoot()],
+        imports: [
+          AppConfigModule.register(testConfig()),
+          Database,
+          BoardsModule,
+          AuthModule,
+          ScheduleModule.forRoot(),
+        ],
       }).compile();
       app = module.createNestApplication({ logger: false });
       app.use(cookieParser());

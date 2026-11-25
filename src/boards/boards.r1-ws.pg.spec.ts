@@ -1,3 +1,5 @@
+import { AppConfigModule } from '../../src/config/app-config';
+import { testConfig } from '../../test/config-fixture';
 import { registeredToken } from '../../test/auth-fixture';
 import { AuthContextMiddleware } from '../auth/auth.middleware';
 import { SessionService } from '../auth/session.service';
@@ -37,7 +39,6 @@ r1Describe('R1 real Socket.IO and HTTP serialization', () => {
   let board: { id: string; columns: string[] };
   let clients: Socket[] = [];
   const bindings = new Map<Socket, string>();
-  const secret = 'r1-network-test-only';
   const token = registeredToken;
   async function waitFor(check: () => Promise<boolean> | boolean) {
     const deadline = Date.now() + 5000;
@@ -184,7 +185,6 @@ r1Describe('R1 real Socket.IO and HTTP serialization', () => {
     );
   }
   beforeAll(async () => {
-    process.env.JWT_SECRET = secret;
     f = await r1Fixture();
     @Global()
     @Module({
@@ -193,7 +193,11 @@ r1Describe('R1 real Socket.IO and HTTP serialization', () => {
     })
     class TestDatabaseModule {}
     const module = await Test.createTestingModule({
-      imports: [TestDatabaseModule, BoardsModule],
+      imports: [
+        AppConfigModule.register(testConfig()),
+        TestDatabaseModule,
+        BoardsModule,
+      ],
     }).compile();
     app = module.createNestApplication({ logger: false });
     app.use(cookieParser());
@@ -233,7 +237,6 @@ r1Describe('R1 real Socket.IO and HTTP serialization', () => {
   afterAll(async () => {
     await app?.close();
     await f?.close();
-    delete process.env.JWT_SECRET;
   });
 
   it('broadcasts committed stack payloads and keeps grouped-child comments forbidden', async () => {

@@ -1,6 +1,8 @@
 import { projectEvent, projectBoard } from './board-projections';
 import type { BoardPhaseState } from './boards.types';
-import { Injectable } from '@nestjs/common';
+import { Injectable, Optional } from '@nestjs/common';
+import { SecuritySettings } from '../auth/security.settings';
+import { commandFingerprint } from './board-command.types';
 import { randomUUID } from 'node:crypto';
 import { CardEditLocks } from './card-edit-locks';
 import type { BoardTransaction } from './board-transaction';
@@ -25,7 +27,17 @@ export type BoardSubscription = {
 @Injectable()
 export class BoardCoordinator {
   readonly epoch = randomUUID();
-  readonly presentation = new BoardPresentation(this.epoch);
+  readonly presentation: BoardPresentation;
+  constructor(@Optional() settings?: SecuritySettings) {
+    this.presentation = new BoardPresentation(
+      this.epoch,
+      Date.now,
+      (operation, business) => {
+        if (!settings) throw new Error('AUTH_UNAUTHORIZED');
+        return commandFingerprint(operation, business, settings.jwtSecret);
+      },
+    );
+  }
   private publisher: (
     boardId: string,
     event: string,

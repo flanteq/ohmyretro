@@ -722,11 +722,11 @@ r3Describe(
         blocker = await f.observer.connect();
       await blocker.query('BEGIN');
       let day = '2100-01-01';
-      const original = f.actionItems.repo.todayUtc.bind(
+      const original = f.actionItems.repo.today.bind(
         f.actionItems.repo,
-      ) as typeof f.actionItems.repo.todayUtc;
+      ) as typeof f.actionItems.repo.today;
       const authority = jest
-        .spyOn(f.actionItems.repo, 'todayUtc')
+        .spyOn(f.actionItems.repo, 'today')
         .mockImplementation(async (db) => {
           await original(db);
           return day;

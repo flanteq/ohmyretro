@@ -12,14 +12,9 @@ import { exportOptions } from './export/export.types';
 r3Describe('P1 unified qualification and admitted active presence', () => {
   let f: Awaited<ReturnType<typeof r3Fixture>>;
   beforeAll(async () => {
-    const previous = process.env.MAX_USERS_PER_BOARD;
-    process.env.MAX_USERS_PER_BOARD = '60';
-    try {
-      f = await r3Fixture();
-    } finally {
-      if (previous === undefined) delete process.env.MAX_USERS_PER_BOARD;
-      else process.env.MAX_USERS_PER_BOARD = previous;
-    }
+    f = await r3Fixture(true, true, true, true, true, true, {
+      boards: { maxConnectionsPerBoard: 60 },
+    });
   });
   afterAll(async () => {
     await f?.close();

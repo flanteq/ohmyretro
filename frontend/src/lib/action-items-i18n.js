@@ -7,7 +7,8 @@ export const actionItemMessages = {
     deleteUnknown:
       'Результат удаления пока неизвестен. Повторите исходный запрос.',
     retryDelete: 'Повторить удаление',
-    dateInPast: 'Новый срок не может быть раньше сегодняшней даты (UTC).',
+    dateInPast:
+      'Новый срок не может быть раньше сегодняшней даты по календарю приложения.',
     title: 'Задачи',
     myTitle: 'Мои задачи',
     intro:
@@ -39,7 +40,7 @@ export const actionItemMessages = {
     dueDate: 'Срок',
     noDue: 'Без срока',
     overdue: 'Просрочена',
-    dateHint: 'Необязательно · календарная дата, просрочка по UTC',
+    dateHint: 'Необязательно · просрочка по календарю приложения',
     statusLabel: 'Статус',
     status: {
       open: 'Открыта',
@@ -114,7 +115,8 @@ export const actionItemMessages = {
     deleteUnknown:
       'The deletion result is unknown. Retry the original request.',
     retryDelete: 'Retry deletion',
-    dateInPast: 'A new due date cannot be before today (UTC).',
+    dateInPast:
+      'A new due date cannot be before today in the application calendar.',
     title: 'Action items',
     myTitle: 'My action items',
     intro:
@@ -150,7 +152,7 @@ export const actionItemMessages = {
     dueDate: 'Due date',
     noDue: 'No due date',
     overdue: 'Overdue',
-    dateHint: 'Optional · calendar date, overdue based on UTC',
+    dateHint: 'Optional · overdue based on the application calendar',
     statusLabel: 'Status',
     status: {
       open: 'Open',

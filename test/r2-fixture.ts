@@ -1,3 +1,4 @@
+import { databaseFromUrl } from './config-fixture';
 import { SessionService } from '../src/auth/session.service';
 import { registerPrincipal, testSettings, testRates } from './auth-fixture';
 import { stub, gatewayInternals, FixtureSocket } from './test-types';
@@ -38,7 +39,7 @@ export async function r2Target() {
     target.pathname !== '/retro_r2_test_runtime_20261113'
   )
     throw new Error('R2 tests require the isolated QA runtime database');
-  const config = databaseConfig(target.href, {
+  const config = databaseConfig(databaseFromUrl(target.href), {
     connectionTimeoutMillis: 2000,
     statement_timeout: 5000,
     lock_timeout: 2000,
@@ -79,7 +80,7 @@ export async function r2Board(db: DbService) {
   const boards = new BoardsRepository(pool);
   const cards = new CardsService(new CardsRepository(pool));
   const comments = new CommentsService(new CommentsRepository(pool));
-  const coordinator = new BoardCoordinator();
+  const coordinator = new BoardCoordinator(settings);
   const service = new BoardsService(
     boards,
     new ColumnsRepository(pool),

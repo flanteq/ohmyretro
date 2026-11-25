@@ -12,7 +12,8 @@ import {
 import { stub, FixtureSocket } from '../../../test/test-types';
 import type { AuthUserExtended } from '../../auth/auth.context';
 import { ExportRepository } from './export.repository';
-import { exportOptions } from './export.types';
+import { EXPORT_LIMITS, exportOptions } from './export.types';
+import { renderMarkdown } from './report-render';
 
 r3Describe('R6 durable participation and export PostgreSQL barriers', () => {
   let f: Awaited<ReturnType<typeof r3Fixture>>,
@@ -70,6 +71,157 @@ r3Describe('R6 durable participation and export PostgreSQL barriers', () => {
       )
     ).rowCount;
   }
+  it('captures the qualified roster independently of online state, roles, anonymity and author signatures', async () => {
+    const board = await f.board(owner, 'brainstorm', null, true);
+    const moderator = await f.user();
+    const silent = await f.user();
+    const readonly = await f.user();
+    const late = await f.user();
+    const preparationOnly = await f.user();
+    await f.pool.query('UPDATE users SET name=$2 WHERE id=$1', [
+      owner.sub,
+      'Организатор',
+    ]);
+    await f.pool.query('UPDATE users SET name=$2 WHERE id=$1', [
+      moderator.sub,
+      'Модератор',
+    ]);
+    await f.pool.query('UPDATE users SET name=$2 WHERE id=$1', [
+      silent.sub,
+      'Молчаливый участник',
+    ]);
+    await f.pool.query('UPDATE users SET name=$2 WHERE id=$1', [
+      readonly.sub,
+      'Непришедший наблюдатель',
+    ]);
+    // Role qualification remains a valid roster source without a personal join.
+    await f.boards.roleSet(board.id, moderator.sub, 'moderator', 'public');
+    await f.boards.roleSet(board.id, moderator.sub, 'participant', 'public');
+    await f.boards.roleSet(board.id, readonly.sub, 'readonly', 'public');
+    expect(await enter(board.id, silent)).toMatchObject({ ok: true });
+    await f.boards.changePhase(board.id, 'closed');
+    expect(await enter(board.id, late)).toMatchObject({ ok: true });
+    await f.pool.query(
+      'INSERT INTO board_admissions(board_id,user_id,admission_id) VALUES($1,$2,$3)',
+      [board.id, preparationOnly.sub, randomUUID()],
+    );
+    for (const includeAuthors of [false, true]) {
+      const frozen = await repo.capture(
+        board.id,
+        owner,
+        exportOptions({ format: 'markdown', includeAuthors }),
+        signal(),
+      );
+      expect(frozen.report.participants).toEqual([
+        'Организатор',
+        'Модератор',
+        'Молчаливый участник',
+      ]);
+      expect(frozen.report.participantsMayBeIncomplete).toBe(false);
+      expect(Object.keys(frozen.report).sort()).toEqual([
+        'actionItems',
+        'captured',
+        'columns',
+        'created',
+        'participants',
+        'participantsMayBeIncomplete',
+        'phase',
+        'title',
+      ]);
+      expect(JSON.stringify(frozen.report)).not.toMatch(
+        new RegExp(
+          `${owner.sub}|${moderator.sub}|${silent.sub}|authorId|basis|qualified_at`,
+        ),
+      );
+      const markdown = renderMarkdown(
+        frozen.report,
+        exportOptions({ format: 'markdown', includeAuthors }),
+      ).toString('utf8');
+      expect(markdown).toContain(
+        'Участники: Организатор, Модератор, Молчаливый участник',
+      );
+      expect(markdown).not.toContain('Непришедший наблюдатель');
+    }
+  });
+
+  it('preserves duplicate names and frozen roster, and marks known legacy qualification conservatively', async () => {
+    const board = await f.board(owner, 'closed');
+    const moderator = await f.user();
+    await f.boards.roleSet(board.id, moderator.sub, 'moderator', 'public');
+    await f.pool.query(
+      "UPDATE users SET name='Анна' WHERE id=ANY($1::uuid[])",
+      [[owner.sub, moderator.sub]],
+    );
+    await f.pool.query(
+      "UPDATE board_members SET basis='join' WHERE board_id=$1 AND user_id=$2",
+      [board.id, moderator.sub],
+    );
+    const frozen = await repo.capture(
+      board.id,
+      owner,
+      exportOptions({ format: 'markdown', includeAuthors: false }),
+      signal(),
+    );
+    expect(frozen.report.participants).toEqual(['Анна', 'Анна']);
+    expect(frozen.report.participantsMayBeIncomplete).toBe(true);
+    const markdown = renderMarkdown(
+      frozen.report,
+      exportOptions({ format: 'markdown' }),
+    ).toString('utf8');
+    expect(markdown).toContain('Участники: Анна, Анна');
+    expect(markdown).toContain('Состав участников может быть неполным');
+    await f.pool.query(
+      "UPDATE users SET name='Changed after capture' WHERE id=$1",
+      [moderator.sub],
+    );
+    expect(frozen.report.participants).toEqual(['Анна', 'Анна']);
+    await f.pool.query(
+      "UPDATE board_members SET basis='legacy_assignment' WHERE board_id=$1 AND user_id=$2",
+      [board.id, moderator.sub],
+    );
+    expect(
+      (
+        await repo.capture(
+          board.id,
+          owner,
+          exportOptions({ format: 'pdf' }),
+          signal(),
+        )
+      ).report.participantsMayBeIncomplete,
+    ).toBe(true);
+  });
+
+  it('bounds participant UTF-8 bytes before loading the roster even when authors are OFF', async () => {
+    const board = await f.board(owner, 'closed');
+    await f.pool.query('UPDATE users SET name=repeat($2,$3) WHERE id=$1', [
+      owner.sub,
+      'Я',
+      EXPORT_LIMITS.sourceBytes / 2 + 1,
+    ]);
+    await expect(
+      repo.capture(
+        board.id,
+        owner,
+        exportOptions({ format: 'markdown', includeAuthors: false }),
+        signal(),
+      ),
+    ).rejects.toThrow('EXPORT_TOO_LARGE');
+  });
+
+  it('bounds participant count before loading the roster', async () => {
+    const board = await f.board(owner, 'closed');
+    await f.pool.query(
+      `WITH added AS (
+      INSERT INTO users(name,type) SELECT 'Synthetic roster member','guest' FROM generate_series(1,$2::int) RETURNING id
+    ) INSERT INTO board_members(board_id,user_id,role,qualified_at,basis)
+      SELECT $1,id,NULL,clock_timestamp(),'active_phase' FROM added`,
+      [board.id, EXPORT_LIMITS.participants],
+    );
+    await expect(
+      repo.capture(board.id, owner, exportOptions({ format: 'pdf' }), signal()),
+    ).rejects.toThrow('EXPORT_TOO_LARGE');
+  });
+
   it('preserves historical 010 backfill exactly in the unified 012 rows', async () => {
     const legacy = await r3Fixture(true, false);
     try {

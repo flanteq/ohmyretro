@@ -8,7 +8,9 @@ describe('R5 LDAP pre-provider validation', () => {
     const provider = jest
       .spyOn(AuthGuard('ldap').prototype, 'canActivate')
       .mockReturnValue(false);
-    const guard = new ValidatedLdapGuard();
+    const guard = new ValidatedLdapGuard(
+      stub({ auth: { ldap: { enabled: true } } }),
+    );
     const context = (body: unknown) =>
       stub<ExecutionContext>({
         switchToHttp: () => ({ getRequest: () => ({ body }) }),

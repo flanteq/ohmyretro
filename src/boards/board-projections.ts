@@ -366,6 +366,8 @@ export function projectSnapshot(value: unknown, viewer?: BoardViewer) {
     'requestId',
     'serverTime',
     'todayUtc',
+    'today',
+    'timeZone',
     'ownEdit',
     'edits',
     'icebreakers',

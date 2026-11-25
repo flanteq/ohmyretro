@@ -151,7 +151,8 @@ export class ExportRepository {
           (SELECT count(*) FROM cards) AS cards,
           (SELECT count(*) FROM card_comments c JOIN cards ON cards.id=c.card_id) AS comments,
           (SELECT count(*) FROM card_likes l JOIN cards ON cards.id=l.card_id) AS votes,
-          (SELECT count(*) FROM action_items WHERE source_board_id=$1) AS "actionItems"`,
+          (SELECT count(*) FROM action_items WHERE source_board_id=$1) AS "actionItems",
+          (SELECT count(*) FROM board_members WHERE board_id=$1 AND qualified_at IS NOT NULL) AS participants`,
           [boardId],
         )
       ).rows[0];
@@ -161,6 +162,7 @@ export class ExportRepository {
         'comments',
         'votes',
         'actionItems',
+        'participants',
       ] as const)
         if (BigInt(counts[key]) > BigInt(EXPORT_LIMITS[key]))
           throw new Error('EXPORT_TOO_LARGE');
@@ -173,13 +175,25 @@ export class ExportRepository {
            SELECT octet_length((SELECT COALESCE(name,'Retro Board') FROM boards WHERE id=$1))::bigint
            + octet_length($3::text) + 24
            + COALESCE((SELECT sum(octet_length(name)::bigint) FROM board_columns WHERE board_id=$1),0)
-           + COALESCE((SELECT sum(octet_length(c.text)::bigint + octet_length(c.created_at::text) + CASE WHEN $2 THEN COALESCE(octet_length(u.name),0) ELSE 0 END) FROM column_cards c JOIN cols ON cols.id=c.column_id LEFT JOIN users u ON u.id=c.author_id),0)
-           + COALESCE((SELECT sum(octet_length(c.text)::bigint + octet_length(c.created_at::text) + CASE WHEN $2 THEN COALESCE(octet_length(u.name),0) ELSE 0 END) FROM card_comments c JOIN cards ON cards.id=c.card_id LEFT JOIN users u ON u.id=c.author_id),0)
-           + COALESCE((SELECT sum(octet_length(a.title)::bigint+octet_length(a.description)+octet_length(a.status)+COALESCE(octet_length(a.due_date::text),0)+COALESCE(octet_length(u.name),0)) FROM action_items a LEFT JOIN users u ON u.id=a.assignee_id WHERE a.source_board_id=$1),0) AS bytes`,
+           + COALESCE((SELECT sum(octet_length(c.text)::bigint + octet_length(to_char(c.created_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')) + CASE WHEN $2 THEN COALESCE(octet_length(u.name),0) ELSE 0 END) FROM column_cards c JOIN cols ON cols.id=c.column_id LEFT JOIN users u ON u.id=c.author_id),0)
+           + COALESCE((SELECT sum(octet_length(c.text)::bigint + octet_length(to_char(c.created_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')) + CASE WHEN $2 THEN COALESCE(octet_length(u.name),0) ELSE 0 END) FROM card_comments c JOIN cards ON cards.id=c.card_id LEFT JOIN users u ON u.id=c.author_id),0)
+           + COALESCE((SELECT sum(octet_length(a.title)::bigint+octet_length(a.description)+octet_length(a.status)+COALESCE(octet_length(a.due_date::text),0)+COALESCE(octet_length(u.name),0)) FROM action_items a LEFT JOIN users u ON u.id=a.assignee_id WHERE a.source_board_id=$1),0)
+           + COALESCE((SELECT sum(octet_length(u.name)::bigint + 3) FROM board_members m JOIN users u ON u.id=m.user_id WHERE m.board_id=$1 AND m.qualified_at IS NOT NULL),0) AS bytes`,
           [boardId, includeAuthors, board.created_at.toISOString()],
         )
       ).rows[0];
       if (BigInt(budget.bytes) > BigInt(EXPORT_LIMITS.sourceBytes))
+        throw new Error('EXPORT_TOO_LARGE');
+      const participants = (
+        await db.query<{ name: string; legacy: boolean }>(
+          `SELECT u.name,m.basis IN ('join','legacy_assignment') AS legacy
+           FROM board_members m JOIN users u ON u.id=m.user_id
+           WHERE m.board_id=$1 AND m.qualified_at IS NOT NULL
+           ORDER BY m.qualified_at,m.user_id LIMIT $2`,
+          [boardId, EXPORT_LIMITS.participants + 1],
+        )
+      ).rows;
+      if (participants.length > EXPORT_LIMITS.participants)
         throw new Error('EXPORT_TOO_LARGE');
       const title = (
         await db.query<{ name: string }>(
@@ -204,7 +218,7 @@ export class ExportRepository {
           votes: number;
         }>(
           `
-        SELECT c.id,c.column_id,c.parent_id,c.text,c.created_at::text AS created,
+        SELECT c.id,c.column_id,c.parent_id,c.text,to_char(c.created_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS created,
           CASE WHEN $2 THEN u.name ELSE NULL END AS author,
           (SELECT count(*)::int FROM card_likes l WHERE l.card_id=c.id) AS votes
         FROM column_cards c JOIN board_columns col ON col.id=c.column_id LEFT JOIN users u ON u.id=c.author_id
@@ -220,7 +234,7 @@ export class ExportRepository {
           author: string | null;
         }>(
           `
-        SELECT com.card_id,com.text,com.created_at::text AS created,CASE WHEN $2 THEN u.name ELSE NULL END AS author
+        SELECT com.card_id,com.text,to_char(com.created_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS created,CASE WHEN $2 THEN u.name ELSE NULL END AS author
         FROM card_comments com JOIN column_cards c ON c.id=com.card_id JOIN board_columns col ON col.id=c.column_id
         LEFT JOIN users u ON u.id=com.author_id WHERE col.board_id=$1 ORDER BY com.created_at,com.id LIMIT $3`,
           [boardId, includeAuthors, EXPORT_LIMITS.comments + 1],
@@ -257,6 +271,10 @@ export class ExportRepository {
       if (actionItems.length > EXPORT_LIMITS.actionItems)
         throw new Error('EXPORT_TOO_LARGE');
       const report: BoardReport = {
+        participants: participants.map((participant) => participant.name),
+        participantsMayBeIncomplete: participants.some(
+          (participant) => participant.legacy,
+        ),
         actionItems,
         title,
         created: board.created_at.toISOString(),

@@ -1,3 +1,4 @@
+import { APP_CONFIG } from '../config/app-config';
 import { Global, Module } from '@nestjs/common';
 import { DB_OPTIONS, DbService, runtimeDatabaseConfig } from './db.service';
 import { DbHealthController } from './db-health.controller';
@@ -5,7 +6,11 @@ import { DbHealthController } from './db-health.controller';
 @Global()
 @Module({
   providers: [
-    { provide: DB_OPTIONS, useFactory: runtimeDatabaseConfig },
+    {
+      provide: DB_OPTIONS,
+      useFactory: runtimeDatabaseConfig,
+      inject: [APP_CONFIG],
+    },
     DbService,
     {
       provide: 'PG_POOL',

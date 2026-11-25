@@ -2,6 +2,11 @@ const { readdir, readFile } = require('node:fs/promises');
 const { resolve, join } = require('node:path');
 const { createHash } = require('node:crypto');
 const { BoundedClient, databaseConfig } = require('./pg-client.cjs');
+const {
+  loadConfig,
+  parseConfigArgs,
+  safeConfigError,
+} = require('./app-config.cjs');
 const { verifyBaseline } = require('./migration-baseline.cjs');
 
 const LOCK = [1464689231, 210001];
@@ -212,14 +217,15 @@ async function transaction(client, operation) {
 }
 
 async function runMigrations({
-  connectionString = process.env.DATABASE_URL,
+  config,
   directory = resolve(__dirname, '../migrations'),
   baseline = false,
   preflight = false,
   log = () => {},
 } = {}) {
   if (baseline && preflight) throw new Error('MIGRATION_ARGUMENT_INVALID');
-  const config = databaseConfig(connectionString, {
+  if (!config) throw new Error('CONFIG_INVALID config');
+  const options = databaseConfig(config.database, {
     connectionTimeoutMillis: 5000,
     lock_timeout: 10000,
     statement_timeout: 60000,
@@ -227,7 +233,7 @@ async function runMigrations({
     idle_in_transaction_session_timeout: 15000,
     application_name: 'ohmyretro-migrate',
   });
-  const client = new BoundedClient(config);
+  const client = new BoundedClient(options);
   let locked = false;
   try {
     await client.connect();
@@ -312,7 +318,10 @@ async function runMigrations({
 }
 
 async function main() {
-  const args = process.argv.slice(2);
+  const { configPath, rest: args } = parseConfigArgs(
+    process.argv.slice(2),
+    true,
+  );
   if (
     args.length > 1 ||
     (args.length === 1 &&
@@ -322,6 +331,7 @@ async function main() {
   )
     throw new Error('MIGRATION_ARGUMENT_INVALID');
   await runMigrations({
+    config: loadConfig(configPath),
     baseline: args[0] === 'baseline-current-through004',
     preflight: args[0] === 'preflight-current-through004',
     log: console.log,
@@ -330,9 +340,9 @@ async function main() {
 
 if (require.main === module)
   main().catch((error) => {
-    const code = ERROR_CODES.has(error.message)
-      ? error.message
-      : 'MIGRATION_FAILED';
+    const code =
+      safeConfigError(error) ||
+      (ERROR_CODES.has(error.message) ? error.message : 'MIGRATION_FAILED');
     const name = /^\d{3,}_[a-z0-9_]+\.sql$/.test(error.migration || '')
       ? ` ${error.migration}`
       : '';

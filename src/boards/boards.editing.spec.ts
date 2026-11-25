@@ -66,7 +66,6 @@ describe('Card editing authorization and structural locks', () => {
   let permission: PermissionService;
   const data = { boardId: FIXTURE_IDS.board, cardId: FIXTURE_IDS.card };
   beforeEach(() => {
-    process.env.JWT_SECRET = 'r3-unit-only';
     jest.useFakeTimers();
     phase = 'brainstorm';
     role = 'participant';

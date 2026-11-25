@@ -1,4 +1,5 @@
-import { Injectable } from '@nestjs/common';
+import { APP_CONFIG, type AppConfig } from '../../config/app-config';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import type { PoolClient } from 'pg';
 import type { BoardRow } from '../boards.types';
 import type { BoardRole } from '../boards.policy';
@@ -20,9 +21,15 @@ export type SeriesReadRow = {
   page: number;
   items: Record<string, unknown>[];
   todayUtc: string;
+  today: string;
+  timeZone: string;
 };
 @Injectable()
 export class SeriesRepository {
+  readonly timeZone: string;
+  constructor(@Optional() @Inject(APP_CONFIG) config?: AppConfig) {
+    this.timeZone = config?.app.displayTimeZone ?? 'UTC';
+  }
   async lock(db: PoolClient, seriesId: string) {
     await db.query('SELECT id FROM retro_series WHERE id=$1 FOR UPDATE', [
       seriesId,
@@ -113,7 +120,10 @@ export class SeriesRepository {
     ), first_live AS MATERIALIZED (
       SELECT b.* FROM branch p JOIN boards b ON b.id=p.id ORDER BY p.depth LIMIT 1
     ) SELECT EXISTS(SELECT 1 FROM anchor) AS found,EXISTS(SELECT 1 FROM allowed) AS accessible,
-      (SELECT row_to_json(a) FROM allowed a) AS board,(SELECT viewer_role FROM allowed) AS role,
+      (SELECT to_jsonb(a) || jsonb_build_object(
+        'created_at',to_char(a.created_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
+        'expires_at',to_char(a.expires_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
+        'last_activity_at',to_char(a.last_activity_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')) FROM allowed a) AS board,(SELECT viewer_role FROM allowed) AS role,
       (SELECT json_build_object('id',s.id,'name',s.name) FROM retro_series s JOIN allowed a ON a.series_id=s.id) AS series,
       COALESCE((SELECT continuation_version::text FROM retro_series_nodes n JOIN allowed a ON a.id=n.id),'0') AS version,
       (SELECT n.id FROM retro_series_nodes n JOIN allowed a ON n.previous_node_id=a.id WHERE NOT n.superseded) AS "childId",
@@ -135,7 +145,7 @@ export class SeriesRepository {
     paging AS(SELECT *,LEAST($3::int,pages) AS page FROM totals)
     SELECT EXISTS(SELECT 1 FROM anchor) AS found,EXISTS(SELECT 1 FROM allowed) AS accessible,
       (SELECT json_build_object('id',s.id,'name',s.name) FROM retro_series s JOIN allowed a ON a.series_id=s.id) AS series,p.*,
-      COALESCE((SELECT json_agg(json_build_object('id',v.id,'name',v.name,'phase',v.phase,'createdAt',v.created_at,'anonymous',v.anonymous) ORDER BY v.created_at DESC,v.id DESC)
+      COALESCE((SELECT json_agg(json_build_object('id',v.id,'name',v.name,'phase',v.phase,'createdAt',to_char(v.created_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),'anonymous',v.anonymous) ORDER BY v.created_at DESC,v.id DESC)
       FROM (SELECT * FROM visible ORDER BY created_at DESC,id DESC LIMIT 8 OFFSET ((p.page-1)*8)) v),'[]'::json) AS items FROM paging p`,
         [sub, id, Math.min(page, 2147483647)],
       )
@@ -157,11 +167,16 @@ export class SeriesRepository {
     paging AS(SELECT *,LEAST($3::int,pages) AS page FROM totals)
     SELECT EXISTS(SELECT 1 FROM anchor) AS found,EXISTS(SELECT 1 FROM allowed) AS accessible,
       (SELECT json_build_object('id',s.id,'name',s.name) FROM retro_series s JOIN allowed a ON a.series_id=s.id) AS series,
-      (clock_timestamp() AT TIME ZONE 'UTC')::date::text AS "todayUtc",p.*,
-      COALESCE((SELECT json_agg(v ORDER BY v.board_created_at DESC,v.source_board_id DESC,v.created_at,v.id) FROM(
+      (statement_timestamp() AT TIME ZONE 'UTC')::date::text AS "todayUtc",(statement_timestamp() AT TIME ZONE $4)::date::text AS today,$4::text AS "timeZone",p.*,
+      COALESCE((SELECT json_agg(to_jsonb(v) || jsonb_build_object(
+        'board_created_at',to_char(v.board_created_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
+        'created_at',to_char(v.created_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"'),
+        'updated_at',to_char(v.updated_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"'),
+        'cancelled_at',to_char(v.cancelled_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"'))
+        ORDER BY v.board_created_at DESC,v.source_board_id DESC,v.created_at,v.id) FROM(
         SELECT *,due_date::text AS due_date_wire FROM visible ORDER BY board_created_at DESC,source_board_id DESC,created_at,id LIMIT 20 OFFSET ((p.page-1)*20)
       )v),'[]'::json) AS items FROM paging p`,
-        [sub, id, Math.min(page, 2147483647)],
+        [sub, id, Math.min(page, 2147483647), this.timeZone],
       )
     ).rows[0];
   }

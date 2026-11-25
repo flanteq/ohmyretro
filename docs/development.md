@@ -10,18 +10,19 @@
 - pnpm **10.28.2**: `npm install --global pnpm@10.28.2`.
 - PostgreSQL **16** и отдельная база для разработки.
 
-Скопируйте [.env.example](../.env.example) в `.env` и задайте `DATABASE_URL`,
-`JWT_SECRET` и нужные способы входа. CLI миграций читает `DATABASE_URL` из
-окружения процесса: перед запуском команды передайте переменную через shell
-или выбранный локальный инструмент загрузки окружения. Compose передаёт её
-через `env_file`. Не используйте рабочую базу для разработки и тестов.
+Создайте отдельный каталог с `config.yml` на основе
+[example.config.yml](../example.config.yml), рядом — пустой `certs/`. Настройте
+временную БД и отдельный секрет. Для локального HTTP включите
+`app.allowInsecureLocalhost` и добавьте origins `http://localhost:3000`,
+`http://127.0.0.1:3000`, `http://localhost:5173`, `http://127.0.0.1:5173`.
+[Схема и правила загрузки](configuration.md). Не используйте рабочую базу.
 
 ## Локальный запуск
 
 ```sh
 pnpm install --frozen-lockfile
-pnpm run migrate
-pnpm run start:dev
+pnpm run migrate --config /absolute/path/to/config.yml
+pnpm run start:dev --config /absolute/path/to/config.yml
 ```
 
 В другом терминале:
@@ -31,8 +32,8 @@ pnpm run dev:client
 ```
 
 Интерфейс доступен на `http://localhost:5173`. Vite направляет `/api`,
-`/socket.io` и `/avatars` на NestJS с портом 3000. При изменении `APP_PORT`
-нужно также изменить адреса proxy в `frontend/vite.config.mjs`.
+`/socket.io` и `/avatars` на NestJS с фиксированным портом 3000. Явный `--config` передаётся через пакетные
+команды в приложение, а не в настройки компилятора Nest.
 
 ## Сборка
 
@@ -63,11 +64,16 @@ pnpm run test:client
 Локальные compose-файлы и прежние персональные конфигурации можно хранить
 вне Git; проверки release workflow от них не зависят.
 
-Для браузерного запуска вне Docker установите Chromium и задайте `DATABASE_URL`
-**временной тестовой базы**, а также тестовый `JWT_SECRET`:
+Для браузерного запуска вне Docker установите Chromium и подготовьте явный
+синтетический `.work/ci-config/config.yml` для **временной тестовой базы**.
+`scripts/ci/app-config-fixture.cjs` принимает отдельный harness-параметр
+`CI_APP_DATABASE_URL` и допускает только изолированные цели `db:5432/retro_*`.
+Прежний `DATABASE_URL` может требоваться самим браузерным фикстурам для SQL,
+но приложение берёт подключение только из файла.
 
 ```sh
 pnpm exec playwright install chromium
+node scripts/ci/app-config-fixture.cjs .work/ci-config/config.yml
 pnpm run test:browser
 ```
 
@@ -107,7 +113,7 @@ LDAP/OAuth-провайдеров.
 Его используют сервер и клиент. Это временное исключение для проверки интерфейса,
 а не настройка установки: ENV, `config.yml`, API и интерфейс его не изменяют.
 Изменение флага требует пересборки обеих частей приложения. Формат даты, права,
-версии записей и определение просрочки по UTC проверяются независимо от флага.
+версии записей и определение просрочки по зоне приложения проверяются независимо от флага.
 
 ## Проверки выпуска
 

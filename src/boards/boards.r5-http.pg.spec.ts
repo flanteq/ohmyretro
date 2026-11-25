@@ -1,3 +1,5 @@
+import { AppConfigModule } from '../../src/config/app-config';
+import { testConfig } from '../../test/config-fixture';
 import { gzipSync, deflateSync, brotliCompressSync } from 'node:zlib';
 import { BoardsGateway } from './boards.gateway';
 import { BoardsRepository } from './boards.repository';
@@ -31,7 +33,12 @@ r3Describe('R5 real HTTP and acknowledged WS boundaries', () => {
     })
     class Database {}
     const module = await Test.createTestingModule({
-      imports: [Database, BoardsModule, AuthModule],
+      imports: [
+        AppConfigModule.register(testConfig()),
+        Database,
+        BoardsModule,
+        AuthModule,
+      ],
       controllers: [FrontendController],
     }).compile();
     app = module.createNestApplication({ logger: false });

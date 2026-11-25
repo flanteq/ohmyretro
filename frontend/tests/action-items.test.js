@@ -68,21 +68,21 @@ describe('action item boundaries', () => {
     expect(
       actionItemFormError(form, {
         initial: { dueDate: '2026-11-17' },
-        todayUtc: '2026-11-18',
+        today: '2026-11-18',
       }),
     ).toBe('');
-    expect(actionItemFormError(form, { todayUtc: '2026-11-18' })).toBe('');
+    expect(actionItemFormError(form, { today: '2026-11-18' })).toBe('');
     expect(actionItemDueDateMinimum(form, {}, '2026-11-18')).toBe('2000-01-01');
     expect(
       actionItemFormError(
         { ...form, dueDate: '2026-11-16' },
-        { initial: form, todayUtc: '2026-11-18' },
+        { initial: form, today: '2026-11-18' },
       ),
     ).toBe('');
     expect(
       actionItemFormError(
         { ...form, dueDate: '' },
-        { initial: form, todayUtc: '2026-11-18' },
+        { initial: form, today: '2026-11-18' },
       ),
     ).toBe('');
     expect(
@@ -368,7 +368,7 @@ describe('strict due date policy remains restorable', () => {
           dueDate: initial.dueDate,
         };
       expect(
-        strict.actionItemFormError(same, { initial, todayUtc: '2026-11-18' }),
+        strict.actionItemFormError(same, { initial, today: '2026-11-18' }),
       ).toBe('');
       expect(strict.actionItemDueDateMinimum(same, initial, '2026-11-18')).toBe(
         '2026-11-17',
@@ -377,7 +377,7 @@ describe('strict due date policy remains restorable', () => {
       expect(
         strict.actionItemFormError(changed, {
           initial,
-          todayUtc: '2026-11-18',
+          today: '2026-11-18',
         }),
       ).toBe('dateInPast');
       expect(
@@ -389,7 +389,7 @@ describe('strict due date policy remains restorable', () => {
       expect(
         strict.actionItemFormError(
           { ...same, dueDate: '2026-11-18' },
-          { todayUtc: '2026-11-18' },
+          { today: '2026-11-18' },
         ),
       ).toBe('');
     } finally {
@@ -403,7 +403,7 @@ describe('strict due date policy remains restorable', () => {
       expect(
         actionItemFormError(
           { ...actionItemForm(), title: 'Legacy', dueDate },
-          { todayUtc: '2026-11-18' },
+          { today: '2026-11-18' },
         ),
       ).toBe('');
     }

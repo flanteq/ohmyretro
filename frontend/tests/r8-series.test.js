@@ -1,4 +1,8 @@
-import { describe, it, expect } from 'vitest';
+import { beforeEach, describe, it, expect } from 'vitest';
+import { commitDisplayTime, prepareDisplayTime } from '../src/lib/display-time';
+beforeEach(() =>
+  commitDisplayTime(prepareDisplayTime({ displayTimeZone: 'UTC' })),
+);
 import {
   emptyBoardSearch,
   normalizeBoardDateRange,
@@ -96,7 +100,7 @@ describe('R8 unified search/calendar boundaries', () => {
     ).searchParams;
     expect(params.has('role')).toBe(false);
   });
-  it('normalizes a single chosen boundary into an open-ended UTC start without converting dates', () => {
+  it('normalizes a single chosen boundary into an open-ended application calendar start without converting dates', () => {
     expect(
       normalizeBoardDateRange({ createdFrom: '', createdTo: '2024-02-29' }),
     ).toEqual({ createdFrom: '2024-02-29', createdTo: '' });
@@ -156,7 +160,21 @@ describe('R8 unified search/calendar boundaries', () => {
   });
 });
 
-describe('MyBoards compact UTC tile dates', () => {
+describe('MyBoards compact global tile dates', () => {
+  it('shows the same calendar date used by the global filter, independently of locale', () => {
+    commitDisplayTime(
+      prepareDisplayTime({ displayTimeZone: 'America/Los_Angeles' }),
+    );
+    expect(formatBoardTileDate('2026-11-19T00:30:00Z', 'ru')).toBe(
+      '18.11.2026',
+    );
+    expect(formatBoardTileDate('2026-11-19T00:30:00Z', 'en')).toBe(
+      '11/18/2026',
+    );
+    expect(formatCreatedDate('2026-11-19T00:30:00Z', 'en')).toBe(
+      'Nov 18, 2026',
+    );
+  });
   it('uses numeric RU/EN dates without changing history formatting', () => {
     const value = '2024-03-01T00:30:00+14:00';
     expect(formatBoardTileDate(value, 'ru')).toBe('29.02.2024');

@@ -1,8 +1,9 @@
+import { testSettings } from '../../test/auth-fixture';
+import { fixtureFingerprint } from '../../test/config-fixture';
 import { randomUUID } from 'node:crypto';
 import {
   BoardCapacityError,
   commandError,
-  commandFingerprint,
   validateCommand,
   validateUnseen,
 } from './board-command.types';
@@ -39,14 +40,6 @@ describe('R3 immutable commands and atomic view stream', () => {
       ),
     ).not.toHaveProperty('capacityScope');
   });
-  const previous = process.env.JWT_SECRET;
-  beforeAll(() => {
-    process.env.JWT_SECRET = 'r3-unit-test-only';
-  });
-  afterAll(() => {
-    if (previous === undefined) delete process.env.JWT_SECRET;
-    else process.env.JWT_SECRET = previous;
-  });
   it('binds timestamp to ID, rejects expired unseen intent and clock skew', () => {
     const command = intent();
     validateCommand(command);
@@ -61,13 +54,13 @@ describe('R3 immutable commands and atomic view stream', () => {
     );
   });
   it('fingerprints canonical business input including passwords without persisting bytes', () => {
-    expect(commandFingerprint('create', { b: 2, password: 'a', a: 1 })).toBe(
-      commandFingerprint('create', { a: 1, b: 2, password: 'a' }),
+    expect(fixtureFingerprint('create', { b: 2, password: 'a', a: 1 })).toBe(
+      fixtureFingerprint('create', { a: 1, b: 2, password: 'a' }),
     );
-    expect(commandFingerprint('create', { password: 'a' })).not.toBe(
-      commandFingerprint('create', { password: 'b' }),
+    expect(fixtureFingerprint('create', { password: 'a' })).not.toBe(
+      fixtureFingerprint('create', { password: 'b' }),
     );
-    expect(commandFingerprint('create', { password: 'a' })).not.toContain(
+    expect(fixtureFingerprint('create', { password: 'a' })).not.toContain(
       'password',
     );
   });
@@ -87,7 +80,7 @@ describe('R3 immutable commands and atomic view stream', () => {
     });
   });
   it('batches update then release before ACK; publisher throw does not skip recipients or cleanup', async () => {
-    const coordinator = new BoardCoordinator();
+    const coordinator = new BoardCoordinator(testSettings());
     const order: string[] = [];
     const frames: { changes: { event: string }[] }[] = [];
     coordinator.subscribe('one', 'board', 'binding1');
@@ -126,7 +119,7 @@ describe('R3 immutable commands and atomic view stream', () => {
     coordinator.edits.destroy();
   });
   it('does not advance a subscription for filtered empty changes, resets only its cursor on snapshot', async () => {
-    const c = new BoardCoordinator();
+    const c = new BoardCoordinator(testSettings());
     c.subscribe('one', 'board', 'binding');
     c.subscribe('two', 'board', 'other');
     c.setStreamPublisher(() => {});

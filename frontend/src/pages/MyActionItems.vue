@@ -26,6 +26,7 @@ import {
   actionItemRowProjection,
 } from '../lib/action-items';
 import { t, locale } from '../lib/i18n';
+import { onCalendarChange } from '../lib/display-time';
 import Icon from '../components/Icon.vue';
 import ActionItemDetails from '../components/ActionItemDetails.vue';
 import ChoiceDropdown from '../components/ChoiceDropdown.vue';
@@ -49,7 +50,7 @@ const sections = ref({ overdue: emptySection(), tasks: emptySection() }),
   tasksPage = ref(1);
 const filter = ref('unfinished'),
   sort = ref('retro_date'),
-  todayUtc = ref(''),
+  today = ref(''),
   displayedOverdue = ref(''),
   displayedTasks = ref('');
 const overdueKey = computed(() => String(overduePage.value)),
@@ -71,8 +72,8 @@ const sorts = computed(() =>
     label: t(`app.actionItems.personalSort.${value}`),
   })),
 );
-const isOverdue = (item) => actionItemOverdue(item, todayUtc.value);
-const matchesTasks = (item, day = todayUtc.value) =>
+const isOverdue = (item) => actionItemOverdue(item, today.value);
+const matchesTasks = (item, day = today.value) =>
   filter.value === 'all' ||
   (filter.value === 'unfinished'
     ? actionItemMatchesFilter(item, 'unfinished', day)
@@ -122,7 +123,7 @@ const deletion = createActionItemDeletion({
     const epoch = accessEpoch;
     const result = await api(`/api/action-items/my/${id}`);
     if (!current() || epoch !== accessEpoch) throw cancelledRequest();
-    if (result.todayUtc) todayUtc.value = result.todayUtc;
+    if (result.today) today.value = result.today;
     if (selected.value === id) detail.value = sourceItem(result.actionItem);
     return sourceItem(result.actionItem);
   },
@@ -231,7 +232,7 @@ async function readDetail() {
       epoch === accessEpoch &&
       query === queryKey.value
     ) {
-      const day = result.todayUtc || todayUtc.value;
+      const day = result.today || today.value;
       if (
         !actionItemOverdue(result.actionItem, day) &&
         !matchesTasks(result.actionItem, day)
@@ -242,7 +243,7 @@ async function readDetail() {
         return;
       }
       detail.value = sourceItem(result.actionItem);
-      if (result.todayUtc) todayUtc.value = result.todayUtc;
+      if (result.today) today.value = result.today;
     }
   } catch (error) {
     if (!current() || request !== detailSequence) return;
@@ -315,7 +316,7 @@ async function load() {
     sections.value = sourceRead(result).sections;
     overduePage.value = result.sections.overdue.pagination.page;
     tasksPage.value = result.sections.tasks.pagination.page;
-    todayUtc.value = result.todayUtc || '';
+    today.value = result.today || '';
     displayedOverdue.value = overdueKey.value;
     displayedTasks.value = tasksKey.value;
     if (moved && intent === selectionIntent) {
@@ -486,6 +487,10 @@ async function submitStatus() {
 function foreground() {
   if (current() && document.visibilityState !== 'hidden') load();
 }
+onCalendarChange(() => {
+  stale.value = true;
+  foreground();
+});
 function changePage(section, value) {
   if (saving.value || deleting.value) return;
   if (section === 'overdue') overduePage.value = value;
@@ -669,7 +674,7 @@ onBeforeUnmount(() => {
                       "
                       personal
                       :source-interactive="false"
-                      :today-utc="todayUtc"
+                      :today="today"
                       @status="status"
                       @delete="removeItem"
                     />
@@ -780,7 +785,7 @@ onBeforeUnmount(() => {
             "
             personal
             :source-interactive="false"
-            :today-utc="todayUtc"
+            :today="today"
             @status="status"
             @delete="removeItem"
           />

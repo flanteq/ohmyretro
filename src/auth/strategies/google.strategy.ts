@@ -1,3 +1,5 @@
+import { Inject } from '@nestjs/common';
+import { APP_CONFIG, type AppConfig } from '../../config/app-config';
 import { OAuthStateStore } from '../oauth-state.store';
 import type { OAuthProfile } from '../identity.types';
 import { Injectable } from '@nestjs/common';
@@ -7,8 +9,9 @@ import type { Request } from 'express';
 
 @Injectable()
 export class GoogleStrategy extends PassportStrategy(Strategy, 'google') {
-  constructor(state: OAuthStateStore) {
-    if (process.env.GOOGLE_OAUTH !== 'true') {
+  constructor(state: OAuthStateStore, @Inject(APP_CONFIG) config: AppConfig) {
+    const provider = config.auth.google;
+    if (!provider.enabled) {
       super({
         clientID: 'disabled',
         clientSecret: 'disabled',
@@ -17,9 +20,9 @@ export class GoogleStrategy extends PassportStrategy(Strategy, 'google') {
       return;
     }
     super({
-      clientID: process.env.GOOGLE_CLIENT_ID!,
-      clientSecret: process.env.GOOGLE_CLIENT_SECRET!,
-      callbackURL: process.env.GOOGLE_CALLBACK_URL!,
+      clientID: provider.clientId!,
+      clientSecret: provider.clientSecret!,
+      callbackURL: provider.callbackUrl!,
       scope: ['profile', 'email'],
       passReqToCallback: true,
       store: state,

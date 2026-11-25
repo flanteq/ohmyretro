@@ -1,3 +1,5 @@
+import { Inject } from '@nestjs/common';
+import { APP_CONFIG, type AppConfig } from '../../config/app-config';
 import type { LdapProfile } from '../identity.types';
 import { Injectable } from '@nestjs/common';
 import { PassportStrategy } from '@nestjs/passport';
@@ -5,8 +7,9 @@ import LdapAuthStrategy from 'passport-ldapauth';
 
 @Injectable()
 export class LdapStrategy extends PassportStrategy(LdapAuthStrategy, 'ldap') {
-  constructor() {
-    if (process.env.LDAP_AUTH !== 'true') {
+  constructor(@Inject(APP_CONFIG) config: AppConfig) {
+    const provider = config.auth.ldap;
+    if (!provider.enabled) {
       super({
         server: {
           url: 'ldap://disabled',
@@ -20,14 +23,14 @@ export class LdapStrategy extends PassportStrategy(LdapAuthStrategy, 'ldap') {
     }
     super({
       server: {
-        url: process.env.LDAP_URL!,
-        bindDN: process.env.LDAP_BIND_DN!,
-        bindCredentials: process.env.LDAP_BIND_PASSWORD!,
-        searchBase: process.env.LDAP_BASE_DN!,
-        searchFilter: process.env.LDAP_USER_FILTER!,
+        url: provider.url!,
+        bindDN: provider.bindDn!,
+        bindCredentials: provider.bindPassword!,
+        searchBase: provider.searchBase!,
+        searchFilter: provider.searchFilter!,
         tlsOptions: {
-          rejectUnauthorized:
-            process.env.LDAP_TLS_REJECT_UNAUTHORIZED !== 'false',
+          rejectUnauthorized: provider.tls.rejectUnauthorized,
+          ...(provider.tls.ca ? { ca: [...provider.tls.ca] } : {}),
         },
       },
     });

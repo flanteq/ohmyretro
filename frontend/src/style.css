@@ -433,7 +433,7 @@ dialog.action-items-dialog::backdrop {
 }
 .action-item-edit-button,
 .action-item-open-board {
-  min-height: 43px;
+  min-height: var(--control-size);
 }
 .action-item-edit-button[aria-disabled='true'] {
   color: var(--muted);
@@ -2557,7 +2557,8 @@ svg {
   overscroll-behavior-y: contain;
   scrollbar-gutter: stable;
   overflow-anchor: none;
-  padding: 3px 4px 14px;
+  /* Reserve all four sides of the keyboard ring, plus collapsed stack layers. */
+  padding: 6px 6px 16px;
 }
 .retro-card {
   flex-shrink: 0;
@@ -3588,6 +3589,132 @@ svg {
   }
 }
 
+/* Local board search overlays the workspace; it never filters mounted cards. */
+.board-search-trigger.button {
+  width: 32px;
+  height: 32px;
+  min-height: 32px;
+  padding: 0;
+  flex: 0 0 32px;
+}
+.board-search-trigger.active {
+  color: var(--primary);
+  border-color: var(--primary);
+  background: var(--primary-soft);
+}
+.compact-popover.board-search-popover.modal {
+  flex-direction: column;
+  overflow: hidden;
+  padding: 16px;
+}
+.board-search-popover.modal[open] {
+  display: flex;
+}
+.board-search-popover.modal .modal-header {
+  flex-shrink: 0;
+  margin-bottom: 12px;
+}
+.board-search-popover.modal .modal-header h2 {
+  font-size: 15px;
+}
+.board-search-popover form {
+  flex-shrink: 0;
+}
+.board-search-label {
+  display: block;
+  margin-bottom: 6px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.board-search-popover input {
+  width: 100%;
+  min-width: 0;
+  font-size: 16px;
+}
+.board-search-status {
+  flex-shrink: 0;
+  margin: 12px 0;
+}
+.board-search-results {
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.board-search-group + .board-search-group {
+  margin-top: 16px;
+}
+.board-search-group h3 {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0 0 6px;
+  font-size: 12px;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.board-search-result {
+  display: grid;
+  gap: 4px;
+  width: 100%;
+  min-height: 40px;
+  padding: 10px 8px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--text);
+  text-align: left;
+  font: inherit;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.board-search-result:hover {
+  background: var(--surface-soft);
+}
+.columns .retro-card:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+/* Search emphasis is local selection, independent of ordinary keyboard focus.
+   Scope to the live columns: motion clones live outside this subtree. */
+.has-search-selection .columns .is-search-dimmed,
+.has-search-selection
+  .columns
+  .is-search-ancestor
+  > .card-face
+  > :not(.card-children) {
+  opacity: 0.45;
+}
+@media (max-width: 470px) {
+  .board-page:not(.is-presenting) > .board-toolbar {
+    gap: 4px;
+  }
+  .board-page:not(.is-presenting) > .board-toolbar .sort-trigger {
+    width: 32px;
+    padding: 0;
+    justify-content: center;
+  }
+  .board-page:not(.is-presenting) > .board-toolbar .participants-toggle {
+    width: auto;
+    min-width: 40px;
+    padding-inline: 2px;
+    gap: 2px;
+  }
+  .board-page:not(.is-presenting) > .board-toolbar .participants-toggle .count {
+    min-width: 16px;
+    padding-inline: 2px;
+  }
+  .board-page:not(.is-presenting)
+    > .board-toolbar
+    .sort-trigger
+    > svg:last-child,
+  .board-page:not(.is-presenting) > .board-toolbar .timer-pill > svg {
+    display: none;
+  }
+  .board-page:not(.is-presenting) > .board-toolbar .timer-pill {
+    padding-inline: 5px;
+  }
+}
+
 /* Form popovers reuse Modal's focus, Escape and outside-click handling. */
 .compact-popover.modal {
   position: fixed;
@@ -3943,10 +4070,10 @@ svg {
   max-width: 100%;
   margin-bottom: 0;
   padding: 2px 6px;
-  border: 1px solid var(--line);
+  border: 1px solid transparent;
   border-radius: var(--radius-control);
   background: var(--surface-soft);
-  color: var(--text);
+  color: var(--muted);
   font-size: 11px;
   font-weight: 600;
   line-height: 16px;
@@ -4000,7 +4127,7 @@ svg {
   padding-block: 2px;
   max-width: 100%;
   gap: 4px;
-  padding-inline: 0;
+  padding-inline: 4px;
 }
 .tile-meta-tasks .board-item-summary > svg {
   flex-shrink: 0;

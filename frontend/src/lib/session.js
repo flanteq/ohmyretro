@@ -2,6 +2,11 @@ import { reactive } from 'vue';
 import { api, setApiSessionHooks } from './api';
 import { t } from './i18n';
 import { requestErrorCode } from './request-error';
+import {
+  prepareDisplayTime,
+  commitDisplayTime,
+  refreshBusinessDay,
+} from './display-time';
 
 export const session = reactive({
   user: null,
@@ -69,6 +74,7 @@ export function endSession(event = {}, captured = captureSession()) {
 }
 export function refreshSession(captured = captureSession()) {
   if (!isSessionCurrent(captured)) return;
+  refreshBusinessDay();
   if (!refreshing)
     refreshing = loadSession(true)
       .catch(report)
@@ -118,6 +124,7 @@ export async function loadSession(force = false, acceptLogin = false) {
           );
           return;
         }
+        const displayTime = prepareDisplayTime(config);
         session.user = auth.user ? { ...auth.user, id: auth.user.sub } : null;
         if (session.ready && session.sessionId !== (auth.sessionId || null)) {
           session.generation++;
@@ -125,6 +132,7 @@ export async function loadSession(force = false, acceptLogin = false) {
         }
         session.sessionId = auth.sessionId || null;
         session.config = config;
+        commitDisplayTime(displayTime);
         session.ready = true;
       })
       .catch((error) => {

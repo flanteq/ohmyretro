@@ -1,6 +1,7 @@
 import { ref, watch } from 'vue';
 import { actionItemMessages, actionItemErrors } from './action-items-i18n';
 import { retroSeriesMessages, retroSeriesErrors } from './retro-series-i18n';
+import { formatInstant } from './display-time';
 import en from '../../../src/i18n/lang/en.json';
 import ru from '../../../src/i18n/lang/ru.json';
 
@@ -9,6 +10,15 @@ export const locale = ref(
 );
 const extra = {
   ru: {
+    boardSearch: {
+      title: 'Найти на доске',
+      label: 'Текст карточки',
+      placeholder: 'Карточка или идея в стопке',
+      hint: 'Поиск среди видимых карточек и стопок.',
+      found: 'Найдено карточек и стопок:',
+      noMatches: 'Не найдено среди видимых карточек.',
+      childMatch: 'Совпадение в стопке',
+    },
     visibility: {
       title: 'Blind-режимы',
       creation: 'Слепой режим',
@@ -269,6 +279,15 @@ const extra = {
     account: 'Аккаунт',
   },
   en: {
+    boardSearch: {
+      title: 'Find on this board',
+      label: 'Card text',
+      placeholder: 'A card or an idea in a stack',
+      hint: 'Search visible cards and stacks.',
+      found: 'Cards and stacks found:',
+      noMatches: 'No matches among visible cards.',
+      childMatch: 'Match in a stack',
+    },
     visibility: {
       title: 'Blind modes',
       creation: 'Blind mode',
@@ -695,9 +714,5 @@ watch(
   { immediate: true },
 );
 export function formatDate(date) {
-  return date
-    ? new Intl.DateTimeFormat(locale.value, { dateStyle: 'medium' }).format(
-        new Date(date),
-      )
-    : '';
+  return formatInstant(date, locale.value, { dateStyle: 'medium' });
 }

@@ -1,3 +1,4 @@
+import { testConfig, databaseFromUrl } from '../../test/config-fixture';
 import { DbService } from './db.service';
 import { randomUUID } from 'node:crypto';
 import {
@@ -14,7 +15,9 @@ r2Describe('R2 owned PostgreSQL pool', () => {
   beforeAll(async () => {
     const f = await r2Target();
     try {
-      await runMigrations({ connectionString: f.target.href });
+      await runMigrations({
+        config: testConfig({ database: databaseFromUrl(f.target.href) }),
+      });
     } finally {
       await f.admin.end();
     }

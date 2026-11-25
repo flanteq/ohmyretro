@@ -1,6 +1,7 @@
 <script setup>
 import { computed, ref, useId } from 'vue';
 import { t, locale } from '../lib/i18n';
+import { formatInstant } from '../lib/display-time';
 const props = defineProps({
   state: { type: Object, required: true },
   compact: Boolean,
@@ -39,9 +40,9 @@ const summary = computed(() => {
 });
 const asOf = computed(() =>
   props.state.snapshot
-    ? new Intl.DateTimeFormat(locale.value, { timeStyle: 'medium' }).format(
-        new Date(props.state.snapshot.asOf),
-      )
+    ? formatInstant(props.state.snapshot.asOf, locale.value, {
+        timeStyle: 'medium',
+      })
     : '',
 );
 </script>

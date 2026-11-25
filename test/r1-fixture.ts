@@ -143,7 +143,7 @@ export async function r1Fixture(upgrade = true) {
   const cardsRepo = new CardsRepository(pool);
   const cards = new CardsService(cardsRepo);
   const comments = new CommentsService(new CommentsRepository(pool));
-  const coordinator = new BoardCoordinator();
+  const coordinator = new BoardCoordinator(settings);
   const service = new BoardsService(
     boards,
     new ColumnsRepository(pool),

@@ -2,7 +2,6 @@ import { randomUUID } from 'node:crypto';
 import { RateLimitError } from '../auth/rate-limiter';
 import {
   businessInput,
-  commandFingerprint,
   COMMAND_CAPACITY,
   COMMAND_WINDOW,
   CommandInput,
@@ -172,6 +171,12 @@ export class BoardPresentation {
   constructor(
     readonly epoch: string,
     private readonly now: () => number = Date.now,
+    private readonly fingerprint: (
+      operation: string,
+      business: unknown,
+    ) => string = () => {
+      throw new Error('AUTH_UNAUTHORIZED');
+    },
   ) {}
   read(boardId: string): PresentationState {
     const state = this.states.get(boardId) ?? idle();
@@ -215,7 +220,7 @@ export class BoardPresentation {
       throw new Error('PRESENTATION_STALE');
     const scope = `${boardId}:${actor}`;
     const key = `${scope}:${input.commandId}`;
-    const fingerprint = commandFingerprint(operation, {
+    const fingerprint = this.fingerprint(operation, {
       ...businessInput(input),
       epoch: input.epoch,
     });

@@ -1,3 +1,4 @@
+import { testConfig } from '../../test/config-fixture';
 import { validateSql, verifyLedger } from '../../scripts/migrate.cjs';
 import { BoundedClient, databaseConfig } from '../../scripts/pg-client.cjs';
 import { Client, QueryResult } from 'pg';
@@ -125,14 +126,17 @@ describe('migration policy and driver timeout safety', () => {
     ).toThrow('MIGRATION_LEDGER_HISTORY_MISMATCH');
   });
 
-  it('prevents URL parameters from silently replacing the approved timeout policy', () => {
-    expect(() =>
-      databaseConfig('postgres://example/test?statement_timeout=0', {}),
-    ).toThrow('DATABASE_URL_TIMEOUT_OPTIONS_UNSUPPORTED');
-    expect(
-      databaseConfig('postgres://example/test', { statement_timeout: 5000 })
-        .statement_timeout,
-    ).toBe(5000);
+  it('uses structured database settings and pins UTC and timeout policy', () => {
+    const options = databaseConfig(testConfig().database, {
+      statement_timeout: 5000,
+      options: '-c TimeZone=Europe/Moscow',
+    });
+    expect(options.statement_timeout).toBe(5000);
+    expect(options.connectionString).toBeUndefined();
+    expect(options.options).toBe(
+      '-c search_path=public -c standard_conforming_strings=on -c TimeZone=UTC',
+    );
+    expect(options.password).toBeInstanceOf(Function);
   });
 
   it('retires a timed-out promise query before reporting the error', async () => {

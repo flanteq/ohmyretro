@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
+import { commitDisplayTime, prepareDisplayTime } from '../src/lib/display-time';
 import {
   createHttpActionItems,
   boardActionItemsReadDenied,
@@ -26,11 +27,55 @@ const deferred = () => {
   return { promise, resolve, reject };
 };
 describe('HTTP action item scope', () => {
+  it('forces an authoritative midnight refresh, fences the older read and stops after disposal', async () => {
+    vi.useFakeTimers();
+    let scope;
+    try {
+      commitDisplayTime(
+        prepareDisplayTime({
+          displayTimeZone: 'America/Los_Angeles',
+          serverTime: Date.parse('2026-11-19T07:59:59Z'),
+        }),
+      );
+      const old = deferred(),
+        fresh = deferred();
+      const request = vi
+        .fn()
+        .mockReturnValueOnce(old.promise)
+        .mockReturnValueOnce(fresh.promise);
+      scope = createHttpActionItems(boardId, {
+        actorId: 'actor',
+        isCurrent: () => true,
+        request,
+        mutation: vi.fn(),
+      });
+      const pending = scope.refresh();
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(request).toHaveBeenCalledTimes(2);
+      fresh.resolve({
+        ...list(),
+        today: '2026-11-19',
+        timeZone: 'America/Los_Angeles',
+      });
+      await scope.refresh();
+      old.resolve({ ...list(), items: [], today: '2026-11-18' });
+      await pending;
+      expect(scope.state.today).toBe('2026-11-19');
+      expect(scope.state.actionItems).toHaveLength(1);
+      scope.dispose();
+      await vi.advanceTimersByTimeAsync(24 * 60 * 60 * 1000);
+      expect(request).toHaveBeenCalledTimes(2);
+    } finally {
+      scope?.dispose();
+      vi.clearAllTimers();
+      vi.useRealTimers();
+    }
+  });
   it('sends a confirmed canonical DELETE and removes the item without denying the board', async () => {
     const request = vi
       .fn()
       .mockResolvedValueOnce(list())
-      .mockResolvedValue({ ...list(), items: [], todayUtc: '2026-11-18' });
+      .mockResolvedValue({ ...list(), items: [], today: '2026-11-18' });
     const mutation = vi.fn().mockResolvedValue({
         ok: true,
         status: 'applied',
@@ -63,7 +108,7 @@ describe('HTTP action item scope', () => {
     expect(scope.state.actionItems).toEqual([]);
     expect(scope.ready.value).toBe(true);
     expect(onDenied).not.toHaveBeenCalled();
-    expect(scope.state.todayUtc).toBe('2026-11-18');
+    expect(scope.state.today).toBe('2026-11-18');
     scope.dispose();
   });
   it('known item deletion fences older list200 and its finally cannot hide a new pending read', async () => {

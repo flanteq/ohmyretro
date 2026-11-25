@@ -1,4 +1,11 @@
-import { HttpException, Injectable, OnModuleDestroy } from '@nestjs/common';
+import { APP_CONFIG, type AppConfig } from '../../config/app-config';
+import {
+  HttpException,
+  Inject,
+  Injectable,
+  Optional,
+  OnModuleDestroy,
+} from '@nestjs/common';
 import { Worker } from 'node:worker_threads';
 import { join } from 'node:path';
 import type { AuthUser } from '../../auth/auth.context';
@@ -24,7 +31,13 @@ export class ExportService implements OnModuleDestroy {
   private readonly attempts = new Map<string, number[]>();
   private readonly scopes = new Map<AbortController, () => void>();
   private shutdown?: Promise<void>;
-  constructor(readonly repository: ExportRepository) {}
+  readonly timeZone: string;
+  constructor(
+    readonly repository: ExportRepository,
+    @Optional() @Inject(APP_CONFIG) config?: AppConfig,
+  ) {
+    this.timeZone = config?.app.displayTimeZone ?? 'UTC';
+  }
 
   registerScope(controller: AbortController, close: () => void) {
     if (this.stopping) throw new Error('EXPORT_UNAVAILABLE');
@@ -69,7 +82,8 @@ export class ExportService implements OnModuleDestroy {
   ): Promise<Buffer> {
     if (this.stopping) throw new Error('EXPORT_UNAVAILABLE');
     assertExportActive(signal);
-    if (options.format === 'markdown') return renderMarkdown(report, options);
+    if (options.format === 'markdown')
+      return renderMarkdown(report, options, this.timeZone);
     return this.renderPdf(report, options, signal);
   }
 
@@ -79,7 +93,7 @@ export class ExportService implements OnModuleDestroy {
     signal: AbortSignal,
   ): Promise<Buffer> {
     const worker = new Worker(join(__dirname, 'pdf.worker.js'), {
-      workerData: { report, options },
+      workerData: { report, options, timeZone: this.timeZone },
       resourceLimits: { maxOldGenerationSizeMb: EXPORT_LIMITS.workerHeapMb },
     });
     this.workers.add(worker);

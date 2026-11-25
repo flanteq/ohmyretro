@@ -14,6 +14,7 @@ import { captureSession, isSessionCurrent } from '../lib/session';
 import { createSeriesResource } from '../lib/retro-series';
 import { createHttpActionItems } from '../lib/http-action-items';
 import { t, locale } from '../lib/i18n';
+import { onCalendarChange } from '../lib/display-time';
 import {
   formatActionDate,
   actionItemRowProjection,
@@ -316,6 +317,9 @@ function foreground() {
   source.value?.refresh(true);
   read();
 }
+onCalendarChange(() => {
+  if (current()) read();
+});
 onMounted(() => {
   read();
   window.addEventListener('focus', foreground);
@@ -371,7 +375,7 @@ defineExpose({ leave, collapseForSwitch });
             :class="{
               'is-overdue':
                 !item.missing &&
-                actionItemOverdue(item, resource.state.data.todayUtc),
+                actionItemOverdue(item, resource.state.data.today),
             }"
           >
             <button
@@ -406,7 +410,7 @@ defineExpose({ leave, collapseForSwitch });
                 :class="{
                   'action-item-due-overdue': actionItemOverdue(
                     item,
-                    resource.state.data.todayUtc,
+                    resource.state.data.today,
                   ),
                 }"
                 >{{ formatActionDate(item.dueDate, locale) }}</time

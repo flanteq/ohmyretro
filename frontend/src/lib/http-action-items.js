@@ -3,6 +3,7 @@ import { api, createBoardApiScope } from './api';
 import { boardCommandApplied, boardCommandFailure } from './board-command';
 import { replaceById, applyBoardEvent } from './board-state';
 import { sourceRead } from './board-privacy';
+import { onCalendarChange } from './display-time';
 
 export const boardActionItemsReadDenied = (error) =>
   (error?.status === 403 && error.code === 'ACCESS_DENIED') ||
@@ -67,7 +68,8 @@ export function createHttpActionItems(
       if (result.board?.id !== boardId || !Array.isArray(result.items))
         throw new Error('PROTOCOL_MISMATCH');
       state.board = result.board;
-      state.todayUtc = result.todayUtc || '';
+      state.today = result.today || '';
+      state.timeZone = result.timeZone;
       state.actionItems = result.items;
       state.actionItemAuthority = (state.actionItemAuthority || 0) + 1;
       loaded.value = true;
@@ -158,7 +160,11 @@ export function createHttpActionItems(
       busy.value = false;
     }
   }
+  const stopCalendar = onCalendarChange(() => {
+    if (isCurrent()) refresh(true);
+  });
   function dispose() {
+    stopCalendar();
     disposed = true;
     sequence++;
     clear();

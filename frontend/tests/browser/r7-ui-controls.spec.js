@@ -24,6 +24,8 @@ function personalSections(records, url, todayUtc = '2026-11-18') {
     };
   };
   return {
+    today: todayUtc,
+    timeZone: 'UTC',
     todayUtc,
     sections: {
       overdue: window(records.filter(overdue), 'overduePage'),
@@ -125,7 +127,13 @@ async function fixture(page) {
         sessionId: 'synthetic-ui-session',
         user: { sub: item.assigneeId, name: 'Example', type: 'ldap' },
       };
-    else if (url.pathname === '/api/ui') body = { providers: {}, policies: {} };
+    else if (url.pathname === '/api/ui')
+      body = {
+        providers: {},
+        policies: {},
+        displayTimeZone: 'UTC',
+        serverTime: Date.parse(`${today}T12:00:00Z`),
+      };
     else if (url.pathname === '/api/boards/my') {
       reads.push(url.searchParams.get('actionItems'));
       body = {
@@ -177,6 +185,8 @@ async function fixture(page) {
               phase: 'discussion',
             },
             items: itemExists ? [common()] : [],
+            today: today,
+            timeZone: 'UTC',
             todayUtc: today,
           }
         : { code: 'ACCESS_DENIED' };
@@ -245,6 +255,8 @@ async function fixture(page) {
                   ...common(),
                   sourceCard: { id: item.sourceCardId, text: sourceText },
                 },
+                today: today,
+                timeZone: 'UTC',
                 todayUtc: today,
               };
       }
@@ -293,6 +305,8 @@ async function fixture(page) {
                 ...item,
                 sourceCard: { id: item.sourceCardId, text: sourceText },
               },
+              today: today,
+              timeZone: 'UTC',
               todayUtc: today,
             }
           : { code: 'ACTION_ITEM_NOT_FOUND' };
@@ -896,6 +910,7 @@ test('C7 personal filter/sort use server queries and UTC day, keep returned orde
   const mock = await fixture(page),
     queries = [];
   const todayUtc = '2030-01-10'; // Deliberately different from the browser's current date.
+  mock.setToday(todayUtc);
   const records = [
     { title: 'Overdue active', status: 'open', dueDate: '2030-01-09' },
     { title: 'Due today', status: 'in_progress', dueDate: todayUtc },
@@ -1248,6 +1263,8 @@ test('AF unknown metadata keeps original sparse payload after A disappears and B
     return route.fulfill({
       json: {
         board: { id: boardId, name: 'Synthetic board', phase: 'discussion' },
+        today: '2026-11-18',
+        timeZone: 'UTC',
         todayUtc: '2026-11-18',
         items: [
           ...(!mock.writes.length ? [common] : []),

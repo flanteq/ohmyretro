@@ -785,14 +785,14 @@ r3Describe('R8 MyBoards combined snapshot search', () => {
     expect(full.seriesOptions).toEqual([]);
   });
 
-  it('uses UTC-naive created_at day boundaries independent of SQL session timezone', async () => {
+  it('uses UTC instant day boundaries independent of SQL session timezone', async () => {
     const owner = await f.user('google');
     const ids: string[] = [];
     for (const at of [
-      '2026-11-19 00:30:00',
-      '2026-11-19 23:30:00',
-      '2026-11-18 23:30:00',
-      '2026-11-20 00:30:00',
+      '2026-11-19T00:00:00Z',
+      '2026-11-19T23:59:59.999999Z',
+      '2026-11-18T23:59:59.999999Z',
+      '2026-11-20T00:00:00Z',
     ]) {
       const b = await f.board(owner, 'closed');
       ids.push(b.id);

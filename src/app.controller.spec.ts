@@ -1,14 +1,38 @@
+import { testConfig } from '../test/config-fixture';
 import { unitSessions } from '../test/auth-fixture';
 import { stub } from '../test/test-types';
 import { FrontendController } from './frontend/frontend.controller';
 import { NotFoundException, UnauthorizedException } from '@nestjs/common';
 
 describe('SPA board metadata API', () => {
+  it('projects only public configuration and a server clock', () => {
+    const config = testConfig({ app: { displayTimeZone: 'Europe/Berlin' } });
+    const controller = new FrontendController(stub({}), unitSessions(), config);
+    const projected = controller.config();
+    expect(projected.displayTimeZone).toBe('Europe/Berlin');
+    expect(projected.serverTime).toEqual(expect.any(Number));
+    expect(projected.providers).toEqual({
+      google: false,
+      github: false,
+      ldap: false,
+    });
+    expect(Object.keys(projected).sort()).toEqual([
+      'displayTimeZone',
+      'policies',
+      'providers',
+      'serverTime',
+    ]);
+    expect(JSON.stringify(projected)).not.toContain(config.auth.jwtSecret);
+  });
   const user = {
     auth: { isAuthenticated: true, user: { sub: 'user' } },
   };
   it('requires authentication', async () => {
-    const controller = new FrontendController(stub({}), unitSessions());
+    const controller = new FrontendController(
+      stub({}),
+      unitSessions(),
+      testConfig(),
+    );
     await expect(controller.board('board', stub({}))).rejects.toBeInstanceOf(
       UnauthorizedException,
     );
@@ -23,6 +47,7 @@ describe('SPA board metadata API', () => {
       }),
 
       unitSessions(),
+      testConfig(),
     );
     expect(await controller.board('board', stub(user))).toEqual({
       board: { id: 'board', name: 'Private' },
@@ -36,6 +61,7 @@ describe('SPA board metadata API', () => {
       }),
 
       unitSessions(),
+      testConfig(),
     );
     await expect(
       controller.board('missing', stub(user)),

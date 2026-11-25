@@ -1,4 +1,5 @@
-import { commandFingerprint } from './board-command.types';
+import { testConfig, databaseFromUrl } from '../../test/config-fixture';
+import { fixtureFingerprint } from '../../test/config-fixture';
 import { Pool } from 'pg';
 import * as fs from 'node:fs/promises';
 import * as os from 'node:os';
@@ -16,7 +17,6 @@ import { r3Describe, r3Fixture, commandIntent } from '../../test/r3-fixture';
 r3Describe('R3 durable commands, repair and activity on PostgreSQL', () => {
   let f: Awaited<ReturnType<typeof r3Fixture>>;
   let owner: AuthUserExtended, board: FixtureBoard, socket: FixtureSocket;
-  let oldSecret: string | undefined;
   const body = <T extends Record<string, unknown>>(
     data: T = {} as T,
     intent = commandIntent(),
@@ -27,8 +27,6 @@ r3Describe('R3 durable commands, repair and activity on PostgreSQL', () => {
     ...data,
   });
   beforeAll(async () => {
-    oldSecret = process.env.JWT_SECRET;
-    process.env.JWT_SECRET = 'r3-pg-test-only';
     f = await r3Fixture();
   });
   beforeEach(async () => {
@@ -50,8 +48,6 @@ r3Describe('R3 durable commands, repair and activity on PostgreSQL', () => {
   });
   afterAll(async () => {
     await f?.close();
-    if (oldSecret === undefined) delete process.env.JWT_SECRET;
-    else process.env.JWT_SECRET = oldSecret;
   });
   it('commits one create with its receipt and rejects changed immutable payload', async () => {
     const command = body({ columnId: board.columns[0], text: 'single create' });
@@ -402,7 +398,7 @@ r3Describe('R3 durable commands, repair and activity on PostgreSQL', () => {
     );
     input.issuedAt -= 3600000;
     input.commandId = `${input.issuedAt}:${randomUUID()}`;
-    const fingerprint = commandFingerprint('card:create', {
+    const fingerprint = fixtureFingerprint('card:create', {
       boardId: board.id,
       columnId: board.columns[0],
       text: 'retained',
@@ -803,9 +799,29 @@ r3Describe('R3 durable commands, repair and activity on PostgreSQL', () => {
       socket,
     );
     await f.boards.changePhase(board.id, 'created');
-    expect(await f.gateway.handleIceBreakerRenew(body(), socket)).toMatchObject(
-      { ok: true },
-    );
+    const renewalState = async () =>
+      (
+        await f.pool.query<{ commit_revision: string; receipts: number }>(
+          `SELECT commit_revision::text,
+            (SELECT count(*)::int FROM board_command_receipts WHERE board_id=$1) AS receipts
+          FROM boards WHERE id=$1`,
+          [board.id],
+        )
+      ).rows[0];
+    const beforeRenew = await renewalState();
+    f.events.length = 0;
+    for (let i = 0; i < 2; i++) {
+      const data = body();
+      expect(await f.gateway.handleIceBreakerRenew(data, socket)).toEqual({
+        ok: true,
+        commandId: data.commandId,
+        joinRequestId: data.joinRequestId,
+      });
+      expect(
+        f.events.filter((event) => event.event === 'event:icebreakers:renew'),
+      ).toHaveLength(i + 1);
+    }
+    expect(await renewalState()).toEqual(beforeRenew);
     await f.service.getBoardState(board.id);
     expect(
       (
@@ -816,7 +832,7 @@ r3Describe('R3 durable commands, repair and activity on PostgreSQL', () => {
       ).rows[0].last_activity_at,
     ).toEqual(before);
   });
-  it('upgrades a populated tracked 001–015 installation to 016 preserving authorship, immutable defaults, fresh schema and repeat ledger', async () => {
+  it('upgrades a populated tracked 001–015 installation through 017 preserving UTC instants, authorship, immutable defaults, fresh schema and repeat ledger', async () => {
     for (const fresh of [false, true]) {
       const name = `retro_r3_test_upgrade_${randomUUID().replaceAll('-', '')}`;
       const url = new URL(process.env.R3_TEST_DATABASE_URL!);
@@ -839,7 +855,10 @@ r3Describe('R3 durable commands, repair and activity on PostgreSQL', () => {
           columnId = randomUUID(),
           cardId = randomUUID();
         if (!fresh) {
-          await runMigrations({ connectionString: url.href, directory });
+          await runMigrations({
+            config: testConfig({ database: databaseFromUrl(url.href) }),
+            directory,
+          });
           await db.query<Record<string, unknown>>(
             "INSERT INTO users(id,name,type) VALUES($1,'existing author','guest')",
             [authorId],
@@ -872,44 +891,70 @@ r3Describe('R3 durable commands, repair and activity on PostgreSQL', () => {
             ).rows[0].n,
           ).toBe(15);
         }
-        const authorRows = async () => ({
-          cards: (
-            await db.query<Record<string, unknown>>(
-              'SELECT * FROM column_cards ORDER BY id',
+        const tables = [
+          'users',
+          'boards',
+          'board_members',
+          'board_columns',
+          'column_cards',
+          'card_likes',
+          'card_comments',
+          'board_timer',
+        ] as const;
+        type SnapshotRows = { row: Record<string, unknown> }[];
+        // 017 interprets these eight legacy naive columns as UTC. Preserve all
+        // microseconds and all other JSON fields exactly, independent of this
+        // fixture connection's (possibly non-UTC) PostgreSQL session timezone.
+        const canonicalRows = async (
+          table: (typeof tables)[number],
+          legacy: boolean,
+        ): Promise<SnapshotRows> => {
+          const fields = table === 'board_timer' ? [] : ['created_at'];
+          if (table === 'boards') fields.push('expires_at');
+          const dates = fields.map((field) => {
+            const utc = legacy
+              ? `t.${field}`
+              : `(t.${field} AT TIME ZONE 'UTC')`;
+            return `'${field}',to_char(${utc},'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`;
+          });
+          const projection = dates.length
+            ? `to_jsonb(t) || jsonb_build_object(${dates.join(',')})`
+            : 'to_jsonb(t)';
+          return (
+            await db.query<{ row: Record<string, unknown> }>(
+              `SELECT ${projection} AS row FROM public.${table} t ORDER BY (${projection})::text`,
             )
-          ).rows,
-          comments: (
-            await db.query<Record<string, unknown>>(
-              'SELECT * FROM card_comments ORDER BY id',
-            )
-          ).rows,
-          likes: (
-            await db.query<Record<string, unknown>>(
-              'SELECT * FROM card_likes ORDER BY card_id,author_id',
-            )
-          ).rows,
+          ).rows;
+        };
+        const snapshot = async (legacy: boolean) => {
+          const result: Record<string, SnapshotRows> = {};
+          for (const table of tables)
+            result[table] = await canonicalRows(table, legacy);
+          return result;
+        };
+        const authorRows = async (legacy = false) => ({
+          cards: await canonicalRows('column_cards', legacy),
+          comments: await canonicalRows('card_comments', legacy),
+          likes: await canonicalRows('card_likes', legacy),
         });
         const authorsBefore = fresh
           ? { cards: [], comments: [], likes: [] }
-          : await authorRows();
-        const before = fresh
-          ? []
-          : (
-              await db.query<{ row: Record<string, unknown> }>(
-                'SELECT to_jsonb(b) AS row FROM boards b ORDER BY id',
-              )
-            ).rows;
-        await runMigrations({ connectionString: url.href });
-        const after = (
-          await db.query<{ row: Record<string, unknown> }>(
-            'SELECT to_jsonb(b) AS row FROM boards b ORDER BY id',
-          )
-        ).rows;
-        expect(after).toEqual(
-          before.map(({ row }) => ({
-            row: { ...row, anonymous: false },
-          })),
-        );
+          : await authorRows(true);
+        const before = fresh ? null : await snapshot(true);
+        await runMigrations({
+          config: testConfig({ database: databaseFromUrl(url.href) }),
+        });
+        const after = await snapshot(false);
+        if (before) {
+          expect(after).toEqual({
+            ...before,
+            boards: before.boards.map(({ row }) => ({
+              row: { ...row, anonymous: false },
+            })),
+          });
+        } else {
+          for (const table of tables) expect(after[table]).toEqual([]);
+        }
         expect(await authorRows()).toEqual(authorsBefore);
         const ordinary = (
           await db.query<{ id: string; anonymous: boolean }>(
@@ -939,18 +984,20 @@ r3Describe('R3 durable commands, repair and activity on PostgreSQL', () => {
               'SELECT count(*)::int AS n FROM schema_migrations',
             )
           ).rows[0].n,
-        ).toBe(16);
+        ).toBe(17);
         const ledger = (
           await db.query<Record<string, unknown>>(
             'SELECT * FROM schema_migrations ORDER BY version',
           )
         ).rows;
         expect(ledger.at(-1)).toMatchObject({
-          version: 16,
-          name: '016_board_anonymity.sql',
+          version: 17,
+          name: '017_absolute_time_utc.sql',
           kind: 'applied',
         });
-        await runMigrations({ connectionString: url.href });
+        await runMigrations({
+          config: testConfig({ database: databaseFromUrl(url.href) }),
+        });
         expect(
           (
             await db.query<Record<string, unknown>>(

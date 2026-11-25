@@ -1,3 +1,4 @@
+import { APP_CONFIG, type AppConfig } from '../config/app-config';
 import type {
   BoardRow,
   BoardWithTimer,
@@ -9,7 +10,7 @@ import type {
 } from './boards.types';
 import type { MyBoardsQuery } from './my-boards-query';
 import type { BoardRole } from './boards.policy';
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import { Pool, PoolClient } from 'pg';
 import { AuthUser } from '../auth/auth.context';
 import { RetroPhase } from './boards.policy';
@@ -25,7 +26,13 @@ export class BoardsRepository {
     PoolClient,
     Map<string, CommitHook>
   >();
-  constructor(@Inject('PG_POOL') private pool: Pool) {}
+  readonly timeZone: string;
+  constructor(
+    @Inject('PG_POOL') private pool: Pool,
+    @Optional() @Inject(APP_CONFIG) config?: AppConfig,
+  ) {
+    this.timeZone = config?.app.displayTimeZone ?? 'UTC';
+  }
 
   afterCommit(
     client: PoolClient,
@@ -274,15 +281,19 @@ export class BoardsRepository {
         WHERE (NULLIF(b.password_hash,'') IS NULL OR m.role IS NOT NULL)),
       visible AS MATERIALIZED (SELECT * FROM accessible WHERE ($4='all' OR ($4='any' AND "actionItemsTotal">0) OR ($4='open' AND "actionItemsOpen">0))
        AND ($6::text IS NULL OR name ILIKE $6 ESCAPE E'\\\\')
-       AND ($7::text IS NULL OR created_at>=$7::date::timestamp)
-       AND ($8::text IS NULL OR created_at<($8::date+1)::timestamp)
+       AND ($7::text IS NULL OR created_at>=($7::date::timestamp AT TIME ZONE $14))
+       AND ($8::text IS NULL OR created_at<(($8::date+1)::timestamp AT TIME ZONE $14))
        AND ($9::text IS NULL OR ($9='open' AND phase::text<>'closed') OR phase::text=$9)
        AND ($10::text IS NULL OR ($10='none' AND series_id IS NULL) OR series_id::text=$10)
        AND ($13::text IS NULL OR role=$13)),
       totals AS (SELECT g.group_role,count(v.id)::int AS total,GREATEST(1,ceil(count(v.id)::numeric/$5::int)::int) AS pages FROM (VALUES('all'),('owner'),('participant')) g(group_role) LEFT JOIN visible v ON g.group_role='all' OR v.group_role=g.group_role
         WHERE CASE WHEN $11::text='all' THEN g.group_role='all' ELSE g.group_role<>'all' END GROUP BY g.group_role),
       paging AS (SELECT *,LEAST(CASE WHEN group_role='all' THEN $12::int WHEN group_role='owner' THEN $2::int ELSE $3::int END,pages) AS page FROM totals)
-      SELECT p.*,(SELECT COALESCE(json_agg(o ORDER BY o.name,o.id),'[]'::json) FROM (SELECT DISTINCT s.id,s.name FROM accessible a JOIN retro_series s ON s.id=a.series_id) o) AS series_options,COALESCE((SELECT json_agg(row ORDER BY row.created_at ${direction},row.id ${direction}) FROM (
+      SELECT p.*,(SELECT COALESCE(json_agg(o ORDER BY o.name,o.id),'[]'::json) FROM (SELECT DISTINCT s.id,s.name FROM accessible a JOIN retro_series s ON s.id=a.series_id) o) AS series_options,COALESCE((SELECT json_agg(to_jsonb(row) || jsonb_build_object(
+          'created_at',to_char(row.created_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
+          'expires_at',to_char(row.expires_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
+          'last_activity_at',to_char(row.last_activity_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'))
+          ORDER BY row.created_at ${direction},row.id ${direction}) FROM (
         SELECT selected.*,
           (SELECT count(*)::text FROM board_columns c WHERE c.board_id=selected.id) AS columns_count,
           (SELECT count(*)::text FROM column_cards c JOIN board_columns col ON col.id=c.column_id WHERE col.board_id=selected.id) AS cards_count,
@@ -305,6 +316,7 @@ export class BoardsRepository {
           query.view ?? null,
           Math.min(query.page ?? 1, 2147483647),
           query.role ?? null,
+          this.timeZone,
         ],
       )
     ).rows;
@@ -373,7 +385,7 @@ export class BoardsRepository {
         CASE WHEN s.id IS NULL THEN NULL ELSE json_build_object('id',s.id,'name',s.name) END AS series,
         json_build_object(
           'duration_minutes', t.duration_minutes,
-          'started_at', t.started_at,
+          'started_at', to_char(t.started_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
           'is_running', t.is_running
         ) AS timer
       FROM boards b

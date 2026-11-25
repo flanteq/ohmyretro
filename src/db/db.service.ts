@@ -7,13 +7,14 @@ import {
 } from '@nestjs/common';
 import type { PoolConfig, QueryConfig } from 'pg';
 import { OwnedPool } from './owned-pool';
+import type { AppConfig } from '../config/app-config';
 
 import { databaseConfig } from '../../scripts/pg-client.cjs';
 
 export const DB_OPTIONS = Symbol('DB_OPTIONS');
 
-export function runtimeDatabaseConfig(): PoolConfig {
-  return databaseConfig(process.env.DATABASE_URL, {
+export function runtimeDatabaseConfig(config: AppConfig): PoolConfig {
+  return databaseConfig(config.database, {
     max: 10,
     idleTimeoutMillis: 10000,
     connectionTimeoutMillis: 2000,

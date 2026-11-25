@@ -1,3 +1,4 @@
+import { FIXTURE_SECRET } from '../../test/config-fixture';
 import {
   unitSessions,
   testSettings,
@@ -32,7 +33,6 @@ describe('Board presence during logout and connection loss', () => {
   }
   let icebreakers: ReturnType<typeof makeIcebreakers1>;
   let token: string;
-  let secret: string | undefined;
   let nextId: number;
   let nativeBySocket: Map<string, EventEmitter>;
   const left = () =>
@@ -40,11 +40,9 @@ describe('Board presence during logout and connection loss', () => {
 
   beforeEach(() => {
     jest.useFakeTimers();
-    secret = process.env.JWT_SECRET;
-    process.env.JWT_SECRET = 'presence-test-only';
     token = jwt.sign(
       { sub: FIXTURE_IDS.user, name: 'User', type: 'guest' },
-      process.env.JWT_SECRET,
+      FIXTURE_SECRET,
       { jwtid: 'session-a' },
     );
     sockets = new Map();
@@ -101,8 +99,6 @@ describe('Board presence during logout and connection loss', () => {
     jest.clearAllTimers();
     jest.restoreAllMocks();
     jest.useRealTimers();
-    if (secret === undefined) delete process.env.JWT_SECRET;
-    else process.env.JWT_SECRET = secret;
   });
   function socket(authToken = token) {
     const nativeEvents = new EventEmitter();
@@ -243,7 +239,7 @@ describe('Board presence during logout and connection loss', () => {
   it('preserves presence and connections of another session of the same account', async () => {
     const otherToken = jwt.sign(
       { sub: FIXTURE_IDS.user, name: 'User', type: 'guest' },
-      process.env.JWT_SECRET!,
+      FIXTURE_SECRET,
       { jwtid: 'session-b' },
     );
     const first = await join();

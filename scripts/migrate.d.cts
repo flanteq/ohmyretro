@@ -1,3 +1,4 @@
+import type { AppConfig } from './app-config.cjs';
 export interface MigrationFile {
   version: number;
   name: string;
@@ -20,8 +21,8 @@ export function verifyLedger(
   rows: MigrationLedgerRow[],
   files: Pick<MigrationFile, 'version' | 'name' | 'checksum'>[],
 ): void;
-export function runMigrations(options?: {
-  connectionString?: string;
+export function runMigrations(options: {
+  config: AppConfig;
   directory?: string;
   baseline?: boolean;
   preflight?: boolean;

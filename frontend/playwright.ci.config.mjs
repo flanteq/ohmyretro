@@ -43,7 +43,7 @@ export default defineConfig({
         cwd: fileURLToPath(new URL('..', import.meta.url)),
         stdout: 'pipe',
         stderr: 'pipe',
-        command: 'pnpm run migrate && node dist/main.js',
+        command: 'node dist/main.js --config .work/ci-config/config.yml',
         url: 'http://127.0.0.1:3000/api/ui',
         timeout: 30000,
         reuseExistingServer: false,

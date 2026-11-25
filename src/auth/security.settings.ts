@@ -1,13 +1,14 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Inject, Injectable } from '@nestjs/common';
 import type { CookieOptions, Request } from 'express';
 import type { IncomingMessage } from 'node:http';
 import { BlockList, isIP } from 'node:net';
+import { APP_CONFIG, type AppConfig } from '../config/app-config';
 
 @Injectable()
 export class SecuritySettings {
   readonly limits = {
-    maxConcurrentBoards: this.capacityLimit('MAX_CONCURRENT_BOARDS', 30),
-    maxUsersPerBoard: this.capacityLimit('MAX_USERS_PER_BOARD', 50),
+    maxConcurrentBoards: 0,
+    maxUsersPerBoard: 0,
     sockets: 5000,
     socketReserve: 64,
     socketsPerSession: 16,
@@ -20,54 +21,15 @@ export class SecuritySettings {
   readonly jwtSecret: string;
   private readonly proxies = new BlockList();
   readonly secure: boolean;
-  private capacityLimit(name: string, fallback: number) {
-    const raw = process.env[name];
-    if (raw === undefined) return fallback;
-    const value = raw.trim();
-    const parsed = Number(value);
-    if (/^[0-9]+$/.test(value) && Number.isSafeInteger(parsed) && parsed > 0)
-      return parsed;
-    new Logger(SecuritySettings.name).warn(
-      `${name} invalid; using ${fallback}`,
-    );
-    return fallback;
-  }
-  constructor() {
-    this.jwtSecret = process.env.JWT_SECRET || '';
-    if (!this.jwtSecret) throw new Error('JWT_SECRET_REQUIRED');
-    const development = ['test', 'development'].includes(
-      process.env.NODE_ENV || '',
-    );
-    const configured =
-      process.env.APP_PUBLIC_ORIGINS ||
-      (development ? 'http://localhost:3000' : '');
-    this.origins = new Set(
-      configured
-        .split(',')
-        .filter(Boolean)
-        .map((value) => {
-          const url = new URL(value);
-          if (
-            url.origin !== value ||
-            (!development && url.protocol !== 'https:') ||
-            (url.protocol !== 'https:' &&
-              !(
-                development &&
-                url.protocol === 'http:' &&
-                ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)
-              ))
-          )
-            throw new Error('APP_PUBLIC_ORIGINS_INVALID');
-          return value;
-        }),
-    );
-    if (!this.origins.size) throw new Error('APP_PUBLIC_ORIGINS_REQUIRED');
+  constructor(@Inject(APP_CONFIG) readonly config: AppConfig) {
+    this.jwtSecret = config.auth.jwtSecret;
+    this.limits.maxConcurrentBoards = config.boards.maxConcurrent;
+    this.limits.maxUsersPerBoard = config.boards.maxConnectionsPerBoard;
+    this.origins = new Set(config.app.publicOrigins);
     this.secure = [...this.origins].every((value) =>
       value.startsWith('https://'),
     );
-    for (const value of (process.env.APP_TRUSTED_PROXY_CIDRS || '')
-      .split(',')
-      .filter(Boolean)) {
+    for (const value of config.app.trustedProxyCidrs) {
       const parts = value.split('/');
       const [address, prefix] = parts;
       const version = isIP(address);

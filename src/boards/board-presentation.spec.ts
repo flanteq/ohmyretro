@@ -1,3 +1,4 @@
+import { fixtureFingerprint } from '../../test/config-fixture';
 import { randomUUID } from 'node:crypto';
 import { boardShape } from '../common/runtime-validation';
 import { projectPresentation, projectEvent } from './board-projections';
@@ -10,20 +11,12 @@ import {
 import { COMMAND_WINDOW } from './board-command.types';
 
 describe('R9 transient presentation plans and protocol', () => {
-  const previousJwtSecret = process.env.JWT_SECRET;
-  beforeAll(() => {
-    process.env.JWT_SECRET = 'r9-unit-only-synthetic-signing-key';
-  });
-  afterAll(() => {
-    if (previousJwtSecret === undefined) delete process.env.JWT_SECRET;
-    else process.env.JWT_SECRET = previousJwtSecret;
-  });
   let now: number;
   let state: BoardPresentation;
   let boardId: string, actor: string, cardId: string;
   beforeEach(() => {
     now = Date.UTC(2026, 10, 20);
-    state = new BoardPresentation(randomUUID(), () => now);
+    state = new BoardPresentation(randomUUID(), () => now, fixtureFingerprint);
     boardId = randomUUID();
     actor = randomUUID();
     cardId = randomUUID();
@@ -131,7 +124,11 @@ describe('R9 transient presentation plans and protocol', () => {
       }),
     ).toThrow('PRESENTATION_STALE');
     expect(state.read(boardId)).toEqual(second);
-    const replacement = new BoardPresentation(randomUUID(), () => now);
+    const replacement = new BoardPresentation(
+      randomUUID(),
+      () => now,
+      fixtureFingerprint,
+    );
     expect(() => replacement.commit(state.prepareSystemStop(boardId)!)).toThrow(
       'PRESENTATION_STALE',
     );

@@ -104,4 +104,5 @@ export type PersonalActionItemSectionRow = {
   pages: number;
   items: PersonalActionItemRow[];
   today_utc: string;
+  today: string;
 };

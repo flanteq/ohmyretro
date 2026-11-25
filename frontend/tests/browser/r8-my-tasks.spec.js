@@ -79,7 +79,13 @@ async function fixture(
         sessionId: 'my-tasks-b-session',
         user: { sub: actorId, name: 'Example', type: 'ldap' },
       };
-    else if (url.pathname === '/api/ui') body = { providers: {}, policies: {} };
+    else if (url.pathname === '/api/ui')
+      body = {
+        providers: {},
+        policies: {},
+        displayTimeZone: 'UTC',
+        serverTime: Date.parse(`${todayUtc}T12:00:00Z`),
+      };
     else if (url.pathname === '/api/action-items/my') {
       const query = Object.fromEntries(url.searchParams);
       queries.push(query);
@@ -111,6 +117,8 @@ async function fixture(
             (a.dueDate || '9999').localeCompare(b.dueDate || '9999'),
           );
         body = {
+          today: todayUtc,
+          timeZone: 'UTC',
           todayUtc,
           sections: {
             overdue: window(urgent, query.overduePage),
@@ -123,7 +131,7 @@ async function fixture(
       const item = records.find((row) => url.pathname.endsWith('/' + row.id));
       status = item ? 200 : 404;
       body = item
-        ? { actionItem: item, todayUtc }
+        ? { actionItem: item, today: todayUtc, timeZone: 'UTC', todayUtc }
         : { code: 'ACTION_ITEM_NOT_FOUND' };
       if (heldDetail && url.pathname.endsWith('/' + heldDetail))
         await new Promise((resolve) => pending.push(resolve));
@@ -163,11 +171,9 @@ async function fixture(
 const upper = (page) => page.locator('.personal-section-overdue');
 const lower = (page) => page.locator('.personal-section-tasks');
 const row = (section, number) =>
-  section
-    .locator('.action-item-row')
-    .filter({
-      has: section.page().getByText(`Task ${number}`, { exact: true }),
-    });
+  section.locator('.action-item-row').filter({
+    has: section.page().getByText(`Task ${number}`, { exact: true }),
+  });
 async function clickControl(page, locator) {
   await locator.scrollIntoViewIfNeeded();
   await page.evaluate(
@@ -492,6 +498,10 @@ test('MyTasks B aligned columns, full-height red marker, accessible local filter
         filterHeight: document
           .querySelector('.personal-action-item-tools .choice-trigger')
           .getBoundingClientRect().height,
+        controlSize: parseFloat(
+          getComputedStyle(document.documentElement).getPropertyValue('--control-size'),
+        ),
+        coarsePointer: matchMedia('(pointer: coarse)').matches,
       };
     });
     expect(metrics.overflow).toBeLessThanOrEqual(0);
@@ -506,7 +516,10 @@ test('MyTasks B aligned columns, full-height red marker, accessible local filter
       'Long retrospective name that wraps without hiding its full meaning',
     );
     expect(metrics.nestedLinks).toBe(0);
-    expect(metrics.filterHeight).toBeGreaterThanOrEqual(43);
+    // Shared controls use the accepted 36px fine-pointer / 40px touch token.
+    // Require exact consistency, rather than the legacy standalone 43px size.
+    expect(metrics.controlSize).toBe(metrics.coarsePointer ? 40 : 36);
+    expect(metrics.filterHeight).toBe(metrics.controlSize);
     await expect(
       page.locator('.action-item-detail .action-item-meta'),
     ).toHaveCount(0);

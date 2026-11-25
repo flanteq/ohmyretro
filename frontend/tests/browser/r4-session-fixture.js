@@ -4,6 +4,7 @@ import { lookup } from 'node:dns/promises';
 import { randomUUID } from 'node:crypto';
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
+import { testConfig, databaseFromUrl } from '../../../test/config-fixture';
 
 // Test runner only: never imported by the client or exposed through an HTTP API.
 async function withRegisteredSessions(origin, operation) {
@@ -64,7 +65,12 @@ async function withRegisteredSessions(origin, operation) {
     const { SessionService } = server('./dist/auth/session.service.js');
     const { UsersRepository } = server('./dist/users/users.repository.js');
     const { AuthService } = server('./dist/auth/auth.service.js');
-    const settings = new SecuritySettings();
+    const settings = new SecuritySettings(
+      testConfig({
+        app: { publicOrigins: [origin] },
+        database: databaseFromUrl(database.href),
+      }),
+    );
     if (!settings.allowed(origin))
       throw new Error('Browser session fixture origin is not configured');
     sessions = new SessionService(pool, settings);

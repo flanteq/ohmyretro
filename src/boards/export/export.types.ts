@@ -6,6 +6,7 @@ export const EXPORT_LIMITS = Object.freeze({
   comments: 10000,
   votes: 250000,
   actionItems: 200,
+  participants: 10000,
   sourceBytes: 2 * 1024 * 1024,
   outputBytes: 10 * 1024 * 1024,
   pages: 200,
@@ -47,6 +48,8 @@ export type ReportCard = {
   children: ReportCard[];
 };
 export type BoardReport = {
+  participants: string[];
+  participantsMayBeIncomplete: boolean;
   actionItems?: ReportActionItem[];
   title: string;
   created: string;

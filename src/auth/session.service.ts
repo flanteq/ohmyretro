@@ -1,3 +1,4 @@
+import { commandFingerprint } from '../boards/board-command.types';
 import { RateLimitError } from './rate-limiter';
 import { Cron } from '@nestjs/schedule';
 import {
@@ -37,6 +38,9 @@ export type SessionIdentity = {
 };
 @Injectable()
 export class SessionService implements OnModuleDestroy {
+  fingerprint(operation: string, business: unknown) {
+    return commandFingerprint(operation, business, this.settings.jwtSecret);
+  }
   private readonly handles = new Map<string, SessionHandle>();
   private terminal: (
     session: SessionHandle,

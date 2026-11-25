@@ -1,3 +1,5 @@
+import { AppConfigModule } from '../../src/config/app-config';
+import { testConfig } from '../../test/config-fixture';
 import { Global, Module, INestApplication } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import { io, Socket } from 'socket.io-client';
@@ -55,7 +57,7 @@ r1Describe('R5.1 actual Socket.IO admission and durable ownership', () => {
     })
     class Database {}
     const module = await Test.createTestingModule({
-      imports: [Database, BoardsModule],
+      imports: [AppConfigModule.register(testConfig()), Database, BoardsModule],
     }).compile();
     app = module.createNestApplication({ logger: false });
     await app.listen(port, '127.0.0.1');

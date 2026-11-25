@@ -1,8 +1,5 @@
 #!/bin/sh
-set -e
+set -eu
 
-echo "Running migrations..."
-pnpm run migrate
-
-echo "Starting application..."
-exec node dist/main.js
+# The Node entry point validates one config snapshot before migrations/startup.
+exec node dist/main.js "$@"

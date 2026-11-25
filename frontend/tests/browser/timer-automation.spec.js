@@ -6,6 +6,7 @@ import { randomBytes } from 'node:crypto';
 import { runMigrations } from '../../../scripts/migrate.cjs';
 import { BoardsRepository } from '../../../dist/boards/boards.repository.js';
 import { TimerRepository } from '../../../dist/timer/timer.repository.js';
+import { testConfig, databaseFromUrl } from '../../../test/config-fixture';
 
 function testPool() {
   if (!process.env.DATABASE_URL?.endsWith('/retro_test'))
@@ -20,10 +21,11 @@ test('expired timers advance once, survive new repository instances and respect 
   const url = new URL(process.env.DATABASE_URL);
   url.pathname = `/${database}`;
   const pool = new pg.Pool({ connectionString: url.href });
-  const boards = new BoardsRepository(pool),
+  const config = testConfig({ database: databaseFromUrl(url.href) });
+  const boards = new BoardsRepository(pool, config),
     timers = new TimerRepository(pool);
   try {
-    await runMigrations({ connectionString: url.href });
+    await runMigrations({ config });
     async function create(phase) {
       const board = await boards.createBoard(
         'Automatic timer',

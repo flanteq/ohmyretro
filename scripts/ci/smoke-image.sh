@@ -5,11 +5,15 @@ run="ohmyretro-image-check-${GITHUB_RUN_ID:-local}-$$"
 network="$run-net"
 db="$run-db"
 app="$run-app"
+configdir="${TMPDIR:-$(pwd)/.work}/$run-config"
+mkdir -p "$configdir/certs"
+chmod 700 "$configdir" "$configdir/certs"
 cleanup() {
   result=$?
   if [ "$result" -ne 0 ]; then docker logs "$app" 2>&1 || true; fi
   docker rm -f -v "$app" "$db" >/dev/null 2>&1 || true
   docker network rm "$network" >/dev/null 2>&1 || true
+  rm -rf -- "$configdir"
   exit "$result"
 }
 trap cleanup EXIT
@@ -23,11 +27,17 @@ i=0
 until docker exec "$db" pg_isready -U postgres >/dev/null 2>&1; do
   i=$((i + 1)); [ "$i" -lt 60 ] || exit 1; sleep 1
 done
+# Generate a synthetic YAML-compatible JSON config outside the build context.
+docker run --rm --network none --entrypoint node \
+  --volume "$configdir:/config" "$RELEASE_IMAGE" -e '
+const fs=require("fs");fs.writeFileSync("/config/config.yml",JSON.stringify({
+version:1,app:{publicOrigins:["https://retro.example.invalid"]},
+database:{host:"db",port:5432,name:"retro_image_test",user:"postgres",password:""},
+auth:{jwtSecret:"isolated-image-smoke-not-a-production-secret"}
+}),{mode:0o600,flag:"wx"});'
 docker run -d --name "$app" --network "$network" \
-  --env DATABASE_URL=postgresql://postgres@db:5432/retro_image_test \
-  --env JWT_SECRET=isolated-image-smoke-not-a-production-secret \
-  --env NODE_ENV=production --env APP_PUBLIC_ORIGINS=https://retro.example.invalid \
-  "$RELEASE_IMAGE" >/dev/null
+  --mount "type=bind,source=$configdir,target=/config,readonly" \
+  --env NODE_ENV=production "$RELEASE_IMAGE" >/dev/null
 wait_ready() {
   i=0
   until docker exec "$app" node -e 'fetch("http://127.0.0.1:3000/api/health/ready").then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))' >/dev/null 2>&1; do

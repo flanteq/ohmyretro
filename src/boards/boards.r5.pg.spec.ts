@@ -1,7 +1,8 @@
+import { fixtureFingerprint } from '../../test/config-fixture';
 import { randomUUID } from 'node:crypto';
 import { writeFile } from 'node:fs/promises';
 import { r3Describe, r3Fixture, commandIntent } from '../../test/r3-fixture';
-import { commandFingerprint, businessInput } from './board-command.types';
+import { businessInput } from './board-command.types';
 import { CommandReceiptsRepository } from './command-receipts.repository';
 import { CARD_DETAILS_SQL } from '../cards/cards.repository';
 
@@ -84,7 +85,7 @@ r3Describe(
           board.id,
           'card:create',
           input,
-          commandFingerprint('card:create', businessInput(input)),
+          fixtureFingerprint('card:create', businessInput(input)),
           board.id,
           true,
           { boardId: board.id, cardId: card.id },
@@ -130,7 +131,7 @@ r3Describe(
             board.id,
             'card:create',
             input,
-            commandFingerprint('card:create', businessInput(input)),
+            fixtureFingerprint('card:create', businessInput(input)),
             board.id,
             true,
             { boardId: board.id, cardId: card.id },

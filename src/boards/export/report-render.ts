@@ -1,3 +1,4 @@
+import { calendarAt } from '../../config/calendar';
 import type { BoardReport, ExportOptions, ReportCard } from './export.types';
 import { EXPORT_LIMITS } from './export.types';
 
@@ -5,8 +6,11 @@ export const reportLabels = {
   ru: {
     report: 'Полный отчёт ретроспективы',
     created: 'Доска создана',
-    captured: 'Снимок',
+    captured: 'Протокол сформирован',
     phase: 'Фаза: завершено',
+    participants: 'Участники',
+    noParticipants: 'нет сохранённых данных',
+    participantsMayBeIncomplete: 'Состав участников может быть неполным',
     card: 'Карточка',
     child: 'Дочерняя карточка',
     author: 'Автор',
@@ -29,8 +33,11 @@ export const reportLabels = {
   en: {
     report: 'Full retrospective report',
     created: 'Board created',
-    captured: 'Captured',
+    captured: 'Report generated',
     phase: 'Phase: closed',
+    participants: 'Participants',
+    noParticipants: 'no saved data',
+    participantsMayBeIncomplete: 'The participant list may be incomplete',
     card: 'Card',
     child: 'Child card',
     author: 'Author',
@@ -51,6 +58,27 @@ export const reportLabels = {
     },
   },
 };
+export function formatReportDate(value: string, timeZone = 'UTC'): string {
+  const instant = new Date(value);
+  const parts = new Intl.DateTimeFormat('en-GB', {
+    timeZone,
+    hour: '2-digit',
+    minute: '2-digit',
+    hourCycle: 'h23',
+  }).formatToParts(instant);
+  const get = (type: string) => parts.find((part) => part.type === type)!.value;
+  return `${calendarAt(timeZone, instant.getTime()).today} ${get('hour')}:${get('minute')} ${timeZone}`;
+}
+export function reportParticipantLine(
+  report: BoardReport,
+  locale: ExportOptions['locale'],
+) {
+  const labels = reportLabels[locale];
+  const names = report.participants
+    .map((name) => name.replace(/[\r\n]+/gu, ' '))
+    .join(', ');
+  return `${labels.participants}: ${names || labels.noParticipants}`;
+}
 function escaped(value: string) {
   // Escape Markdown syntax, not ordinary punctuation. Protect entity-looking
   // input too: a card containing "&copy;" must keep those literal characters.
@@ -96,15 +124,19 @@ function heading(value: string) {
 export function renderMarkdown(
   report: BoardReport,
   options: ExportOptions,
+  timeZone = 'UTC',
 ): Buffer {
   const labels = reportLabels[options.locale];
   const parts = [
     `# ${heading(report.title)}`,
     labels.report,
-    `${labels.created}: ${escaped(report.created)}`,
-    `${labels.captured}: ${escaped(report.captured)}`,
+    `${labels.created}: ${formatReportDate(report.created, timeZone)}`,
+    `${labels.captured}: ${formatReportDate(report.captured, timeZone)}`,
     labels.phase,
+    paragraph(reportParticipantLine(report, options.locale)),
   ];
+  if (report.participantsMayBeIncomplete)
+    parts.push(labels.participantsMayBeIncomplete);
   const card = (item: ReportCard, number: string, child = false) => {
     parts.push(
       `${child ? '####' : '###'} ${child ? labels.child : labels.card} ${number}`,

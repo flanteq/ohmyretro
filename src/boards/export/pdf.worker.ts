@@ -3,15 +3,20 @@ import { join } from 'node:path';
 import PDFDocument from 'pdfkit';
 import type { BoardReport, ExportOptions, ReportCard } from './export.types';
 import { EXPORT_LIMITS } from './export.types';
-import { reportLabels } from './report-render';
+import {
+  formatReportDate,
+  reportLabels,
+  reportParticipantLine,
+} from './report-render';
 
 // This entry point is compiled alongside the server. Production never executes TS
 // or browser HTML and never accepts font/file/URL paths from the report input.
 if (parentPort) {
   const port = parentPort;
-  const { report, options } = workerData as {
+  const { report, options, timeZone } = workerData as {
     report: BoardReport;
     options: ExportOptions;
+    timeZone: string;
   };
   let document: PDFKit.PDFDocument | undefined;
   try {
@@ -65,9 +70,12 @@ if (parentPort) {
     };
     text(report.title, true, 0, 20);
     text(labels.report, true, 0, 12);
-    text(`${labels.created}: ${report.created}`);
-    text(`${labels.captured}: ${report.captured}`);
+    text(`${labels.created}: ${formatReportDate(report.created, timeZone)}`);
+    text(`${labels.captured}: ${formatReportDate(report.captured, timeZone)}`);
     text(labels.phase);
+    text(reportParticipantLine(report, options.locale));
+    if (report.participantsMayBeIncomplete)
+      text(labels.participantsMayBeIncomplete);
     doc.moveDown();
     const card = (item: ReportCard, number: string, child = false) => {
       const indent = child ? 18 : 0;

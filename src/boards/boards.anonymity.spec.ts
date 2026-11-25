@@ -1,3 +1,5 @@
+import { testSettings } from '../../test/auth-fixture';
+import { fixtureFingerprint } from '../../test/config-fixture';
 import { randomUUID } from 'node:crypto';
 import { stub } from '../../test/test-types';
 import { BoardCoordinator } from './board-coordinator';
@@ -10,7 +12,7 @@ import {
 } from './board-projections';
 import { boardShape, boardCreate } from '../common/runtime-validation';
 import { BOARD_PROTOCOL } from './board-protocol';
-import { businessInput, commandFingerprint } from './board-command.types';
+import { businessInput } from './board-command.types';
 
 describe('R12 anonymous viewer boundary', () => {
   const author = randomUUID(),
@@ -203,22 +205,21 @@ describe('R12 anonymous viewer boundary', () => {
     };
     expect(() => boardCreate({ ...create, anonymous: true })).not.toThrow();
     expect(() => boardCreate(stub({ ...create, anonymous: 'true' }))).toThrow();
-    process.env.JWT_SECRET = 'r12-unit-only';
-    expect(commandFingerprint('create', businessInput(create))).toBe(
-      commandFingerprint(
+    expect(fixtureFingerprint('create', businessInput(create))).toBe(
+      fixtureFingerprint(
         'create',
         businessInput({ ...create, anonymous: undefined }),
       ),
     );
-    expect(commandFingerprint('create', create)).not.toBe(
-      commandFingerprint('create', { ...create, anonymous: false }),
+    expect(fixtureFingerprint('create', create)).not.toBe(
+      fixtureFingerprint('create', { ...create, anonymous: false }),
     );
   });
 });
 
 describe('R12 reliable lease ownership publication', () => {
   it('orders release A before acquire B in the same batch without sharing either private grant', async () => {
-    const coordinator = new BoardCoordinator(),
+    const coordinator = new BoardCoordinator(testSettings()),
       boardId = randomUUID(),
       cardId = randomUUID();
     const frames = new Map<string, { event: string; payload: unknown }[]>();
@@ -272,7 +273,7 @@ describe('R12 reliable lease ownership publication', () => {
   it.each([false, true])(
     'publishes atomic private lease state only when anonymous=%s',
     async (anonymous) => {
-      const coordinator = new BoardCoordinator(),
+      const coordinator = new BoardCoordinator(testSettings()),
         boardId = randomUUID(),
         cardId = randomUUID();
       const frames: {

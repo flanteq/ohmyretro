@@ -1,4 +1,5 @@
 import { boardTime } from './board-command';
+import { businessToday, displayTimeZone, calendarDay } from './display-time';
 import { DEV_ALLOW_PAST_ACTION_ITEM_DUE_DATES } from '../../../src/action-items/development-policy.ts';
 
 export const ACTION_ITEM_STATUSES = [
@@ -9,9 +10,9 @@ export const ACTION_ITEM_STATUSES = [
 ];
 export const actionItemActive = (item) =>
   ['open', 'in_progress'].includes(item.status);
-export const actionItemMatchesFilter = (item, filter, todayUtc) =>
+export const actionItemMatchesFilter = (item, filter, today) =>
   filter === 'overdue'
-    ? actionItemOverdue(item, todayUtc)
+    ? actionItemOverdue(item, today)
     : filter === 'unfinished'
       ? actionItemActive(item)
       : true;
@@ -29,27 +30,29 @@ export const actionItemRatio = (items) => {
   const { done, total } = actionItemCounts(items);
   return `${done}/${total}`;
 };
-export function actionItemToday(todayUtc, now = boardTime()) {
-  const observed = new Date(now).toISOString().slice(0, 10);
-  return validCalendarDate(todayUtc) && todayUtc > observed
-    ? todayUtc
-    : observed;
+export function actionItemToday(today, now) {
+  if (now !== undefined)
+    return calendarDay(now, displayTimeZone.value || 'UTC');
+  return (
+    businessToday.value ||
+    (validCalendarDate(today) ? today : calendarDay(boardTime(), 'UTC'))
+  );
 }
-export function actionItemDueDateError(form, initial, todayUtc) {
+export function actionItemDueDateError(form, initial, today) {
   if (DEV_ALLOW_PAST_ACTION_ITEM_DUE_DATES) return '';
   return form.dueDate &&
     form.dueDate !== initial?.dueDate &&
-    form.dueDate < todayUtc
+    form.dueDate < today
     ? 'dateInPast'
     : '';
 }
-export function actionItemDueDateMinimum(form, initial, todayUtc) {
+export function actionItemDueDateMinimum(form, initial, today) {
   if (DEV_ALLOW_PAST_ACTION_ITEM_DUE_DATES) return '2000-01-01';
   return form.dueDate &&
     form.dueDate === initial?.dueDate &&
-    form.dueDate < todayUtc
+    form.dueDate < today
     ? form.dueDate
-    : todayUtc;
+    : today;
 }
 // Presentation only: never project routing, authority, source text or draft data.
 export function actionItemRowProjection(summary, ...candidates) {
@@ -101,14 +104,15 @@ export function formatActionDate(value, locale) {
     timeZone: 'UTC',
   }).format(new Date(`${value}T00:00:00Z`));
 }
-export const actionItemOverdue = (item, now = boardTime()) =>
+export const actionItemOverdue = (item, now) =>
   Boolean(
     item.dueDate &&
     actionItemActive(item) &&
     item.dueDate <
-      (typeof now === 'string'
-        ? now
-        : new Date(now).toISOString().slice(0, 10)),
+      actionItemToday(
+        typeof now === 'string' ? now : '',
+        typeof now === 'number' ? now : undefined,
+      ),
   );
 export function actionItemForm(item) {
   return {
@@ -118,14 +122,14 @@ export function actionItemForm(item) {
     dueDate: item?.dueDate || '',
   };
 }
-export function actionItemFormError(form, { initial, todayUtc } = {}) {
+export function actionItemFormError(form, { initial, today } = {}) {
   if (!form.title.trim()) return 'titleRequired';
   if ([...form.title.trim()].length > 200) return 'titleLong';
   if ([...form.description].length > 8000) return 'descriptionLong';
   if (form.title.includes('\0') || form.description.includes('\0'))
     return 'invalidText';
   if (form.dueDate && !validCalendarDate(form.dueDate)) return 'invalidDate';
-  if (todayUtc) return actionItemDueDateError(form, initial, todayUtc);
+  if (today) return actionItemDueDateError(form, initial, today);
   return '';
 }
 export const actionItemPayload = (form) => ({

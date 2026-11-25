@@ -1,3 +1,5 @@
+import { AppConfigModule } from '../../src/config/app-config';
+import { testConfig } from '../../test/config-fixture';
 import { registeredToken } from '../../test/auth-fixture';
 import { AuthContextMiddleware } from '../auth/auth.middleware';
 import { SessionService } from '../auth/session.service';
@@ -31,8 +33,6 @@ r3Describe('R3 real subscription lifecycle and HTTP/WS', () => {
     board: FixtureBoard,
     clients: Socket[] = [];
   const bindings = new Map<Socket, string>();
-  const secret = 'r3-network-test-only';
-  let oldSecret: string | undefined;
   const token = registeredToken;
   const command = (
     socket: Socket,
@@ -104,8 +104,6 @@ r3Describe('R3 real subscription lifecycle and HTTP/WS', () => {
     return { socket, snapshot };
   }
   beforeAll(async () => {
-    oldSecret = process.env.JWT_SECRET;
-    process.env.JWT_SECRET = secret;
     f = await r3Fixture();
     @Global()
     @Module({
@@ -114,7 +112,7 @@ r3Describe('R3 real subscription lifecycle and HTTP/WS', () => {
     })
     class TestDb {}
     const module = await Test.createTestingModule({
-      imports: [TestDb, BoardsModule],
+      imports: [AppConfigModule.register(testConfig()), TestDb, BoardsModule],
     }).compile();
     app = module.createNestApplication({ logger: false });
     app.use(cookieParser());
@@ -153,8 +151,6 @@ r3Describe('R3 real subscription lifecycle and HTTP/WS', () => {
   afterAll(async () => {
     await app?.close();
     await f?.close();
-    if (oldSecret === undefined) delete process.env.JWT_SECRET;
-    else process.env.JWT_SECRET = oldSecret;
   });
   it('joins snapshot and detects stale progress before quiet same-binding sync', async () => {
     const { socket, snapshot } = await connect();

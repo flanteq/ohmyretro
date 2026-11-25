@@ -1,4 +1,5 @@
 import { validCalendarDate } from './action-items';
+import { formatInstant } from './display-time';
 
 export const emptyBoardSearch = () => ({
   q: '',
@@ -8,7 +9,7 @@ export const emptyBoardSearch = () => ({
   series: '',
   role: '',
 });
-// The UI treats one chosen day as an inclusive, open-ended UTC start.
+// One chosen calendar day is an inclusive start in the application's zone.
 export function normalizeBoardDateRange({ createdFrom = '', createdTo = '' }) {
   return !createdFrom && createdTo
     ? { createdFrom: createdTo, createdTo: '' }
@@ -37,25 +38,18 @@ export function myBoardsPath(pages, actionItems, filters, sort = 'newest') {
   return `/api/boards/my?${query}`;
 }
 export function formatCreatedDate(value, locale) {
-  return value
-    ? new Intl.DateTimeFormat(locale, {
-        dateStyle: 'medium',
-        timeZone: 'UTC',
-      }).format(new Date(value))
-    : '';
+  return formatInstant(value, locale, { dateStyle: 'medium' });
 }
 
 // Tile dates are compact; history and inherited items retain their medium format.
 export function formatBoardTileDate(value, locale) {
-  return value
-    ? new Intl.DateTimeFormat(
-        String(locale).startsWith('ru') ? 'ru-RU' : 'en-US',
-        {
-          day: '2-digit',
-          month: '2-digit',
-          year: 'numeric',
-          timeZone: 'UTC',
-        },
-      ).format(new Date(value))
-    : '';
+  return formatInstant(
+    value,
+    String(locale).startsWith('ru') ? 'ru-RU' : 'en-US',
+    {
+      day: '2-digit',
+      month: '2-digit',
+      year: 'numeric',
+    },
+  );
 }

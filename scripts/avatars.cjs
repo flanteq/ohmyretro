@@ -3,6 +3,11 @@ const { createHash } = require('node:crypto');
 const { lstat, realpath, readdir, access } = require('node:fs/promises');
 const { constants } = require('node:fs');
 const { resolve } = require('node:path');
+const {
+  loadConfig,
+  parseConfigArgs,
+  safeConfigError,
+} = require('./app-config.cjs');
 const { databaseConfig } = require('./pg-client.cjs');
 
 const hash = (value) => createHash('sha256').update(value).digest('hex');
@@ -22,9 +27,16 @@ const safeErrors = new Set([
 ]);
 
 function args(values) {
+  const { configPath, rest } = parseConfigArgs(values, true);
+  values = rest;
   const mode = values.shift() || 'inspect';
   if (!modes.has(mode)) throw new Error('AVATAR_ARGUMENT_INVALID');
-  const options = { mode, directory: resolve('static/avatars'), batch: 100 };
+  const options = {
+    mode,
+    configPath,
+    directory: resolve('static/avatars'),
+    batch: 100,
+  };
   const keys = new Map([
     ['--expect-target', 'target'],
     ['--expect-directory', 'expectedDirectory'],
@@ -62,6 +74,7 @@ function args(values) {
 }
 
 async function run(options) {
+  const snapshot = options.config || loadConfig(options.configPath);
   const directory = resolve(options.directory);
   const stat = await lstat(directory, { bigint: true });
   if (!stat.isDirectory() || stat.isSymbolicLink())
@@ -74,7 +87,7 @@ async function run(options) {
       inode: stat.ino.toString(),
     }),
   );
-  const config = databaseConfig(process.env.DATABASE_URL, {
+  const config = databaseConfig(snapshot.database, {
     connectionTimeoutMillis: 5000,
     statement_timeout: 10000,
     lock_timeout: 5000,
@@ -194,9 +207,11 @@ if (require.main === module) {
       if (!result.ok) process.exitCode = 1;
     })
     .catch((error) => {
-      const code = safeErrors.has(error?.message)
-        ? error.message
-        : 'AVATAR_MAINTENANCE_FAILED';
+      const code =
+        safeConfigError(error) ||
+        (safeErrors.has(error?.message)
+          ? error.message
+          : 'AVATAR_MAINTENANCE_FAILED');
       // Never print a connection string, an individual user ID or a driver error.
       process.stderr.write(JSON.stringify({ ok: false, code }) + '\n');
       process.exitCode = 1;

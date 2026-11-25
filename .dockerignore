@@ -6,6 +6,9 @@ dist
 npm-debug.log
 
 client-dist
+config
+config.yml
+config.local.yml
 test-results
 playwright-report
 static/fontawesome
@@ -24,4 +27,3 @@ AGENTS.md
 .github
 .work
 .env.*
-!.env.example

@@ -49,8 +49,11 @@ function canonical(value: unknown): unknown {
   }
   return value;
 }
-export function commandFingerprint(operation: string, business: unknown) {
-  const secret = process.env.JWT_SECRET;
+export function commandFingerprint(
+  operation: string,
+  business: unknown,
+  secret: string,
+) {
   if (!secret) throw new Error('AUTH_UNAUTHORIZED');
   return createHmac('sha256', secret)
     .update('ohmyretro-command-v1\0')

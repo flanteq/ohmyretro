@@ -43,6 +43,8 @@ export async function r3Fixture(
   cancellationClock = true,
   series = true,
   visibility = true,
+  utc = true,
+  settingsOptions: Parameters<typeof testSettings>[0] = {},
 ) {
   let target: URL;
   try {
@@ -87,7 +89,7 @@ export async function r3Fixture(
   await admin.query<Record<string, unknown>>(`CREATE SCHEMA "${schema}"`);
   const config = {
     connectionString: target.href,
-    options: `-c search_path=${schema},public`,
+    options: `-c search_path=${schema},public -c TimeZone=UTC`,
     connectionTimeoutMillis: 5000,
     statement_timeout: 15000,
     lock_timeout: 10000,
@@ -139,6 +141,14 @@ export async function r3Fixture(
         : []),
       ...(visibility ? ['015_board_visibility.sql'] : []),
       ...(visibility ? ['016_board_anonymity.sql'] : []),
+      ...(upgrade &&
+      unifiedParticipation &&
+      cancellationClock &&
+      series &&
+      visibility &&
+      utc
+        ? ['017_absolute_time_utc.sql']
+        : []),
     ])
       await pool.query(
         readFileSync(join(__dirname, '../migrations', name), 'utf8'),
@@ -152,15 +162,15 @@ export async function r3Fixture(
     await admin.end();
     throw error;
   }
-  const settings = testSettings();
+  const settings = testSettings(settingsOptions);
   const sessions = new SessionService(pool, settings);
-  const boards = new BoardsRepository(pool);
+  const boards = new BoardsRepository(pool, settings.config);
   const cardsRepo = new CardsRepository(pool);
   const cards = new CardsService(cardsRepo);
   const comments = new CommentsService(new CommentsRepository(pool));
-  const coordinator = new BoardCoordinator();
+  const coordinator = new BoardCoordinator(settings);
   const actionItems = new ActionItemsService(
-    new ActionItemsRepository(pool),
+    new ActionItemsRepository(pool, settings.config),
     boards,
     sessions,
   );

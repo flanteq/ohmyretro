@@ -13,14 +13,10 @@ r3Describe('Capacity admissions and empty timer transactions', () => {
   let owner: AuthUserExtended;
   let board: { id: string; columns: string[] };
   let initialNow: number;
-  let priorBoards: string | undefined;
-  let priorUsers: string | undefined;
   beforeEach(async () => {
-    priorBoards = process.env.MAX_CONCURRENT_BOARDS;
-    priorUsers = process.env.MAX_USERS_PER_BOARD;
-    process.env.MAX_CONCURRENT_BOARDS = '1';
-    process.env.MAX_USERS_PER_BOARD = '2';
-    f = await r3Fixture();
+    f = await r3Fixture(true, true, true, true, true, true, {
+      boards: { maxConcurrent: 1, maxConnectionsPerBoard: 2 },
+    });
     initialNow = Date.now();
     owner = await f.user();
     board = await f.board(owner);
@@ -28,10 +24,6 @@ r3Describe('Capacity admissions and empty timer transactions', () => {
   afterEach(async () => {
     jest.restoreAllMocks();
     await f?.close();
-    if (priorBoards === undefined) delete process.env.MAX_CONCURRENT_BOARDS;
-    else process.env.MAX_CONCURRENT_BOARDS = priorBoards;
-    if (priorUsers === undefined) delete process.env.MAX_USERS_PER_BOARD;
-    else process.env.MAX_USERS_PER_BOARD = priorUsers;
   });
   function candidate(actor = owner) {
     const native = new EventEmitter();

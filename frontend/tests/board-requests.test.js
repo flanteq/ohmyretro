@@ -1415,6 +1415,128 @@ it.each([true, false])(
     } else expect(f.board.activeEdit.value).toBeNull();
   },
 );
+describe('transient icebreaker renewal', () => {
+  const initial = ['icebreakers.original'];
+  const renewed = ['icebreakers.next', 'icebreakers.another'];
+  const setup = () => {
+    const f = mount({ snapshot: false });
+    sync(f, {
+      board: { ...state().board, phase: 'created' },
+      icebreakers: initial,
+    });
+    return f;
+  };
+  const replySuccess = (call) =>
+    call.reply({
+      ok: true,
+      commandId: call.data.commandId,
+      joinRequestId: call.data.joinRequestId,
+    });
+
+  it('accepts the correlated transient ACK after applying the renewal event without a false error', async () => {
+    const f = setup();
+    const pending = f.board.command('icebreaker:renew');
+    const call = commands(f)[0];
+    batch(f, [{ event: 'event:icebreakers:renew', payload: renewed }]);
+    replySuccess(call);
+    expect(await pending).toMatchObject({
+      ok: true,
+      status: 'applied',
+      commandId: call.data.commandId,
+      joinRequestId: call.data.joinRequestId,
+    });
+    expect(f.board.state.icebreakers).toEqual(renewed);
+    expect(f.board.busy.value).toBe(false);
+    expect(f.board.ready.value).toBe(true);
+    expect(harness.report).not.toHaveBeenCalled();
+    expect(
+      f.socket.calls.filter((call) => call.event === 'board:sync'),
+    ).toHaveLength(0);
+    expect(commands(f)).toHaveLength(1);
+  });
+
+  it.each(['uncorrelated success', 'unknown ACK', 'lost ACK'])(
+    'keeps %s unknown and resnapshots without automatically regenerating again',
+    async (mode) => {
+      const f = setup();
+      const pending = f.board.command('icebreaker:renew');
+      const call = commands(f)[0];
+      batch(f, [{ event: 'event:icebreakers:renew', payload: renewed }]);
+      if (mode === 'uncorrelated success') call.reply({ ok: true });
+      else if (mode === 'unknown ACK')
+        call.reply({
+          ok: false,
+          status: 'unknown',
+          code: 'COMMIT_UNKNOWN',
+          retryable: true,
+          commandId: call.data.commandId,
+          joinRequestId: call.data.joinRequestId,
+        });
+      else vi.advanceTimersByTime(10000);
+      expect(await pending).toMatchObject({
+        ok: false,
+        status: 'unknown',
+        code: 'COMMIT_UNKNOWN',
+        commandId: call.data.commandId,
+      });
+      expect(harness.report).toHaveBeenCalledTimes(1);
+      expect(harness.report).toHaveBeenCalledWith(
+        expect.objectContaining({ code: 'COMMIT_UNKNOWN' }),
+      );
+      expect(f.board.state.icebreakers).toEqual(renewed);
+      expect(
+        f.socket.calls.filter((call) => call.event === 'board:sync'),
+      ).toHaveLength(1);
+      sync(f, {
+        board: { ...state().board, phase: 'created' },
+        icebreakers: renewed,
+      });
+      await flush();
+      expect(f.board.state.icebreakers).toEqual(renewed);
+      expect(f.board.busy.value).toBe(false);
+      expect(f.board.ready.value).toBe(true);
+      expect(commands(f)).toHaveLength(1);
+    },
+  );
+
+  it('ignores an old binding renewal ACK without settling a new renewal or replaying the old one', async () => {
+    const f = setup();
+    const first = f.board.command('icebreaker:renew');
+    const old = commands(f)[0];
+    vi.advanceTimersByTime(5000);
+    const probe = f.socket.calls
+      .filter((call) => call.event === 'board:progress')
+      .at(-1);
+    probe.reply({
+      ok: false,
+      ...f.cursor,
+      requestId: probe.data.requestId,
+      code: 'BOARD_NOT_JOINED',
+    });
+    expect((await first).ok).toBe(false);
+    sync(f, {
+      board: { ...state().board, phase: 'created' },
+      icebreakers: initial,
+    });
+    expect(commands(f)).toHaveLength(1);
+    const pending = f.board.command('icebreaker:renew');
+    const current = commands(f)[1];
+    expect(current.data.joinRequestId).not.toBe(old.data.joinRequestId);
+    expect(current.data.commandId).not.toBe(old.data.commandId);
+    const reports = harness.report.mock.calls.length;
+    replySuccess(old);
+    expect(f.board.busy.value).toBe(true);
+    expect(f.board.state.icebreakers).toEqual(initial);
+    expect(harness.report).toHaveBeenCalledTimes(reports);
+    batch(f, [{ event: 'event:icebreakers:renew', payload: renewed }]);
+    replySuccess(current);
+    expect((await pending).ok).toBe(true);
+    expect(f.board.state.icebreakers).toEqual(renewed);
+    expect(f.board.busy.value).toBe(false);
+    expect(commands(f)).toHaveLength(2);
+  });
+});
+
 it('does not replay START on a new connection and ignores its late old ACK', async () => {
   const f = mount();
   const start = f.board.beginEdit({ id: 'one', text: 'Original' });
@@ -1535,6 +1657,24 @@ it.each(['AUTH_UNAUTHORIZED', 'SESSION_CHANGED'])(
     else expect(harness.refresh).toHaveBeenCalledTimes(1);
   },
 );
+
+it('reuses bootstrap config on first connect and refreshes it once on transport reconnect', () => {
+  const f = mount();
+  expect(harness.refresh).not.toHaveBeenCalled();
+  f.socket.server('disconnect');
+  f.socket.server('connect');
+  expect(harness.refresh).toHaveBeenCalledTimes(1);
+  expect(harness.refresh).toHaveBeenCalledWith(
+    expect.objectContaining({
+      actorId: 'me',
+      sessionId: 'session-one',
+      generation: 0,
+    }),
+  );
+  sync(f);
+  expect(harness.refresh).toHaveBeenCalledTimes(1);
+  expect(commands(f)).toHaveLength(0);
+});
 
 const presentationSession = '11111111-1111-4111-8111-111111111111';
 const visibilityFlags = (patch = {}) => ({

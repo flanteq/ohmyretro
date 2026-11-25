@@ -116,7 +116,13 @@ async function fixture(page, options = {}) {
         board: { id: parentId, name: 'Latest meeting' },
         needsAccess: false,
       };
-    else if (path === '/api/ui') body = { providers: {}, policies: {} };
+    else if (path === '/api/ui')
+      body = {
+        providers: {},
+        policies: {},
+        displayTimeZone: 'UTC',
+        serverTime: Date.parse('2026-11-19T12:00:00Z'),
+      };
     else if (path === '/api/boards/my') {
       const q = url.searchParams.get('q');
       body = {
@@ -380,6 +386,8 @@ async function fixture(page, options = {}) {
       inheritedPage = Number(url.searchParams.get('page') || 1);
       body = {
         series,
+        today: '2026-11-19',
+        timeZone: 'UTC',
         todayUtc: '2026-11-19',
         items:
           sourceReadable &&
@@ -415,6 +423,8 @@ async function fixture(page, options = {}) {
                 },
               ]
             : [],
+        today: '2026-11-19',
+        timeZone: 'UTC',
         todayUtc: '2026-11-19',
       };
     else if (
@@ -430,6 +440,8 @@ async function fixture(page, options = {}) {
           title: 'Current obligation',
           sourceCard: null,
         },
+        today: '2026-11-19',
+        timeZone: 'UTC',
         todayUtc: '2026-11-19',
       };
     else if (path.startsWith(`/api/boards/${sourceId}/action-items`)) {
@@ -485,12 +497,16 @@ async function fixture(page, options = {}) {
         } else
           body = {
             actionItem: { ...item, sourceCard: null },
+            today: '2026-11-19',
+            timeZone: 'UTC',
             todayUtc: '2026-11-19',
           };
       } else
         body = {
           board: originalBoard,
           items: sourceExists ? [item] : [],
+          today: '2026-11-19',
+          timeZone: 'UTC',
           todayUtc: '2026-11-19',
         };
     } else if (path.endsWith('/export/status'))
@@ -518,6 +534,8 @@ async function fixture(page, options = {}) {
               phase: 'closed',
             },
             items: [other],
+            today: '2026-11-19',
+            timeZone: 'UTC',
             todayUtc: '2026-11-19',
           };
     } else
@@ -568,6 +586,8 @@ async function fixture(page, options = {}) {
             description: 'Second current detail',
             sourceCard: null,
           },
+          today: '2026-11-19',
+          timeZone: 'UTC',
           todayUtc: '2026-11-19',
         };
       if (path === `/api/boards/${sourceId}/action-items/${secondItemId}`)
@@ -579,6 +599,8 @@ async function fixture(page, options = {}) {
             description: 'Second past detail',
             sourceCard: null,
           },
+          today: '2026-11-19',
+          timeZone: 'UTC',
           todayUtc: '2026-11-19',
         };
     }
@@ -2364,7 +2386,10 @@ test('grouped date range applies one calendar atomically and resynchronizes chip
     .locator('.myboards-filter-chips')
     .getByRole('button', { name: 'Сбросить фильтры', exact: true })
     .click();
-  await expect(createdDateTrigger(page)).toHaveText('Дата: Все даты');
+  await expect(createdDateTrigger(page)).toHaveText('Дата (UTC): Все даты');
+  await expect(createdDateTrigger(page)).toHaveAccessibleName(
+    'Дата создания (UTC): Все даты',
+  );
   await expect
     .poll(query)
     .toEqual({ view: 'all', page: '1', actionItems: 'all' });
@@ -2769,7 +2794,12 @@ for (const width of [320, 1440])
         }),
       ).toContainText(language === 'ru' ? 'Роль: Любая' : 'Role: Any');
       await expect(createdDateTrigger(page)).toHaveText(
-        language === 'ru' ? 'Дата: Все даты' : 'Created: All dates',
+        language === 'ru' ? 'Дата (UTC): Все даты' : 'Created (UTC): All dates',
+      );
+      await expect(createdDateTrigger(page)).toHaveAccessibleName(
+        language === 'ru'
+          ? 'Дата создания (UTC): Все даты'
+          : 'Created date (UTC): All dates',
       );
       const phase = page.getByRole('button', {
         name: language === 'ru' ? 'Фаза: Любая' : 'Phase: Any',

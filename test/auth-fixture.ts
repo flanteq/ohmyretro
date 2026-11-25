@@ -1,3 +1,4 @@
+import { testConfig, fixtureFingerprint } from './config-fixture';
 import { UnauthorizedException } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import type { Pool } from 'pg';
@@ -6,9 +7,8 @@ import { SessionService, SessionHandle } from '../src/auth/session.service';
 import { SecuritySettings } from '../src/auth/security.settings';
 import { RateLimiter } from '../src/auth/rate-limiter';
 import { stub } from './test-types';
-export function testSettings() {
-  if (!process.env.JWT_SECRET) process.env.JWT_SECRET = 'isolated-test-only';
-  return new SecuritySettings();
+export function testSettings(options: Parameters<typeof testConfig>[0] = {}) {
+  return new SecuritySettings(testConfig(options));
 }
 export function unitHandle(sub = 'unit'): SessionHandle {
   return {
@@ -23,6 +23,7 @@ export function unitHandle(sub = 'unit'): SessionHandle {
 }
 export function unitSessions(): SessionService {
   return stub<SessionService>({
+    fingerprint: fixtureFingerprint,
     setTerminal: jest.fn(),
     current: (h: SessionHandle | undefined) => {
       if (!h || h.revoked || h.expiresAt <= Date.now())
