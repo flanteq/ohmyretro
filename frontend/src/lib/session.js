@@ -6,7 +6,16 @@ import {
   prepareDisplayTime,
   commitDisplayTime,
   refreshBusinessDay,
+  refreshDeviceTimeZone,
+  clientTimeZoneHeaders,
 } from './display-time';
+import {
+  preferences,
+  preparePreferences,
+  commitPreferences,
+  resetPreferences,
+  showCachedPalette,
+} from './preferences';
 
 export const session = reactive({
   user: null,
@@ -57,6 +66,7 @@ function navigateSession(returnTo) {
   session.suspended = true;
   session.generation++;
   loadSequence++;
+  resetPreferences();
   const redirect = safeRedirect(
     returnTo ??
       (window.location.pathname === '/'
@@ -74,6 +84,7 @@ export function endSession(event = {}, captured = captureSession()) {
 }
 export function refreshSession(captured = captureSession()) {
   if (!isSessionCurrent(captured)) return;
+  refreshDeviceTimeZone();
   refreshBusinessDay();
   if (!refreshing)
     refreshing = loadSession(true)
@@ -102,12 +113,13 @@ export function logout() {
   return loggingOut;
 }
 export async function loadSession(force = false, acceptLogin = false) {
+  refreshDeviceTimeZone();
   if (force) pending = null;
   if (!pending) {
     const sequence = ++loadSequence;
     const generation = session.generation;
     const request = Promise.all([api('/api/auth/me'), api('/api/ui')])
-      .then(([auth, config]) => {
+      .then(async ([auth, config]) => {
         if (sequence !== loadSequence)
           return pending === request ? undefined : pending;
         if (generation !== session.generation) return;
@@ -125,6 +137,33 @@ export async function loadSession(force = false, acceptLogin = false) {
           return;
         }
         const displayTime = prepareDisplayTime(config);
+        let loadedPreferences = null;
+        if (auth.user) {
+          if (!session.ready) showCachedPalette(auth.user.sub);
+          loadedPreferences = preparePreferences(
+            await api('/api/preferences', {
+              expectedSessionId: auth.sessionId,
+              isCurrent: () =>
+                sequence === loadSequence &&
+                generation === session.generation &&
+                !session.suspended,
+              headers: clientTimeZoneHeaders(),
+              cache: 'no-store',
+            }),
+          );
+          if (sequence !== loadSequence)
+            return pending === request ? undefined : pending;
+          if (generation !== session.generation) return;
+        }
+        if (
+          loadedPreferences &&
+          preferences.actorId === auth.user.sub &&
+          preferences.value &&
+          BigInt(preferences.value.revision) >
+            BigInt(loadedPreferences.revision)
+        )
+          loadedPreferences = preferences.value;
+        displayTime.timeZonePreference = loadedPreferences?.timeZone ?? null;
         session.user = auth.user ? { ...auth.user, id: auth.user.sub } : null;
         if (session.ready && session.sessionId !== (auth.sessionId || null)) {
           session.generation++;
@@ -133,15 +172,42 @@ export async function loadSession(force = false, acceptLogin = false) {
         session.sessionId = auth.sessionId || null;
         session.config = config;
         commitDisplayTime(displayTime);
+        if (auth.user) commitPreferences(auth.user.sub, loadedPreferences);
+        else resetPreferences();
         session.ready = true;
       })
       .catch((error) => {
-        if (sequence === loadSequence) pending = null;
+        if (sequence !== loadSequence)
+          return pending === request ? undefined : pending;
+        if (generation !== session.generation) return;
+        pending = null;
         throw error;
       });
     pending = request;
   }
   return pending;
+}
+export async function savePreferences(expectedRevision, patch) {
+  const captured = captureSession();
+  const value = await api('/api/preferences', {
+    method: 'PATCH',
+    body: { expectedRevision, patch },
+    headers: clientTimeZoneHeaders(),
+    cache: 'no-store',
+  });
+  if (!isSessionCurrent(captured)) return;
+  const result = commitPreferences(captured.actorId, value);
+  hint(captured.sessionId);
+  return result;
+}
+export async function reloadPreferences() {
+  const captured = captureSession();
+  const value = await api('/api/preferences', {
+    headers: clientTimeZoneHeaders(),
+    cache: 'no-store',
+  });
+  if (!isSessionCurrent(captured)) return;
+  return commitPreferences(captured.actorId, value);
 }
 setApiSessionHooks({
   capture: captureSession,
@@ -157,6 +223,12 @@ if (typeof window !== 'undefined') {
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState !== 'hidden') refreshSession();
   });
+  // Device-zone discovery is local. Network refresh still uses the existing
+  // foreground/session lifecycle, with no background HTTP polling.
+  window.setInterval?.(() => {
+    if (document.visibilityState !== 'hidden' && !session.suspended)
+      refreshDeviceTimeZone();
+  }, 60000);
 }
 export function notify(message, error = false) {
   const id = Date.now() + Math.random();

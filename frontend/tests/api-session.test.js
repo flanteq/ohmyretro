@@ -14,6 +14,87 @@ const response = (status, payload) => ({
 });
 
 describe('binary HTTP session boundary', () => {
+  it.each([401, 409])(
+    'drops an obsolete bootstrap %s before auth hooks while the published generation is unchanged',
+    async (status) => {
+      let finish,
+        current = true;
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(
+          () =>
+            new Promise((resolve) => {
+              finish = resolve;
+            }),
+        ),
+      );
+      const pending = api('/api/preferences', {
+        expectedSessionId: 'staged-a',
+        isCurrent: () => current,
+      });
+      expect(fetch.mock.calls[0][1]).not.toHaveProperty('isCurrent');
+      current = false;
+      finish(
+        response(status, {
+          code: status === 401 ? 'AUTH_UNAUTHORIZED' : 'SESSION_CHANGED',
+        }),
+      );
+      await expect(pending).rejects.toMatchObject({ cancelled: true });
+      expect(hooks.unauthorized).not.toHaveBeenCalled();
+      expect(hooks.changed).not.toHaveBeenCalled();
+    },
+  );
+  it.each([401, 409])(
+    'retains auth hooks for a current staged bootstrap %s',
+    async (status) => {
+      vi.stubGlobal(
+        'fetch',
+        vi
+          .fn()
+          .mockResolvedValue(
+            response(status, {
+              code: status === 401 ? 'AUTH_UNAUTHORIZED' : 'SESSION_CHANGED',
+            }),
+          ),
+      );
+      await expect(
+        api('/api/preferences', {
+          expectedSessionId: 'staged-a',
+          isCurrent: () => true,
+        }),
+      ).rejects.toMatchObject({ status });
+      expect(hooks.unauthorized).toHaveBeenCalledTimes(status === 401 ? 1 : 0);
+      expect(hooks.changed).toHaveBeenCalledTimes(status === 409 ? 1 : 0);
+    },
+  );
+  it('fences staged preference bootstrap with the checked me sid without exposing an internal fetch option', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(response(200, {})));
+    await api('/api/preferences', { expectedSessionId: 'checked-me-sid' });
+    expect(fetch.mock.calls[0][1].headers['X-Session-Id']).toBe(
+      'checked-me-sid',
+    );
+    expect(fetch.mock.calls[0][1]).not.toHaveProperty('expectedSessionId');
+  });
+  it('sends device time zone only for preferences, MyBoards and export requests', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(response(200, {})));
+    for (const url of [
+      '/api/preferences',
+      '/api/boards/my?page=1',
+      '/api/boards/board/export/status',
+      '/api/boards/board/snapshot',
+      '/api/action-items/my',
+    ])
+      await api(url);
+    const headers = fetch.mock.calls.map(
+      ([, options]) => options.headers['X-Client-Time-Zone'],
+    );
+    expect(
+      headers
+        .slice(0, 3)
+        .every((value) => typeof value === 'string' && value.length <= 100),
+    ).toBe(true);
+    expect(headers.slice(3)).toEqual([undefined, undefined]);
+  });
   const path = '/api/boards/board/export';
   const options = () => ({
     method: 'POST',

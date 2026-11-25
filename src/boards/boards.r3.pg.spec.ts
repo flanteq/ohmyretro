@@ -1,6 +1,6 @@
 import { testConfig, databaseFromUrl } from '../../test/config-fixture';
 import { fixtureFingerprint } from '../../test/config-fixture';
-import { Pool } from 'pg';
+import { Pool, type PoolClient } from 'pg';
 import * as fs from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
@@ -832,7 +832,13 @@ r3Describe('R3 durable commands, repair and activity on PostgreSQL', () => {
       ).rows[0].last_activity_at,
     ).toEqual(before);
   });
-  it('upgrades a populated tracked 001–015 installation through 017 preserving UTC instants, authorship, immutable defaults, fresh schema and repeat ledger', async () => {
+  it('upgrades a populated tracked 001–015 installation through 019 preserving UTC instants, authorship, immutable defaults, sparse preferences, fresh schema and repeat ledger', async () => {
+    let preferencesSchema:
+      | {
+          columns: Record<string, unknown>[];
+          constraints: Record<string, unknown>[];
+        }
+      | undefined;
     for (const fresh of [false, true]) {
       const name = `retro_r3_test_upgrade_${randomUUID().replaceAll('-', '')}`;
       const url = new URL(process.env.R3_TEST_DATABASE_URL!);
@@ -956,6 +962,75 @@ r3Describe('R3 durable commands, repair and activity on PostgreSQL', () => {
           for (const table of tables) expect(after[table]).toEqual([]);
         }
         expect(await authorRows()).toEqual(authorsBefore);
+        const preferenceRows = async (client: Pool | PoolClient = db) =>
+          (
+            await client.query<{
+              user_id: string;
+              palette: string;
+              display_time_zone: string | null;
+              revision: string;
+            }>(
+              'SELECT user_id,palette,display_time_zone,revision::text FROM user_preferences ORDER BY user_id',
+            )
+          ).rows;
+        // 018 is additive and sparse: neither an existing user nor a fresh
+        // database gets a preference row until an explicit preference write.
+        expect(await preferenceRows()).toEqual([]);
+        const currentPreferencesSchema = {
+          columns: (
+            await db.query<Record<string, unknown>>(
+              "SELECT column_name,data_type,is_nullable,column_default FROM information_schema.columns WHERE table_schema='public' AND table_name='user_preferences' ORDER BY ordinal_position",
+            )
+          ).rows,
+          constraints: (
+            await db.query<Record<string, unknown>>(
+              "SELECT pg_get_constraintdef(oid) AS definition FROM pg_constraint WHERE conrelid='public.user_preferences'::regclass ORDER BY conname",
+            )
+          ).rows,
+        };
+        expect(
+          currentPreferencesSchema.columns.map((column) => column.column_name),
+        ).toEqual(['user_id', 'palette', 'display_time_zone', 'revision']);
+        if (preferencesSchema)
+          expect(currentPreferencesSchema).toEqual(preferencesSchema);
+        else preferencesSchema = currentPreferencesSchema;
+        const preferenceClient = await db.connect();
+        await preferenceClient.query('BEGIN');
+        try {
+          const preferenceUser = randomUUID();
+          await preferenceClient.query(
+            "INSERT INTO users(id,name,type) VALUES($1,'isolated preference defaults','guest')",
+            [preferenceUser],
+          );
+          await preferenceClient.query(
+            'INSERT INTO user_preferences(user_id) VALUES($1)',
+            [preferenceUser],
+          );
+          expect(await preferenceRows(preferenceClient)).toEqual([
+            {
+              user_id: preferenceUser,
+              palette: 'default',
+              display_time_zone: 'auto',
+              revision: '0',
+            },
+          ]);
+          await preferenceClient.query(
+            'UPDATE user_preferences SET display_time_zone=NULL WHERE user_id=$1',
+            [preferenceUser],
+          );
+          expect(await preferenceRows(preferenceClient)).toEqual([
+            {
+              user_id: preferenceUser,
+              palette: 'default',
+              display_time_zone: null,
+              revision: '0',
+            },
+          ]);
+        } finally {
+          await preferenceClient.query('ROLLBACK');
+          preferenceClient.release();
+        }
+        expect(await preferenceRows()).toEqual([]);
         const ordinary = (
           await db.query<{ id: string; anonymous: boolean }>(
             "INSERT INTO boards(name) VALUES('default after 016') RETURNING id,anonymous",
@@ -984,15 +1059,15 @@ r3Describe('R3 durable commands, repair and activity on PostgreSQL', () => {
               'SELECT count(*)::int AS n FROM schema_migrations',
             )
           ).rows[0].n,
-        ).toBe(17);
+        ).toBe(19);
         const ledger = (
           await db.query<Record<string, unknown>>(
             'SELECT * FROM schema_migrations ORDER BY version',
           )
         ).rows;
         expect(ledger.at(-1)).toMatchObject({
-          version: 17,
-          name: '017_absolute_time_utc.sql',
+          version: 19,
+          name: '019_add_palette_presets.sql',
           kind: 'applied',
         });
         await runMigrations({
@@ -1005,6 +1080,7 @@ r3Describe('R3 durable commands, repair and activity on PostgreSQL', () => {
             )
           ).rows,
         ).toEqual(ledger);
+        expect(await preferenceRows()).toEqual([]);
         expect(await authorRows()).toEqual(authorsBefore);
         expect(
           (
@@ -1029,6 +1105,115 @@ r3Describe('R3 durable commands, repair and activity on PostgreSQL', () => {
         );
         await fs.rm(directory, { recursive: true, force: true });
       }
+    }
+  }, 30000);
+  it('upgrades populated 018 preferences through 019 without changing old values or revisions and repeats without writes', async () => {
+    const name = `retro_r3_test_palette_upgrade_${randomUUID().replaceAll('-', '')}`;
+    const url = new URL(process.env.R3_TEST_DATABASE_URL!);
+    url.pathname = `/${name}`;
+    await f.pool.query<Record<string, unknown>>(`CREATE DATABASE ${name}`);
+    const db = new Pool({ connectionString: url.href, max: 2 });
+    const directory = await fs.mkdtemp(
+      path.join(os.tmpdir(), 'r3-palette-upgrade-'),
+    );
+    try {
+      const migrations = path.join(__dirname, '../../migrations');
+      for (const file of (await fs.readdir(migrations)).filter(
+        (file) =>
+          /^\d{3}_.*\.sql$/.test(file) && Number(file.slice(0, 3)) <= 18,
+      ))
+        await fs.copyFile(
+          path.join(migrations, file),
+          path.join(directory, file),
+        );
+      const config = testConfig({ database: databaseFromUrl(url.href) });
+      await runMigrations({ config, directory });
+      const originalIds: string[] = [];
+      const oldPresets = ['default', 'porcelain', 'saffron', 'rosewood'];
+      const zones = ['auto', null, 'Europe/Berlin', 'UTC'];
+      for (const [index, palette] of oldPresets.entries()) {
+        const userId = randomUUID();
+        originalIds.push(userId);
+        await db.query(
+          "INSERT INTO users(id,name,type) VALUES($1,$2,'guest')",
+          [userId, `existing ${palette}`],
+        );
+        await db.query(
+          'INSERT INTO user_preferences(user_id,palette,display_time_zone,revision) VALUES($1,$2,$3,$4)',
+          [userId, palette, zones[index], 10 + index],
+        );
+      }
+      const rows = async () =>
+        (
+          await db.query<Record<string, unknown>>(
+            'SELECT user_id,palette,display_time_zone,revision::text FROM user_preferences ORDER BY user_id',
+          )
+        ).rows;
+      const ledger = async () =>
+        (
+          await db.query<Record<string, unknown>>(
+            'SELECT * FROM schema_migrations ORDER BY version',
+          )
+        ).rows;
+      const before = await rows();
+      const ledger18 = await ledger();
+      expect(ledger18).toHaveLength(18);
+      expect(ledger18.at(-1)).toMatchObject({
+        version: 18,
+        name: '018_user_preferences.sql',
+        kind: 'applied',
+        checksum:
+          '901d268f938c15f896550812e4ec80fcc65df66551120778b0d6e1598a39836b',
+      });
+      await expect(
+        db.query('UPDATE user_preferences SET palette=$2 WHERE user_id=$1', [
+          originalIds[0],
+          'sage',
+        ]),
+      ).rejects.toThrow('user_preferences_palette_check');
+      expect(await rows()).toEqual(before);
+      await runMigrations({ config });
+      expect(await rows()).toEqual(before);
+      const ledger19 = await ledger();
+      expect(ledger19).toHaveLength(19);
+      expect(ledger19.slice(0, 18)).toEqual(ledger18);
+      expect(ledger19.at(-1)).toMatchObject({
+        version: 19,
+        name: '019_add_palette_presets.sql',
+        kind: 'applied',
+      });
+      for (const palette of ['sage', 'lavender']) {
+        const userId = randomUUID();
+        await db.query(
+          "INSERT INTO users(id,name,type) VALUES($1,$2,'guest')",
+          [userId, `new ${palette}`],
+        );
+        await db.query(
+          'INSERT INTO user_preferences(user_id,palette) VALUES($1,$2)',
+          [userId, palette],
+        );
+      }
+      const allSix = await rows();
+      expect(allSix).toHaveLength(6);
+      expect(
+        allSix.filter((row) => originalIds.includes(row.user_id as string)),
+      ).toEqual(before);
+      await expect(
+        db.query('UPDATE user_preferences SET palette=$2 WHERE user_id=$1', [
+          originalIds[0],
+          'graphite',
+        ]),
+      ).rejects.toThrow('user_preferences_palette_check');
+      expect(await rows()).toEqual(allSix);
+      await runMigrations({ config });
+      expect(await rows()).toEqual(allSix);
+      expect(await ledger()).toEqual(ledger19);
+    } finally {
+      await db.end();
+      await f.pool.query<Record<string, unknown>>(
+        `DROP DATABASE ${name} WITH (FORCE)`,
+      );
+      await fs.rm(directory, { recursive: true, force: true });
     }
   }, 30000);
 });

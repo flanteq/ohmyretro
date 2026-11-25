@@ -8,6 +8,7 @@ import {
   boardCommandFailure,
 } from './board-command';
 import { requestError, requestErrorCode } from './request-error';
+import { clientTimeZoneHeaders } from './display-time';
 
 let sessionHooks;
 export function setApiSessionHooks(hooks) {
@@ -28,14 +29,20 @@ function observeTime(response, payload) {
   if (Number.isSafeInteger(payload?.serverTime))
     observeBoardServerTime(payload.serverTime);
 }
-function assertCurrent({ protectedRequest, captured }) {
+function assertCurrent({ protectedRequest, captured, requestIsCurrent }) {
+  if (requestIsCurrent && !requestIsCurrent()) throw cancelledRequest();
   if (protectedRequest && captured && !sessionHooks?.isCurrent(captured))
     throw cancelledRequest();
 }
-async function fetchResponse(path, { body, ...options } = {}) {
+async function fetchResponse(
+  path,
+  { body, expectedSessionId, isCurrent: requestIsCurrent, ...options } = {},
+) {
   const protectedRequest = protectedPath(path);
   const captured = sessionHooks?.capture();
+  const context = { protectedRequest, captured, requestIsCurrent };
   if (protectedRequest && captured?.suspended) throw cancelledRequest();
+  assertCurrent(context);
   let response;
   try {
     response = await fetch(path, {
@@ -45,8 +52,13 @@ async function fetchResponse(path, { body, ...options } = {}) {
         ? { body: body instanceof FormData ? body : JSON.stringify(body) }
         : {}),
       headers: {
-        ...(protectedRequest && captured?.sessionId
-          ? { 'X-Session-Id': captured.sessionId }
+        ...(/^\/api\/(?:preferences(?:[/?]|$)|boards\/my(?:[/?]|$)|boards\/[^/]+\/export(?:[/?]|$))/.test(
+          path,
+        )
+          ? clientTimeZoneHeaders()
+          : {}),
+        ...(protectedRequest && (expectedSessionId || captured?.sessionId)
+          ? { 'X-Session-Id': expectedSessionId || captured.sessionId }
           : {}),
         ...(body !== undefined && !(body instanceof FormData)
           ? { 'Content-Type': 'application/json' }
@@ -55,11 +67,10 @@ async function fetchResponse(path, { body, ...options } = {}) {
       },
     });
   } catch {
-    if (protectedRequest && captured && !sessionHooks?.isCurrent(captured))
-      throw cancelledRequest();
+    assertCurrent(context);
     throw new Error('NETWORK_ERROR');
   }
-  return { response, protectedRequest, captured };
+  return { response, ...context };
 }
 function finishResponse(context, payload) {
   const { response, protectedRequest, captured } = context;

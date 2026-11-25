@@ -4,6 +4,7 @@ import { boardCreate, page } from '../common/runtime-validation';
 import { projectBoard, pick } from './board-projections';
 import { VISIBILITY_FIELDS } from './board-visibility';
 import { SessionService } from '../auth/session.service';
+import { PreferencesService } from '../auth/preferences.service';
 import type { BoardRow, CommandReceipt } from './boards.types';
 import type { BoardRole } from './boards.policy';
 import { CommandInput, validateCommand } from './board-command.types';
@@ -51,6 +52,7 @@ export class BoardsService {
     private sessions: SessionService,
     private coordinator: BoardCoordinator = new BoardCoordinator(),
     @Optional() private readonly actionItems?: ActionItemsService,
+    @Optional() private readonly preferences?: PreferencesService,
   ) {}
 
   async createBoard(
@@ -234,9 +236,13 @@ export class BoardsService {
     client?: PoolClient,
     actionItemsFilter = 'all',
     query: MyBoardsQuery = {},
+    deviceTimeZone?: string,
   ) {
     const ownerRequested = page(ownerPage, 'ownerPage');
     const participantRequested = page(participantPage, 'participantPage');
+    const preferences = this.preferences
+      ? await this.preferences.resolve(client!, user, deviceTimeZone)
+      : { effectiveTimeZone: this.boardsRepo.timeZone, revision: '0' };
     if (this.actionItems || Object.keys(query).length) {
       if (!['all', 'any', 'open'].includes(actionItemsFilter))
         throw new Error('VALIDATION_ERROR');
@@ -248,8 +254,11 @@ export class BoardsService {
         actionItemsFilter,
         client!,
         query,
+        preferences.effectiveTimeZone,
       );
       return {
+        effectiveTimeZone: preferences.effectiveTimeZone,
+        preferencesRevision: preferences.revision,
         seriesOptions: rows[0]?.series_options ?? [],
         columns: rows.map((row) => ({
           ...BOARDS_COLUMNS_CONFIG[row.group_role],
@@ -288,6 +297,8 @@ export class BoardsService {
     ]);
 
     return {
+      effectiveTimeZone: preferences.effectiveTimeZone,
+      preferencesRevision: preferences.revision,
       seriesOptions: [],
       columns: [
         {

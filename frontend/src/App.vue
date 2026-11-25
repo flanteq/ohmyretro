@@ -9,15 +9,24 @@ import Icon from './components/Icon.vue';
 import Avatar from './components/Avatar.vue';
 import ConfirmationDialog from './components/ConfirmationDialog.vue';
 import { dismissConfirmation } from './lib/confirmation';
+import { preferences } from './lib/preferences';
 watch(
   () => currentRoute.path,
   () => dismissConfirmation(),
 );
-const theme = ref(localStorage.getItem('retro-theme') || 'light');
+function savedTheme() {
+  try {
+    return localStorage.getItem('retro-theme') === 'dark' ? 'dark' : 'light';
+  } catch {
+    return 'light';
+  }
+}
+const theme = ref(savedTheme());
 watch(
-  theme,
-  (value) => {
+  [theme, () => preferences.palette],
+  ([value, palette]) => {
     document.documentElement.dataset.theme = value;
+    document.documentElement.dataset.palette = palette;
     document
       .querySelector('meta[name="theme-color"]')
       ?.setAttribute(
@@ -26,7 +35,11 @@ watch(
           .getPropertyValue('--bg')
           .trim(),
       );
-    localStorage.setItem('retro-theme', value);
+    try {
+      localStorage.setItem('retro-theme', value);
+    } catch {
+      /* Optional. */
+    }
   },
   { immediate: true },
 );

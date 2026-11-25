@@ -149,6 +149,8 @@ export async function r3Fixture(
       utc
         ? ['017_absolute_time_utc.sql']
         : []),
+      '018_user_preferences.sql',
+      '019_add_palette_presets.sql',
     ])
       await pool.query(
         readFileSync(join(__dirname, '../migrations', name), 'utf8'),

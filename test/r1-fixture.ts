@@ -124,6 +124,8 @@ export async function r1Fixture(upgrade = true) {
       '014_retro_series.sql',
       '015_board_visibility.sql',
       '016_board_anonymity.sql',
+      '018_user_preferences.sql',
+      '019_add_palette_presets.sql',
     ])
       await pool.query(
         readFileSync(join(__dirname, '../migrations', name), 'utf8'),

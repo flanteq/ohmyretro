@@ -8,6 +8,7 @@ const props = defineProps({
   preserveFocus: Boolean,
   align: { type: String, default: 'start' },
   beforeOpen: Function,
+  initialFocus: String,
 });
 const emit = defineEmits(['open', 'close']);
 const root = ref(null),
@@ -38,16 +39,28 @@ function place() {
   if (!menu.value || !trigger.value) return;
   const box = trigger.value.getBoundingClientRect();
   const width = Math.min(Math.max(box.width, 240), window.innerWidth - 16);
-  const below = Math.max(0, window.innerHeight - box.bottom - 14),
-    above = Math.max(0, box.top - 14);
+  const viewportTop = props.initialFocus
+    ? window.visualViewport?.offsetTop || 0
+    : 0;
+  const viewportBottom = props.initialFocus
+    ? viewportTop + (window.visualViewport?.height || window.innerHeight)
+    : window.innerHeight;
+  const below = Math.max(0, viewportBottom - box.bottom - 14),
+    above = Math.max(
+      0,
+      (props.initialFocus
+        ? Math.min(box.top, viewportBottom) - viewportTop
+        : box.top) - 14,
+    );
   const height = Math.min(menu.value.scrollHeight, 360);
   const flip = below < height && above > below;
   const maxHeight = Math.min(360, flip ? above : below);
+  const top = flip ? box.top - Math.min(height, maxHeight) - 6 : box.bottom + 6;
   position.value = {
     width: `${width}px`,
     maxHeight: `${maxHeight}px`,
     left: `${Math.max(8, Math.min(props.align === 'end' ? box.right - width : box.left, window.innerWidth - width - 8))}px`,
-    top: `${flip ? box.top - Math.min(height, maxHeight) - 6 : box.bottom + 6}px`,
+    top: `${props.initialFocus ? Math.max(viewportTop + 8, Math.min(top, viewportBottom - Math.min(height, maxHeight) - 8)) : top}px`,
   };
 }
 function focusFirst() {
@@ -56,6 +69,7 @@ function focusFirst() {
     if (!open.value || props.disabled || intent !== openIntent) return;
     place();
     (
+      (props.initialFocus && menu.value?.querySelector(props.initialFocus)) ||
       menu.value?.querySelector('[aria-checked="true"]:not(:disabled)') ||
       items()[0]
     )?.focus({ preventScroll: true });
@@ -106,6 +120,8 @@ function triggerEscape(event) {
   close(true);
 }
 function keyboard(event) {
+  const editing = event.target instanceof HTMLInputElement;
+  if (editing && event.isComposing) return;
   if (event.key === 'Escape') {
     event.preventDefault();
     event.stopPropagation();
@@ -113,6 +129,7 @@ function keyboard(event) {
     return;
   }
   if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return;
+  if (editing && ['Home', 'End'].includes(event.key)) return;
   event.preventDefault();
   const options = items(),
     index = options.indexOf(document.activeElement);
@@ -121,8 +138,12 @@ function keyboard(event) {
       ? 0
       : event.key === 'End'
         ? options.length - 1
-        : (index + (event.key === 'ArrowDown' ? 1 : -1) + options.length) %
-          options.length;
+        : editing && index < 0
+          ? event.key === 'ArrowDown'
+            ? 0
+            : options.length - 1
+          : (index + (event.key === 'ArrowDown' ? 1 : -1) + options.length) %
+            options.length;
   options[next]?.focus();
 }
 function cleanup() {
@@ -131,9 +152,13 @@ function cleanup() {
   document.removeEventListener('focusin', outside, true);
   document.removeEventListener('scroll', scroll, true);
   window.removeEventListener('resize', closeOnResize);
+  window.visualViewport?.removeEventListener('resize', closeOnResize);
+  window.visualViewport?.removeEventListener('scroll', closeOnResize);
 }
 function closeOnResize() {
-  close();
+  if (props.initialFocus && menu.value?.contains(document.activeElement))
+    place();
+  else close();
 }
 watch(
   () => open.value || pending.value,
@@ -144,6 +169,10 @@ watch(
     document.addEventListener('focusin', outside, true);
     document.addEventListener('scroll', scroll, true);
     window.addEventListener('resize', closeOnResize);
+    if (props.initialFocus) {
+      window.visualViewport?.addEventListener('resize', closeOnResize);
+      window.visualViewport?.addEventListener('scroll', closeOnResize);
+    }
   },
   { flush: 'sync' },
 );

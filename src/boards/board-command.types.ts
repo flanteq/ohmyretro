@@ -100,6 +100,7 @@ export function businessInput(input: object): Record<string, unknown> {
   );
 }
 const SAFE_CODES = new Set([
+  'PREFERENCES_VERSION_CONFLICT',
   'BOARD_VISIBILITY_LOCKED',
   'PRESENTATION_FORBIDDEN',
   'PRESENTATION_ALREADY_ACTIVE',
@@ -253,6 +254,7 @@ export function commandError(error: unknown, commandId?: string) {
 }
 
 export function errorStatus(code: string): number {
+  if (code === 'PREFERENCES_VERSION_CONFLICT') return 409;
   if (code === 'ACTION_ITEM_NOT_FOUND') return 404;
   if (
     [

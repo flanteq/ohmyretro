@@ -405,8 +405,15 @@ r3Describe(
       expect(await f.service.purgeCancelledActionItems()).toBe(0);
     });
 
-    it('temporarily permits past dates in WS create/update and HTTP update without duplicate writes or events', async () => {
-      expect(developmentPolicy.DEV_ALLOW_PAST_ACTION_ITEM_DUE_DATES).toBe(true);
+    it('explicit source-only dev policy permits past dates in WS create/update and HTTP update without duplicate writes or events', async () => {
+      expect(developmentPolicy.DEV_ALLOW_PAST_ACTION_ITEM_DUE_DATES).toBe(
+        false,
+      );
+      jest.replaceProperty(
+        developmentPolicy,
+        'DEV_ALLOW_PAST_ACTION_ITEM_DUE_DATES',
+        true,
+      );
       const s = await setup();
       expect(
         '2026-01-03' <
@@ -514,6 +521,11 @@ r3Describe(
     });
 
     it('keeps malformed dates, stale versions, phase restrictions and current ACL authoritative with the temporary policy enabled', async () => {
+      jest.replaceProperty(
+        developmentPolicy,
+        'DEV_ALLOW_PAST_ACTION_ITEM_DUE_DATES',
+        true,
+      );
       const s = await setup(),
         item = await seed(s, '2026-01-03');
       const update = () => ({
@@ -642,6 +654,11 @@ r3Describe(
     });
 
     it('rolls back a failing past-date update without an event and allows the original intent to retry', async () => {
+      jest.replaceProperty(
+        developmentPolicy,
+        'DEV_ALLOW_PAST_ACTION_ITEM_DUE_DATES',
+        true,
+      );
       const s = await setup(),
         item = await seed(s, '2026-01-03');
       const input = {
@@ -693,9 +710,7 @@ r3Describe(
     });
 
     it('rejects newly selected past days, preserves explicit unchanged past and replays an accepted original intent after the calendar advances', async () => {
-      jest.replaceProperty(
-        developmentPolicy,
-        'DEV_ALLOW_PAST_ACTION_ITEM_DUE_DATES',
+      expect(developmentPolicy.DEV_ALLOW_PAST_ACTION_ITEM_DUE_DATES).toBe(
         false,
       );
       const s = await setup(),
@@ -782,6 +797,92 @@ r3Describe(
         await blocker.query('ROLLBACK');
         blocker.release();
       }
+    });
+
+    it('enforces the normal lower bound for manual/source WS create and both update channels without mutation events', async () => {
+      expect(developmentPolicy.DEV_ALLOW_PAST_ACTION_ITEM_DUE_DATES).toBe(
+        false,
+      );
+      const s = await setup();
+      const source = await f.cardsRepo.createCard(
+        s.owner,
+        s.board.columns[0],
+        'Source stays unchanged',
+      );
+      for (const sourceCardId of [undefined, source.id]) {
+        const before = (await f.boards.getBoardById(s.board.id))!
+          .commit_revision;
+        f.events.length = 0;
+        const rejected = await f.gateway.handleActionItemCreate(
+          {
+            ...commandIntent(),
+            ...binding(s),
+            title: 'Invalid past due',
+            description: '',
+            dueDate: '2000-01-01',
+            ...(sourceCardId ? { sourceCardId } : {}),
+          },
+          s.socket,
+        );
+        expect(rejected).toMatchObject({
+          ok: false,
+          code: 'VALIDATION_ERROR',
+          details: { issues: [{ field: 'dueDate', code: 'DATE_IN_PAST' }] },
+        });
+        expect((await f.actionItems.repo.counts(s.board.id)).total).toBe(0);
+        expect((await f.boards.getBoardById(s.board.id))!.commit_revision).toBe(
+          before,
+        );
+        expect(actionEvents(s)).toEqual([]);
+      }
+      const item = await seed(s, '2000-01-01');
+      const before = await dueState(s, item.id);
+      const ws = {
+        ...commandIntent(),
+        ...binding(s),
+        actionItemId: item.id,
+        expectedVersion: '1',
+        patch: { dueDate: '2000-01-02' },
+      };
+      f.events.length = 0;
+      expect(
+        await f.gateway.handleActionItemUpdate(ws, s.socket),
+      ).toMatchObject({ ok: false, code: 'VALIDATION_ERROR' });
+      expect(
+        await f.gateway.httpActionItemUpdate(s.board.id, item.id, s.owner, {
+          ...commandIntent(),
+          expectedVersion: '1',
+          patch: { dueDate: '2000-01-02' },
+        }),
+      ).toMatchObject({ ok: false, code: 'VALIDATION_ERROR' });
+      expect(await dueState(s, item.id)).toEqual(before);
+      expect(actionEvents(s)).toEqual([]);
+      expect(
+        await f.gateway.httpActionItemStatus(s.board.id, item.id, s.owner, {
+          ...commandIntent(),
+          expectedVersion: '1',
+          status: 'done',
+        }),
+      ).toMatchObject({ ok: true });
+      expect(await dueState(s, item.id)).toMatchObject({
+        dueDate: '2000-01-01',
+        version: '2',
+      });
+      const today = await f.sessions.read(s.owner, (db) =>
+        f.actionItems.repo.today(db),
+      );
+      expect(
+        await f.gateway.handleActionItemCreate(
+          {
+            ...commandIntent(),
+            ...binding(s),
+            title: 'Today accepted',
+            description: '',
+            dueDate: today,
+          },
+          s.socket,
+        ),
+      ).toMatchObject({ ok: true });
     });
 
     it('counts done independently from cancelled and retains separate unfinished filter aggregates', async () => {

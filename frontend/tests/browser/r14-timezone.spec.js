@@ -67,6 +67,14 @@ async function fixture(page, { delayedUi = false, theme = 'light' } = {}) {
         sessionId: 'r14-calendar-session',
         user: { sub: actorId, name: 'Example', type: 'ldap' },
       };
+    else if (path === '/api/preferences')
+      body = {
+        revision: '0',
+        palette: 'default',
+        timeZone: null,
+        effectiveTimeZone: zone,
+        applicationTimeZone: zone,
+      };
     else if (path === '/api/ui') {
       uiRequested = true;
       await ui;

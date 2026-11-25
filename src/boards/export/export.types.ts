@@ -64,7 +64,11 @@ export type ReportActionItem = {
   assignee: string | null;
   dueDate: string | null;
 };
-export type FrozenReport = { report: BoardReport; revision: string };
+export type FrozenReport = {
+  report: BoardReport;
+  revision: string;
+  timeZone?: string;
+};
 export function assertExportActive(signal: AbortSignal) {
   if (signal.aborted)
     throw signal.reason instanceof Error

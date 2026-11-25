@@ -1,5 +1,9 @@
 import { boardTime } from './board-command';
-import { businessToday, displayTimeZone, calendarDay } from './display-time';
+import {
+  businessToday,
+  applicationTimeZone,
+  calendarDay,
+} from './display-time';
 import { DEV_ALLOW_PAST_ACTION_ITEM_DUE_DATES } from '../../../src/action-items/development-policy.ts';
 
 export const ACTION_ITEM_STATUSES = [
@@ -32,7 +36,7 @@ export const actionItemRatio = (items) => {
 };
 export function actionItemToday(today, now) {
   if (now !== undefined)
-    return calendarDay(now, displayTimeZone.value || 'UTC');
+    return calendarDay(now, applicationTimeZone.value || 'UTC');
   return (
     businessToday.value ||
     (validCalendarDate(today) ? today : calendarDay(boardTime(), 'UTC'))

@@ -1,4 +1,5 @@
 import { myBoardsQuery } from './my-boards-query';
+import { clientTimeZone } from '../auth/preferences.validation';
 import { pick, projectBoard, projectRefs } from './board-projections';
 import type { DurableSuccess } from './boards.gateway';
 import {
@@ -211,6 +212,7 @@ export class BoardsController {
     }
     const user = auth.user!;
     const filters = myBoardsQuery(query ?? {});
+    const deviceTimeZone = clientTimeZone(req);
     page(ownerPage, 'ownerPage');
     page(participantPage, 'participantPage');
     const result = await this.sessions.read(user, (client) =>
@@ -221,6 +223,7 @@ export class BoardsController {
         client,
         actionItems,
         filters,
+        deviceTimeZone,
       ),
     );
     return { ...result, capacity: this.boardsGateway.capacitySnapshot() };

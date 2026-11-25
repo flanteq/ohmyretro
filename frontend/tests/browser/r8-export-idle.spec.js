@@ -44,6 +44,18 @@ async function fixture(page) {
     };
   });
   await page.route('**/api/**', async (route) => {
+    if (new URL(route.request().url()).pathname === '/api/preferences') {
+      await route.fulfill({
+        json: {
+          revision: '0',
+          palette: 'default',
+          timeZone: null,
+          effectiveTimeZone: 'UTC',
+          applicationTimeZone: 'UTC',
+        },
+      });
+      return;
+    }
     const request = route.request(),
       path = new URL(request.url()).pathname;
     let code = 200,

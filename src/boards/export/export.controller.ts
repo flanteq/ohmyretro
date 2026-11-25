@@ -11,6 +11,7 @@ import {
 } from '@nestjs/common';
 import type { Request, Response } from 'express';
 import { uuid } from '../../common/runtime-validation';
+import { clientTimeZone } from '../../auth/preferences.validation';
 import { isPublicErrorCode } from '../board-command.types';
 import { ExportService } from './export.service';
 import {
@@ -67,6 +68,7 @@ export class ExportController {
     @Res({ passthrough: true }) res: Response,
   ) {
     uuid(boardId, 'boardId');
+    clientTimeZone(req);
     const user = req.auth?.user;
     if (!user) throw new UnauthorizedException('AUTH_UNAUTHORIZED');
     const scope = this.scope(req, res);
@@ -94,6 +96,7 @@ export class ExportController {
   ) {
     uuid(boardId, 'boardId');
     const options = exportOptions(body);
+    const deviceTimeZone = clientTimeZone(req);
     const user = req.auth?.user;
     if (!user) throw new UnauthorizedException('AUTH_UNAUTHORIZED');
     const release = this.exports.acquire();
@@ -121,11 +124,13 @@ export class ExportController {
         options,
         scope.signal,
         () => this.exports.accept(user),
+        deviceTimeZone,
       );
       const bytes = await this.exports.render(
         frozen.report,
         options,
         scope.signal,
+        frozen.timeZone,
       );
       await this.exports.repository.handoff(
         boardId.toLowerCase(),

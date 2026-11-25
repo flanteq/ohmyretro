@@ -1,3 +1,3 @@
-// Temporary PO-approved testing policy for this build; TASK-DATE01/R15b stays open.
-// Shared by the server and client. Restore the strict lower bound after testing.
-export const DEV_ALLOW_PAST_ACTION_ITEM_DUE_DATES: boolean = true;
+// Source-only development override, shared by server and client. Production
+// enforces the application calendar lower bound; there is no runtime switch.
+export const DEV_ALLOW_PAST_ACTION_ITEM_DUE_DATES: boolean = false;

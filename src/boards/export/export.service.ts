@@ -79,21 +79,23 @@ export class ExportService implements OnModuleDestroy {
     report: BoardReport,
     options: ExportOptions,
     signal: AbortSignal,
+    timeZone = this.timeZone,
   ): Promise<Buffer> {
     if (this.stopping) throw new Error('EXPORT_UNAVAILABLE');
     assertExportActive(signal);
     if (options.format === 'markdown')
-      return renderMarkdown(report, options, this.timeZone);
-    return this.renderPdf(report, options, signal);
+      return renderMarkdown(report, options, timeZone);
+    return this.renderPdf(report, options, signal, timeZone);
   }
 
   private async renderPdf(
     report: BoardReport,
     options: ExportOptions,
     signal: AbortSignal,
+    timeZone: string,
   ): Promise<Buffer> {
     const worker = new Worker(join(__dirname, 'pdf.worker.js'), {
-      workerData: { report, options, timeZone: this.timeZone },
+      workerData: { report, options, timeZone },
       resourceLimits: { maxOldGenerationSizeMb: EXPORT_LIMITS.workerHeapMb },
     });
     this.workers.add(worker);

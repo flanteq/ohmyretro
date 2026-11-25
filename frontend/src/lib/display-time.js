@@ -3,6 +3,10 @@ import { ref, watch } from 'vue';
 // Presentation/calendar context only. Durations, leases and command clocks keep
 // their existing server-authoritative arithmetic.
 export const displayTimeZone = ref(null);
+export const applicationTimeZone = ref(null);
+export const displayContextEpoch = ref(0);
+let personalTimeZone = null;
+let deviceTimeZone = '';
 export const businessToday = ref('');
 let timer, clockSample;
 const monotonicNow = () => globalThis.performance?.now?.() ?? Date.now();
@@ -38,17 +42,66 @@ export function nextCalendarChange(instant, timeZone) {
 
 export function refreshBusinessDay() {
   clearTimeout(timer);
-  if (!displayTimeZone.value) return;
+  if (!applicationTimeZone.value) return;
   const now = displayNow();
-  businessToday.value = calendarDay(now, displayTimeZone.value);
+  businessToday.value = calendarDay(now, applicationTimeZone.value);
   timer = setTimeout(
     refreshBusinessDay,
-    Math.max(1, nextCalendarChange(now, displayTimeZone.value) - now),
+    Math.max(1, nextCalendarChange(now, applicationTimeZone.value) - now),
   );
   timer?.unref?.();
 }
 
-export function prepareDisplayTime(config) {
+export function validTimeZone(value) {
+  if (
+    typeof value !== 'string' ||
+    !value ||
+    value.length > 100 ||
+    /[,\s]/.test(value)
+  )
+    return false;
+  try {
+    new Intl.DateTimeFormat('en-US', { timeZone: value }).format(0);
+    return !/^[+-]/.test(value);
+  } catch {
+    return false;
+  }
+}
+export function readDeviceTimeZone() {
+  try {
+    const value = new Intl.DateTimeFormat().resolvedOptions().timeZone;
+    return validTimeZone(value) ? value : '';
+  } catch {
+    return '';
+  }
+}
+function updatePersonalZone() {
+  const value =
+    personalTimeZone === 'auto'
+      ? deviceTimeZone || applicationTimeZone.value
+      : personalTimeZone || applicationTimeZone.value;
+  if (displayTimeZone.value !== value) {
+    displayTimeZone.value = value;
+    displayContextEpoch.value++;
+  }
+}
+export function refreshDeviceTimeZone() {
+  deviceTimeZone = readDeviceTimeZone();
+  if (applicationTimeZone.value) updatePersonalZone();
+  return deviceTimeZone;
+}
+export function clientTimeZoneHeaders() {
+  const value = refreshDeviceTimeZone();
+  return value ? { 'X-Client-Time-Zone': value } : {};
+}
+export function setPersonalTimeZone(value) {
+  personalTimeZone = value;
+  refreshDeviceTimeZone();
+}
+export function onDisplayContextChange(callback) {
+  return watch(displayContextEpoch, callback, { flush: 'sync' });
+}
+export function prepareDisplayTime(config, timeZonePreference = null) {
   const timeZone = config.displayTimeZone ?? 'UTC';
   // Validate before publishing any of the session/config response. Unsupported
   // browser zones use the existing load error/retry path, never browser TZ.
@@ -59,21 +112,27 @@ export function prepareDisplayTime(config) {
     (!Number.isSafeInteger(serverTime) || serverTime <= 0)
   )
     throw new Error('PROTOCOL_MISMATCH');
-  return { timeZone, serverTime };
+  return { timeZone, serverTime, timeZonePreference };
 }
 
-export function commitDisplayTime({ timeZone, serverTime }) {
+export function commitDisplayTime({
+  timeZone,
+  serverTime,
+  timeZonePreference = null,
+}) {
   clockSample = {
     serverTime: serverTime ?? Date.now(),
     observedAt: monotonicNow(),
   };
-  displayTimeZone.value = timeZone;
+  applicationTimeZone.value = timeZone;
+  personalTimeZone = timeZonePreference;
+  refreshDeviceTimeZone();
   refreshBusinessDay();
 }
 
 export function onCalendarChange(callback) {
   return watch(
-    () => `${displayTimeZone.value || ''}:${businessToday.value}`,
+    () => `${applicationTimeZone.value || ''}:${businessToday.value}`,
     (value, previous) => {
       if (previous !== ':' && value !== previous) callback();
     },

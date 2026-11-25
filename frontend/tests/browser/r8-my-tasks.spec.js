@@ -71,6 +71,18 @@ async function fixture(
     item.dueDate &&
     item.dueDate < todayUtc;
   await page.route('**/api/**', async (route) => {
+    if (new URL(route.request().url()).pathname === '/api/preferences') {
+      await route.fulfill({
+        json: {
+          revision: '0',
+          palette: 'default',
+          timeZone: null,
+          effectiveTimeZone: 'UTC',
+          applicationTimeZone: 'UTC',
+        },
+      });
+      return;
+    }
     const url = new URL(route.request().url());
     let body,
       status = 200;
@@ -499,7 +511,9 @@ test('MyTasks B aligned columns, full-height red marker, accessible local filter
           .querySelector('.personal-action-item-tools .choice-trigger')
           .getBoundingClientRect().height,
         controlSize: parseFloat(
-          getComputedStyle(document.documentElement).getPropertyValue('--control-size'),
+          getComputedStyle(document.documentElement).getPropertyValue(
+            '--control-size',
+          ),
         ),
         coarsePointer: matchMedia('(pointer: coarse)').matches,
       };

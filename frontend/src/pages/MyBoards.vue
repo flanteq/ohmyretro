@@ -9,7 +9,7 @@ import {
   nextTick,
   useId,
 } from 'vue';
-import { api, createBoardApiScope } from '../lib/api';
+import { api, createBoardApiScope, cancelledRequest } from '../lib/api';
 import { boardCommandApplied, boardCommandError } from '../lib/board-command';
 import {
   session,
@@ -17,9 +17,16 @@ import {
   notify,
   captureSession,
   isSessionCurrent,
+  reloadPreferences,
 } from '../lib/session';
 import { t, formatDate, locale } from '../lib/i18n';
-import { displayTimeZone, onCalendarChange } from '../lib/display-time';
+import {
+  displayTimeZone,
+  displayContextEpoch,
+  refreshDeviceTimeZone,
+  onCalendarChange,
+} from '../lib/display-time';
+import { preferences } from '../lib/preferences';
 import Icon from '../components/Icon.vue';
 import HintTooltip from '../components/HintTooltip.vue';
 import CreateBoard from '../components/CreateBoard.vue';
@@ -270,7 +277,30 @@ let disposed = false;
 const isCurrent = () => !disposed && isSessionCurrent(actorSession);
 const mutate = createBoardApiScope(actorId, isCurrent);
 const deleteBoard = createBoardDeletion({ mutate, isCurrent });
-const capacity = createBoardCapacity({ request: api, isCurrent });
+async function requestBoards(path) {
+  refreshDeviceTimeZone();
+  const context = displayContextEpoch.value,
+    revision = preferences.value?.revision,
+    zone = displayTimeZone.value;
+  const result = await api(path);
+  if (
+    !isCurrent() ||
+    context !== displayContextEpoch.value ||
+    revision !== preferences.value?.revision
+  )
+    throw cancelledRequest();
+  if (
+    (result.effectiveTimeZone !== undefined &&
+      result.effectiveTimeZone !== zone) ||
+    (result.preferencesRevision !== undefined &&
+      result.preferencesRevision !== revision)
+  ) {
+    await reloadPreferences();
+    throw cancelledRequest();
+  }
+  return result;
+}
+const capacity = createBoardCapacity({ request: requestBoards, isCurrent });
 const boardsPath = () =>
   myBoardsPath(
     pages,
@@ -427,6 +457,18 @@ onCalendarChange(() => {
   capacity.invalidateReads();
   foreground();
 });
+watch(
+  () => [displayContextEpoch.value, preferences.value?.revision],
+  () => {
+    loadSequence++;
+    pages.all = 1;
+    groups.value = [];
+    loaded.value = false;
+    capacity.invalidateReads();
+    foreground();
+  },
+  { flush: 'sync' },
+);
 window.addEventListener('focus', foreground);
 window.addEventListener('online', foreground);
 document.addEventListener('visibilitychange', foreground);

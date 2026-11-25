@@ -259,6 +259,7 @@ export class BoardsRepository {
     filter: string,
     db: PoolClient,
     query: MyBoardsQuery = {},
+    timeZone = this.timeZone,
   ) {
     const direction = query.sort === 'oldest' ? 'ASC' : 'DESC';
     return (
@@ -316,7 +317,7 @@ export class BoardsRepository {
           query.view ?? null,
           Math.min(query.page ?? 1, 2147483647),
           query.role ?? null,
-          this.timeZone,
+          timeZone,
         ],
       )
     ).rows;

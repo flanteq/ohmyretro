@@ -50,7 +50,7 @@ describe('action item boundaries', () => {
       }),
     ).toEqual({ done: 1, total: 3 });
   });
-  it('counts done explicitly and allows past due dates under the temporary shared development policy', () => {
+  it('counts done explicitly and preserves unchanged overdue dates under the default strict policy', () => {
     expect(
       actionItemCounts([
         { status: 'open' },
@@ -71,14 +71,16 @@ describe('action item boundaries', () => {
         today: '2026-11-18',
       }),
     ).toBe('');
-    expect(actionItemFormError(form, { today: '2026-11-18' })).toBe('');
-    expect(actionItemDueDateMinimum(form, {}, '2026-11-18')).toBe('2000-01-01');
+    expect(actionItemFormError(form, { today: '2026-11-18' })).toBe(
+      'dateInPast',
+    );
+    expect(actionItemDueDateMinimum(form, {}, '2026-11-18')).toBe('2026-11-18');
     expect(
       actionItemFormError(
         { ...form, dueDate: '2026-11-16' },
         { initial: form, today: '2026-11-18' },
       ),
-    ).toBe('');
+    ).toBe('dateInPast');
     expect(
       actionItemFormError(
         { ...form, dueDate: '' },
@@ -352,7 +354,36 @@ describe('action item boundaries', () => {
   });
 });
 
-describe('strict due date policy remains restorable', () => {
+describe('due date policies', () => {
+  it('explicit dev policy still permits past dates without disabling format checks', async () => {
+    vi.resetModules();
+    vi.doMock('../../src/action-items/development-policy.ts', () => ({
+      DEV_ALLOW_PAST_ACTION_ITEM_DUE_DATES: true,
+    }));
+    try {
+      const development = await import('../src/lib/action-items');
+      const form = {
+        ...development.actionItemForm(),
+        title: 'Fixture',
+        dueDate: '2026-11-17',
+      };
+      expect(
+        development.actionItemFormError(form, { today: '2026-11-18' }),
+      ).toBe('');
+      expect(development.actionItemDueDateMinimum(form, {}, '2026-11-18')).toBe(
+        '2000-01-01',
+      );
+      expect(
+        development.actionItemFormError(
+          { ...form, dueDate: '2026-02-31' },
+          { today: '2026-11-18' },
+        ),
+      ).toBe('invalidDate');
+    } finally {
+      vi.doUnmock('../../src/action-items/development-policy.ts');
+      vi.resetModules();
+    }
+  });
   it('retains the original overdue date but blocks new past dates when the shared flag is false', async () => {
     vi.resetModules();
     vi.doMock('../../src/action-items/development-policy.ts', () => ({
@@ -403,13 +434,13 @@ describe('strict due date policy remains restorable', () => {
       expect(
         actionItemFormError(
           { ...actionItemForm(), title: 'Legacy', dueDate },
-          { today: '2026-11-18' },
+          { initial: { dueDate }, today: '2026-11-18' },
         ),
       ).toBe('');
     }
     expect(
       actionItemDueDateError({ dueDate: '2000-01-01' }, {}, '2026-11-18'),
-    ).toBe('');
+    ).toBe('dateInPast');
   });
 });
 

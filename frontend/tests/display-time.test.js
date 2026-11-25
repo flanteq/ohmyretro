@@ -14,6 +14,10 @@ import {
   commitDisplayTime,
   onCalendarChange,
   formatInstant,
+  setPersonalTimeZone,
+  refreshDeviceTimeZone,
+  applicationTimeZone,
+  displayContextEpoch,
 } from '../src/lib/display-time';
 
 const configure = (timeZone, instant) =>
@@ -28,9 +32,45 @@ beforeEach(() => vi.useFakeTimers());
 afterEach(() => {
   vi.clearAllTimers();
   vi.useRealTimers();
+  vi.restoreAllMocks();
 });
 
 describe('global display calendar', () => {
+  it('keeps common business dates when the personal display zone differs', () => {
+    configure('America/Los_Angeles', '2026-11-19T00:30:00Z');
+    setPersonalTimeZone('Pacific/Kiritimati');
+    expect(
+      formatInstant('2026-11-19T00:30:00Z', 'en', { dateStyle: 'medium' }),
+    ).toBe('Nov 19, 2026');
+    expect(businessToday.value).toBe('2026-11-18');
+    expect(actionItemToday('', Date.parse('2026-11-19T00:30:00Z'))).toBe(
+      '2026-11-18',
+    );
+    expect(applicationTimeZone.value).toBe('America/Los_Angeles');
+    expect(formatActionDate('2026-11-19', 'en')).toBe('Nov 19, 2026');
+  });
+  it('detects an AUTO device change without advancing the common day', () => {
+    let device = 'Europe/Moscow';
+    const NativeFormat = Intl.DateTimeFormat;
+    vi.spyOn(Intl, 'DateTimeFormat').mockImplementation(function (...args) {
+      return args.length
+        ? new NativeFormat(...args)
+        : { resolvedOptions: () => ({ timeZone: device }) };
+    });
+    configure('America/Los_Angeles', '2026-11-19T00:30:00Z');
+    setPersonalTimeZone('auto');
+    const epoch = displayContextEpoch.value;
+    expect(displayTimeZone.value).toBe('Europe/Moscow');
+    device = 'Pacific/Kiritimati';
+    refreshDeviceTimeZone();
+    expect(displayTimeZone.value).toBe(device);
+    expect(displayContextEpoch.value).toBe(epoch + 1);
+    expect(businessToday.value).toBe('2026-11-18');
+    setPersonalTimeZone('UTC');
+    device = 'Asia/Tokyo';
+    refreshDeviceTimeZone();
+    expect(displayTimeZone.value).toBe('UTC');
+  });
   it('uses the server instant and global zone despite a different browser clock', () => {
     vi.setSystemTime(new Date('2030-01-01T00:00:00Z'));
     configure('America/Los_Angeles', '2026-11-19T00:30:00Z');

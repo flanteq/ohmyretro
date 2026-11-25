@@ -1,7 +1,8 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import type { Pool, PoolClient } from 'pg';
 import type { AuthUser } from '../../auth/auth.context';
 import { SessionService } from '../../auth/session.service';
+import { PreferencesService } from '../../auth/preferences.service';
 import { BoardsService } from '../boards.service';
 import type { BoardRow } from '../boards.types';
 import {
@@ -31,6 +32,7 @@ export class ExportRepository {
     @Inject('PG_POOL') private readonly pool: Pool,
     private readonly sessions: SessionService,
     private readonly boards: BoardsService,
+    @Optional() private readonly preferences?: PreferencesService,
   ) {}
 
   // Abort retires this checkout, including its active query; never return a busy
@@ -134,8 +136,12 @@ export class ExportRepository {
     options: ExportOptions,
     signal: AbortSignal,
     accepted?: () => void,
+    deviceTimeZone?: string,
   ): Promise<FrozenReport> {
     return this.transaction(user, signal, async (db) => {
+      const preferences = this.preferences
+        ? await this.preferences.resolve(db, user, deviceTimeZone)
+        : undefined;
       const { board, eligible } = await this.authorize(db, boardId, user);
       if (!eligible) throw new Error('EXPORT_FORBIDDEN');
       if (board.phase !== 'closed') throw new Error('EXPORT_NOT_CLOSED');
@@ -302,7 +308,11 @@ export class ExportRepository {
         throw new Error('EXPORT_TOO_LARGE');
       await this.sessions.final(db, user);
       assertExportActive(signal);
-      return { report, revision: String(board.commit_revision) };
+      return {
+        report,
+        revision: String(board.commit_revision),
+        ...(preferences ? { timeZone: preferences.effectiveTimeZone } : {}),
+      };
     });
   }
 

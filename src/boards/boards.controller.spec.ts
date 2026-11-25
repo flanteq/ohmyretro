@@ -100,6 +100,7 @@ describe('BoardsController', () => {
       expect.anything(),
       undefined,
       {},
+      undefined,
     );
     expect(gateway.capacitySnapshot).toHaveBeenCalledTimes(1);
     await expect(controller.getMyBoards(stub({}))).rejects.toBeInstanceOf(
@@ -146,6 +147,7 @@ describe('BoardsController', () => {
       expect.anything(),
       'open',
       { view: 'all', page: 2, role: 'readonly', phase: 'open', sort: 'oldest' },
+      undefined,
     );
     service.getBoardsByUser.mockClear();
     for (const query of [
@@ -166,6 +168,74 @@ describe('BoardsController', () => {
         ),
       ).rejects.toThrow('VALIDATION_ERROR');
     expect(service.getBoardsByUser).not.toHaveBeenCalled();
+    expect(gateway.capacitySnapshot).toHaveBeenCalledTimes(1);
+  });
+  it('forwards one validated device zone only after authentication and rejects invalid headers before a list read', async () => {
+    const service = {
+      getBoardsByUser: jest.fn().mockResolvedValue({
+        columns: [],
+        effectiveTimeZone: 'Europe/Berlin',
+        preferencesRevision: '2',
+      }),
+    };
+    const gateway = { capacitySnapshot: jest.fn(() => ({ free: 30 })) };
+    const sessions = unitSessions();
+    const read = jest.spyOn(sessions, 'read');
+    const controller = new BoardsController(
+      stub(service),
+      stub(gateway),
+      stub({}),
+      stub({}),
+      stub({}),
+      sessions,
+      testRates(),
+    );
+    const header = {
+      headers: { 'x-client-time-zone': 'Europe/Berlin' },
+      rawHeaders: ['X-Client-Time-Zone', 'Europe/Berlin'],
+    };
+    expect(
+      await controller.getMyBoards(stub({ ...request, ...header })),
+    ).toEqual({
+      columns: [],
+      effectiveTimeZone: 'Europe/Berlin',
+      preferencesRevision: '2',
+      capacity: { free: 30 },
+    });
+    expect(service.getBoardsByUser).toHaveBeenCalledWith(
+      request.auth.user,
+      undefined,
+      undefined,
+      expect.anything(),
+      undefined,
+      {},
+      'Europe/Berlin',
+    );
+    for (const invalid of [
+      {
+        headers: { 'x-client-time-zone': '+03:00' },
+        rawHeaders: ['X-Client-Time-Zone', '+03:00'],
+      },
+      {
+        headers: { 'x-client-time-zone': ['UTC', 'UTC'] },
+        rawHeaders: ['X-Client-Time-Zone', 'UTC'],
+      },
+      {
+        headers: { 'x-client-time-zone': 'UTC' },
+        rawHeaders: ['X-Client-Time-Zone', 'UTC', 'x-client-time-zone', 'UTC'],
+      },
+    ]) {
+      await expect(
+        controller.getMyBoards(stub({ ...request, ...invalid })),
+      ).rejects.toThrow('VALIDATION_ERROR');
+    }
+    await expect(
+      controller.getMyBoards(
+        stub({ ...header, auth: { isAuthenticated: false, user: null } }),
+      ),
+    ).rejects.toBeInstanceOf(UnauthorizedException);
+    expect(read).toHaveBeenCalledTimes(1);
+    expect(service.getBoardsByUser).toHaveBeenCalledTimes(1);
     expect(gateway.capacitySnapshot).toHaveBeenCalledTimes(1);
   });
 });

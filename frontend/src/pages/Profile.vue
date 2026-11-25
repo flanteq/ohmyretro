@@ -1,5 +1,5 @@
 <script setup>
-import { ref, nextTick, onBeforeUnmount } from 'vue';
+import { ref, computed, watch, nextTick, onBeforeUnmount } from 'vue';
 import { api } from '../lib/api';
 import {
   session,
@@ -8,12 +8,20 @@ import {
   loadSession,
   captureSession,
   isSessionCurrent,
+  savePreferences,
+  reloadPreferences,
 } from '../lib/session';
 import { t } from '../lib/i18n';
 import LanguageMenu from '../components/LanguageMenu.vue';
 import Avatar from '../components/Avatar.vue';
 import Icon from '../components/Icon.vue';
 import Modal from '../components/Modal.vue';
+import ChoiceDropdown from '../components/ChoiceDropdown.vue';
+import PaletteSwatch from '../components/PaletteSwatch.vue';
+import { preferences } from '../lib/preferences';
+import { PALETTE_PRESETS } from '../lib/palettes';
+import { applicationTimeZone, readDeviceTimeZone } from '../lib/display-time';
+import { requestErrorCode } from '../lib/request-error';
 const cropping = ref(false),
   canvas = ref(null),
   scale = ref(1),
@@ -27,6 +35,127 @@ let image,
 const actorSession = captureSession();
 let disposed = false;
 const isCurrent = () => !disposed && isSessionCurrent(actorSession);
+const palette = ref(preferences.value?.palette || 'default'),
+  timeZone = ref(
+    preferences.value?.timeZone === null
+      ? '__application__'
+      : preferences.value?.timeZone || 'auto',
+  ),
+  preferenceRevision = ref(preferences.value?.revision || '0'),
+  preferencesBusy = ref(false),
+  preferencesConflict = ref(false),
+  preferencesFailed = ref(false);
+const storedZone = () =>
+  timeZone.value === '__application__' ? null : timeZone.value;
+const preferenceBaseline = ref({
+  palette: palette.value,
+  timeZone: storedZone(),
+});
+const draftChanged = computed(
+  () =>
+    palette.value !== preferenceBaseline.value.palette ||
+    storedZone() !== preferenceBaseline.value.timeZone,
+);
+const preferencesChanged = computed(
+  () =>
+    palette.value !== preferences.value?.palette ||
+    storedZone() !== preferences.value?.timeZone,
+);
+const paletteOptions = computed(() =>
+  PALETTE_PRESETS.map((preset) => ({
+    value: preset.value,
+    label: t(`app.preferences.${preset.labelKey}`),
+  })),
+);
+const zoneOptions = computed(() => {
+  let zones;
+  try {
+    zones = Intl.supportedValuesOf('timeZone');
+  } catch {
+    zones = [
+      'UTC',
+      'Europe/Moscow',
+      'Europe/London',
+      'America/New_York',
+      'Asia/Tokyo',
+    ];
+  }
+  const choices = [
+    { value: 'auto', label: t('app.preferences.device') },
+    {
+      value: '__application__',
+      label: `${t('app.preferences.application')} · ${applicationTimeZone.value}`,
+    },
+    ...[
+      ...new Set([
+        'UTC',
+        readDeviceTimeZone(),
+        applicationTimeZone.value,
+        timeZone.value,
+        ...zones,
+      ]),
+    ]
+      .filter((value) => value && !['auto', '__application__'].includes(value))
+      .map((value) => ({ value, label: value })),
+  ];
+  return choices;
+});
+watch(
+  () => preferences.value,
+  (value) => {
+    if (value && !draftChanged.value) {
+      palette.value = value.palette;
+      timeZone.value =
+        value.timeZone === null ? '__application__' : value.timeZone;
+      preferenceRevision.value = value.revision;
+      preferenceBaseline.value = {
+        palette: value.palette,
+        timeZone: value.timeZone,
+      };
+    }
+  },
+);
+async function savePersonalPreferences() {
+  if (preferencesBusy.value || !preferencesChanged.value || !isCurrent())
+    return;
+  preferencesBusy.value = true;
+  preferencesFailed.value = false;
+  preferencesConflict.value = false;
+  try {
+    const patch = {};
+    if (palette.value !== preferences.value.palette)
+      patch.palette = palette.value;
+    if (storedZone() !== preferences.value.timeZone)
+      patch.timeZone = storedZone();
+    const value = await savePreferences(preferenceRevision.value, patch);
+    if (!isCurrent() || !value) return;
+    preferenceRevision.value = value.revision;
+    preferenceBaseline.value = {
+      palette: value.palette,
+      timeZone: value.timeZone,
+    };
+    notify(t('app.preferences.saved'));
+  } catch (error) {
+    if (!isCurrent()) return;
+    if (requestErrorCode(error) === 'PREFERENCES_VERSION_CONFLICT') {
+      preferencesConflict.value = true;
+      try {
+        const value = await reloadPreferences();
+        if (isCurrent() && value) preferenceRevision.value = value.revision;
+      } catch (refreshError) {
+        if (isCurrent()) {
+          preferencesFailed.value = true;
+          report(refreshError);
+        }
+      }
+    } else {
+      preferencesFailed.value = true;
+      report(error);
+    }
+  } finally {
+    preferencesBusy.value = false;
+  }
+}
 function cleanup() {
   if (sourceUrl) URL.revokeObjectURL(sourceUrl);
   sourceUrl = null;
@@ -185,6 +314,61 @@ async function remove() {
         <span>{{ t('app.language') }}</span
         ><LanguageMenu />
       </div>
+      <form
+        class="profile-preferences"
+        @submit.prevent="savePersonalPreferences"
+      >
+        <h3>{{ t('app.preferences.title') }}</h3>
+        <p class="muted">{{ t('app.preferences.hint') }}</p>
+        <div class="profile-preference-field">
+          <span>{{ t('app.preferences.palette') }}</span>
+          <ChoiceDropdown
+            v-model="palette"
+            :label="t('app.preferences.palette')"
+            :options="paletteOptions"
+            :disabled="preferencesBusy"
+          >
+            <template #selection="{ option }"
+              ><PaletteSwatch v-if="option" :value="option.value"
+            /></template>
+            <template #option="{ option }"
+              ><PaletteSwatch :value="option.value" /><span>{{
+                option.label
+              }}</span></template
+            >
+          </ChoiceDropdown>
+        </div>
+        <div class="profile-preference-field">
+          <span>{{ t('app.preferences.timeZone') }}</span>
+          <ChoiceDropdown
+            v-model="timeZone"
+            :label="t('app.preferences.timeZone')"
+            :options="zoneOptions"
+            :disabled="preferencesBusy"
+            searchable
+            :search-label="t('app.preferences.searchZone')"
+            :search-placeholder="t('app.preferences.searchZonePlaceholder')"
+            :empty-label="t('app.preferences.noZones')"
+          />
+        </div>
+        <p
+          v-if="preferencesConflict"
+          role="status"
+          class="profile-preferences-notice"
+        >
+          {{ t('app.preferences.conflict') }}
+        </p>
+        <p v-if="preferencesFailed" role="status" class="danger-text">
+          {{ t('app.preferences.failed') }}
+        </p>
+        <button
+          class="button primary"
+          type="submit"
+          :disabled="preferencesBusy || !preferencesChanged"
+        >
+          {{ preferencesBusy ? t('app.saving') : t('app.save') }}
+        </button>
+      </form>
     </section>
     <Modal v-if="cropping" :title="t('app.avatarCrop')" @close="cleanup"
       ><div class="crop-preview">

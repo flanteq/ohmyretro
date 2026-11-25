@@ -5,10 +5,16 @@ import { SecuritySettings } from './security.settings';
 import { SessionService } from './session.service';
 import { RateLimiter } from './rate-limiter';
 import { AvatarMetadataService } from './avatar-metadata.service';
+import { PreferencesController } from './preferences.controller';
+import { PreferencesRepository } from './preferences.repository';
+import { PreferencesService } from './preferences.service';
 
 @Global()
 @Module({
+  controllers: [PreferencesController],
   providers: [
+    PreferencesRepository,
+    PreferencesService,
     { provide: APP_FILTER, useClass: SecurityExceptionFilter },
     SecuritySettings,
     SessionService,
@@ -16,6 +22,7 @@ import { AvatarMetadataService } from './avatar-metadata.service';
     AvatarMetadataService,
   ],
   exports: [
+    PreferencesService,
     SecuritySettings,
     SessionService,
     RateLimiter,

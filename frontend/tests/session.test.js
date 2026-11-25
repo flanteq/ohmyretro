@@ -1,7 +1,15 @@
 import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest';
 
-const h = vi.hoisted(() => ({ api: vi.fn(), hooks: vi.fn() }));
-vi.mock('../src/lib/api', () => ({ api: h.api, setApiSessionHooks: h.hooks }));
+const h = vi.hoisted(() => ({
+  api: vi.fn(),
+  preferences: vi.fn(),
+  hooks: vi.fn(),
+}));
+vi.mock('../src/lib/api', () => ({
+  api: (...args) =>
+    args[0] === '/api/preferences' ? h.preferences(...args) : h.api(...args),
+  setApiSessionHooks: h.hooks,
+}));
 vi.mock('../src/lib/i18n', () => ({ t: (key) => key }));
 const deferred = () => {
   let resolve, reject;
@@ -15,6 +23,13 @@ let auth, assign;
 beforeEach(async () => {
   vi.resetModules();
   h.api.mockReset();
+  h.preferences.mockReset().mockResolvedValue({
+    revision: '0',
+    palette: 'default',
+    timeZone: null,
+    effectiveTimeZone: 'UTC',
+    applicationTimeZone: 'UTC',
+  });
   h.hooks.mockClear();
   assign = vi.fn();
   vi.stubGlobal('window', {
@@ -46,6 +61,105 @@ async function bootstrap() {
   await auth.loadSession();
 }
 describe('session lifecycle', () => {
+  it.each([401, 409])(
+    'an obsolete initial prefs %s adopts newer uncommitted bootstrap instead of rejecting its router waiter',
+    async (status) => {
+      const a = deferred(),
+        b = deferred();
+      let identity = 'A',
+        firstSettled = false;
+      h.api.mockImplementation((path) =>
+        Promise.resolve(
+          path.endsWith('/me')
+            ? principal(`sid-${identity}`, `actor-${identity}`)
+            : {},
+        ),
+      );
+      h.preferences.mockImplementation((_path, options) =>
+        options.expectedSessionId === 'sid-A' ? a.promise : b.promise,
+      );
+      const initial = auth.loadSession().then(() => {
+        firstSettled = true;
+      });
+      await vi.waitFor(() => expect(h.preferences).toHaveBeenCalledTimes(1));
+      identity = 'B';
+      const replacement = auth.loadSession(true);
+      await vi.waitFor(() => expect(h.preferences).toHaveBeenCalledTimes(2));
+      expect(h.preferences.mock.calls[0][1].isCurrent()).toBe(false);
+      expect(h.preferences.mock.calls[1][1].isCurrent()).toBe(true);
+      a.reject(Object.assign(new Error('obsolete prefs'), { status }));
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(firstSettled).toBe(false);
+      expect(assign).not.toHaveBeenCalled();
+      expect(auth.session.ready).toBe(false);
+      b.resolve({
+        revision: '0',
+        palette: 'porcelain',
+        timeZone: null,
+        effectiveTimeZone: 'UTC',
+        applicationTimeZone: 'UTC',
+      });
+      await Promise.all([initial, replacement]);
+      expect(firstSettled).toBe(true);
+      expect(auth.session.user.id).toBe('actor-B');
+      expect(auth.session.sessionId).toBe('sid-B');
+      expect(assign).not.toHaveBeenCalled();
+    },
+  );
+  it('stages preferences behind the validated me session and publishes atomically', async () => {
+    const prefs = deferred();
+    h.api.mockImplementation((path) =>
+      Promise.resolve(path.endsWith('/me') ? principal() : {}),
+    );
+    h.preferences.mockImplementation(() => prefs.promise);
+    const pending = auth.loadSession();
+    await vi.waitFor(() => expect(h.preferences).toHaveBeenCalled());
+    expect(h.preferences.mock.calls[0][1].expectedSessionId).toBe('one');
+    expect(auth.session.ready).toBe(false);
+    expect(auth.session.user).toBeNull();
+    prefs.resolve({
+      revision: '0',
+      palette: 'porcelain',
+      timeZone: null,
+      effectiveTimeZone: 'UTC',
+      applicationTimeZone: 'UTC',
+    });
+    await pending;
+    const { preferences } = await import('../src/lib/preferences');
+    expect(auth.session.ready).toBe(true);
+    expect(preferences.palette).toBe('porcelain');
+  });
+  it('does not apply a same-sub GET that predates a successful PATCH', async () => {
+    await bootstrap();
+    const old = deferred();
+    h.preferences.mockImplementation((_path, options) =>
+      options?.method === 'PATCH'
+        ? Promise.resolve({
+            revision: '1',
+            palette: 'porcelain',
+            timeZone: null,
+            effectiveTimeZone: 'UTC',
+            applicationTimeZone: 'UTC',
+          })
+        : old.promise,
+    );
+    const refresh = auth.loadSession(true);
+    await vi.waitFor(() => expect(h.preferences).toHaveBeenCalledTimes(2));
+    await auth.savePreferences('0', { palette: 'porcelain' });
+    old.resolve({
+      revision: '0',
+      palette: 'default',
+      timeZone: null,
+      effectiveTimeZone: 'UTC',
+      applicationTimeZone: 'UTC',
+    });
+    await refresh;
+    const { preferences } = await import('../src/lib/preferences');
+    expect(preferences.value.revision).toBe('1');
+    expect(preferences.palette).toBe('porcelain');
+  });
   it('waits for UI timezone before publishing the first session', async () => {
     const ui = deferred();
     h.api.mockImplementation((path) =>

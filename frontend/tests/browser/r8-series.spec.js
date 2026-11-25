@@ -96,6 +96,18 @@ async function fixture(page, options = {}) {
   });
   page.on('pageerror', (error) => errors.push(error.message));
   await page.route('**/api/**', async (route) => {
+    if (new URL(route.request().url()).pathname === '/api/preferences') {
+      await route.fulfill({
+        json: {
+          revision: '0',
+          palette: 'default',
+          timeZone: null,
+          effectiveTimeZone: 'UTC',
+          applicationTimeZone: 'UTC',
+        },
+      });
+      return;
+    }
     const request = route.request(),
       url = new URL(request.url()),
       path = url.pathname;
