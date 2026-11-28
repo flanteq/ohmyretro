@@ -29,6 +29,7 @@ export function testConfig(
     boards?: Partial<AppConfig['boards']>;
     jwtSecret?: string;
     database?: DatabaseConfig;
+    ai?: { summary: unknown };
   } = {},
 ): AppConfig {
   return validateConfig({
@@ -46,7 +47,36 @@ export function testConfig(
     },
     auth: { jwtSecret: overrides.jwtSecret ?? FIXTURE_SECRET },
     boards: overrides.boards,
+    ai: overrides.ai,
   });
 }
 export const fixtureFingerprint = (operation: string, business: unknown) =>
   commandFingerprint(operation, business, FIXTURE_SECRET);
+
+// Synthetic fixtures only; these keys are never installation credentials.
+export const syntheticAiSummary = () => ({
+  enabled: true,
+  encryption: {
+    activeKeyId: 'test',
+    keys: { test: Buffer.alloc(32, 7).toString('base64') },
+    identityKey: Buffer.alloc(32, 9).toString('base64'),
+  },
+  default: {
+    provider: 'openai-compatible',
+    model: 'fixture-model',
+    baseUrl: 'https://llm.example.invalid/v1',
+    auth: { mode: 'bearer', apiKey: 'synthetic-system-key' },
+    transport: { mode: 'direct', apiTrustProfile: 'public' },
+  },
+  egress: {
+    requireProxy: false,
+    rules: [
+      {
+        id: 'fixture',
+        endpointOrigin: 'https://llm.example.invalid',
+        basePath: '/v1',
+        allowPublicAddresses: true,
+      },
+    ],
+  },
+});

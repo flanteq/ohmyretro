@@ -272,6 +272,9 @@ export function getAvatarUrl(id: string) {
 export function avatarVersionUrl(
   id: string,
   version: string | null | undefined,
+  basePath = '',
 ) {
-  return version ? `/avatars/${id}/${version}.png?t=${version}` : null;
+  return version
+    ? `${basePath}/avatars/${id}/${version}.png?t=${version}`
+    : null;
 }

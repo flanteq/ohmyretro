@@ -5,7 +5,10 @@ import {
   preferencesPatch,
 } from './preferences.validation';
 import { PALETTES } from './preferences.types';
-import { DEV_ALLOW_PAST_ACTION_ITEM_DUE_DATES } from '../action-items/development-policy';
+import {
+  DEV_ALLOW_PAST_ACTION_ITEM_DUE_DATES,
+  DEV_BYPASS_SYSTEM_AI_DAILY_QUOTA,
+} from '../development/flags';
 import { errorStatus, isPublicErrorCode } from '../boards/board-command.types';
 
 describe('R15 private preference validation', () => {
@@ -27,6 +30,7 @@ describe('R15 private preference validation', () => {
   });
   it('ships with the server/client due-date lower bound enabled', () => {
     expect(DEV_ALLOW_PAST_ACTION_ITEM_DUE_DATES).toBe(false);
+    expect(DEV_BYPASS_SYSTEM_AI_DAILY_QUOTA).toBe(false);
   });
   it('accepts only sparse allowlisted patches and canonical revisions', () => {
     expect(

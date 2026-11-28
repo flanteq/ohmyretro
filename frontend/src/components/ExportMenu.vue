@@ -11,6 +11,10 @@ import {
 } from '../lib/session';
 import { locale, t } from '../lib/i18n';
 import {
+  createBoardLifecycle,
+  capturedLifecycle,
+} from '../lib/board-lifecycle';
+import {
   EXPORT_MAX_BYTES,
   EXPORT_TIMEOUT_MS,
   REPORT_TYPES,
@@ -30,6 +34,7 @@ const props = defineProps({
   menuLabel: String,
 });
 const actorSession = captureSession();
+const lifecycle = createBoardLifecycle();
 const status = ref(null),
   root = ref(null),
   retryButton = ref(null),
@@ -84,6 +89,7 @@ async function refreshStatus() {
     )
       return;
     if (!validExportStatus(result)) throw new Error('EXPORT_UNAVAILABLE');
+    if (lifecycle.observe(result)) downloadController?.abort();
     status.value = result;
     if (!result.authorsAllowed) includeAuthors.value = false;
     if (!result.canExport) downloadController?.abort();
@@ -129,6 +135,8 @@ async function download(format, close) {
   busy.value = true;
   announcement.value = t('app.export.preparing');
   const controller = new AbortController();
+  const ticket = lifecycle.epoch;
+  const generation = lifecycle.generation;
   downloadController = controller;
   let timedOut = false;
   const timeout = setTimeout(() => {
@@ -140,6 +148,7 @@ async function download(format, close) {
     const result = await apiBlob(path, {
       method: 'POST',
       body: {
+        ...capturedLifecycle(generation),
         format,
         includeAuthors: Boolean(authorsAllowed.value && includeAuthors.value),
         locale: locale.value,
@@ -147,6 +156,7 @@ async function download(format, close) {
       type: REPORT_TYPES[format],
       maxBytes: EXPORT_MAX_BYTES,
       signal: controller.signal,
+      isCurrent: () => current() && lifecycle.current(ticket),
       cache: 'no-store',
       headers: { Accept: REPORT_TYPES[format] },
     });
@@ -156,6 +166,7 @@ async function download(format, close) {
         format,
         () =>
           current() &&
+          lifecycle.current(ticket) &&
           downloadController === controller &&
           !controller.signal.aborted &&
           permitted.value,
@@ -300,6 +311,21 @@ onBeforeUnmount(dispose);
               </button>
             </template>
             <template v-else-if="permitted">
+              <p
+                v-if="
+                  status.aiSummary?.included ||
+                  status.aiSummary?.savedResultState === 'stale'
+                "
+                class="dropdown-heading ai-export-hint"
+              >
+                {{
+                  t(
+                    status.aiSummary.included
+                      ? 'app.aiSummary.exportIncluded'
+                      : 'app.aiSummary.exportStale',
+                  )
+                }}
+              </p>
               <button
                 v-if="authorsAllowed"
                 type="button"

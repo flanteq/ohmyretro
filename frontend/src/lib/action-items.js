@@ -4,7 +4,7 @@ import {
   applicationTimeZone,
   calendarDay,
 } from './display-time';
-import { DEV_ALLOW_PAST_ACTION_ITEM_DUE_DATES } from '../../../src/action-items/development-policy.ts';
+import { DEV_ALLOW_PAST_ACTION_ITEM_DUE_DATES } from '../../../src/development/flags.ts';
 
 export const ACTION_ITEM_STATUSES = [
   'open',

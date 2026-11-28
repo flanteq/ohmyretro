@@ -6,6 +6,7 @@ import { SecuritySettings } from './security.settings';
 import { SessionService } from './session.service';
 import { RateLimitError } from './rate-limiter';
 import * as cookie from 'cookie';
+import { logicalPath } from '../config/app-path';
 
 type OAuthRequest = Request & { oauthRedirect?: string };
 export function safeAuthRedirect(value: unknown) {
@@ -28,7 +29,12 @@ export class OAuthStateStore {
     return createHash('sha256').update(value).digest('hex');
   }
   private provider(req: Request) {
-    return req.originalUrl.includes('/google') ? 'google' : 'github';
+    const path =
+      logicalPath(
+        this.settings.config.app.basePath,
+        req.originalUrl,
+      )?.toLowerCase() ?? '';
+    return path.startsWith('/api/auth/google') ? 'google' : 'github';
   }
   private name(state: string) {
     return `oauth_${this.hash(state).slice(0, 24)}`;

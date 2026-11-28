@@ -4,6 +4,11 @@ import { boardCommandApplied, boardCommandFailure } from './board-command';
 import { replaceById, applyBoardEvent } from './board-state';
 import { sourceRead } from './board-privacy';
 import { onCalendarChange } from './display-time';
+import {
+  createBoardLifecycle,
+  capturedLifecycle,
+  sameLifecycle,
+} from './board-lifecycle';
 
 export const boardActionItemsReadDenied = (error) =>
   (error?.status === 403 && error.code === 'ACCESS_DENIED') ||
@@ -39,6 +44,7 @@ export function createHttpActionItems(
     activeRead;
   const isCurrent = () => !disposed && !denied && actorCurrent();
   const mutate = mutation || createBoardApiScope(actorId, isCurrent);
+  const lifecycle = createBoardLifecycle();
   function clear() {
     ready.value = false;
     state.actionItems = [];
@@ -67,7 +73,13 @@ export function createHttpActionItems(
       if (!isCurrent() || requestId !== sequence) return false;
       if (result.board?.id !== boardId || !Array.isArray(result.items))
         throw new Error('PROTOCOL_MISMATCH');
-      state.board = result.board;
+      lifecycle.observe(result);
+      state.board = {
+        ...result.board,
+        ...(lifecycle.generation === undefined
+          ? {}
+          : { lifecycleGeneration: lifecycle.generation }),
+      };
       state.today = result.today || '';
       state.timeZone = result.timeZone;
       state.actionItems = result.items;
@@ -116,7 +128,13 @@ export function createHttpActionItems(
     if (!isCurrent())
       return boardCommandFailure('COMMAND_CANCELLED', 'cancelled');
     if (busy.value || !ready.value) return boardCommandFailure('COMMAND_BUSY');
+    if (
+      Object.hasOwn(payload, 'expectedLifecycleGeneration') &&
+      !sameLifecycle(payload.expectedLifecycleGeneration, lifecycle.generation)
+    )
+      return boardCommandFailure('BOARD_LIFECYCLE_STALE');
     busy.value = true;
+    const ticket = lifecycle.epoch;
     try {
       const metadata = operation === 'action-item:update';
       const removing = operation === 'action-item:delete';
@@ -127,6 +145,11 @@ export function createHttpActionItems(
           operation,
           method: removing ? 'DELETE' : metadata ? 'PATCH' : 'POST',
           body: {
+            ...capturedLifecycle(
+              Object.hasOwn(payload, 'expectedLifecycleGeneration')
+                ? payload.expectedLifecycleGeneration
+                : lifecycle.generation,
+            ),
             expectedVersion: payload.expectedVersion,
             ...(removing
               ? { confirmed: payload.confirmed }
@@ -134,9 +157,10 @@ export function createHttpActionItems(
                 ? { patch: payload.patch }
                 : { status: payload.status }),
           },
+          isCurrent: () => isCurrent() && lifecycle.current(ticket),
         },
       );
-      if (!isCurrent())
+      if (!isCurrent() || !lifecycle.current(ticket))
         return boardCommandFailure('COMMAND_CANCELLED', 'cancelled');
       if (boardCommandApplied(outcome) && outcome.value) {
         const { sourceCard, ...common } = outcome.value;
@@ -149,6 +173,8 @@ export function createHttpActionItems(
         forgetActionItem(payload.actionItemId, false);
       // Write-forbidden does not imply read denial. Fresh reads decide access.
       await refresh(true);
+      if (!lifecycle.current(ticket))
+        return boardCommandFailure('BOARD_LIFECYCLE_STALE', 'cancelled');
       if (
         (boardCommandApplied(outcome) ||
           outcome.code === 'ACTION_ITEM_NOT_FOUND') &&
@@ -184,5 +210,8 @@ export function createHttpActionItems(
     forgetActionItem,
     deny,
     dispose,
+    get lifecycleGeneration() {
+      return lifecycle.generation;
+    },
   };
 }

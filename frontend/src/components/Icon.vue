@@ -17,6 +17,7 @@ import {
   LockKeyhole,
   LogOut,
   MessageCircle,
+  MessageCircleQuestionMark,
   Moon,
   MoreHorizontal,
   Play,
@@ -49,6 +50,7 @@ import {
   Heart,
   PartyPopper,
   Projector,
+  TriangleAlert,
 } from '@lucide/vue';
 defineProps({
   name: { type: String, default: 'plus' },
@@ -88,6 +90,7 @@ const icons = {
   close: X,
   group: Layers,
   sparkles: Sparkles,
+  icebreaker: MessageCircleQuestionMark,
   owner: Crown,
   moderator: Star,
   participant: User,
@@ -104,11 +107,66 @@ const icons = {
   hand: Hand,
   heart: Heart,
   celebrate: PartyPopper,
+  warning: TriangleAlert,
 };
 </script>
 <template>
   <svg
-    v-if="name === 'anonymous'"
+    v-if="name === 'board-finish'"
+    :width="size"
+    :height="size"
+    viewBox="0 0 24 24"
+    fill="none"
+    stroke="currentColor"
+    stroke-width="1.8"
+    stroke-linecap="round"
+    stroke-linejoin="round"
+    class="retro-board-finish-icon"
+    aria-hidden="true"
+    focusable="false"
+  >
+    <path d="M5 21V3h15v12H5" />
+    <path
+      d="M5 3h5v4H5ZM15 3h5v4h-5ZM10 7h5v4h-5ZM5 11h5v4H5ZM15 11h5v4h-5Z"
+      fill="currentColor"
+      stroke="none"
+    />
+  </svg>
+  <svg
+    v-else-if="name === 'series-continue' || name === 'board-reopen'"
+    :width="size"
+    :height="size"
+    viewBox="0 0 24 24"
+    fill="none"
+    stroke="currentColor"
+    stroke-width="1.8"
+    stroke-linecap="round"
+    stroke-linejoin="round"
+    :class="
+      name === 'series-continue'
+        ? 'retro-series-continue-icon'
+        : 'retro-board-reopen-icon'
+    "
+    aria-hidden="true"
+    focusable="false"
+  >
+    <template v-if="name === 'series-continue'">
+      <g transform="scale(.78)" stroke-width="2.3">
+        <rect width="7" height="9" x="3" y="3" rx="1" />
+        <rect width="7" height="5" x="14" y="3" rx="1" />
+        <rect width="7" height="9" x="14" y="12" rx="1" />
+        <rect width="7" height="5" x="3" y="16" rx="1" />
+      </g>
+      <path d="M15 20h7m-3-3 3 3-3 3" />
+    </template>
+    <template v-else>
+      <path
+        d="M12 3h8a1 1 0 0 1 1 1v16a1 1 0 0 1-1 1h-8M16 6v12M2 12h10m-4-4 4 4-4 4"
+      />
+    </template>
+  </svg>
+  <svg
+    v-else-if="name === 'anonymous'"
     :width="size"
     :height="size"
     viewBox="0 0 24 24"

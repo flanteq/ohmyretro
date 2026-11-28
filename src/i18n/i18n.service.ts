@@ -2,12 +2,6 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { Injectable } from '@nestjs/common';
 
-export type LanguageMeta = {
-  code: string;
-  name: string;
-  flag: string;
-};
-
 export interface TranslationTree {
   [key: string]: string | TranslationTree;
 }
@@ -16,11 +10,6 @@ export interface TranslationTree {
 export class I18nService {
   private translations = new Map<string, TranslationTree>();
   private baseLanguage = 'en';
-
-  private languages: LanguageMeta[] = [
-    { code: 'en', name: 'English', flag: '🇬🇧' },
-    { code: 'ru', name: 'Русский', flag: '🇷🇺' },
-  ];
 
   constructor() {
     const dir = path.join(process.cwd(), 'src/i18n/lang');
@@ -53,25 +42,10 @@ export class I18nService {
     }
   }
 
-  getLanguages(): LanguageMeta[] {
-    return this.languages;
-  }
-
   getTranslations(lang: string): TranslationTree {
     return (
       this.translations.get(lang) || this.translations.get(this.baseLanguage)!
     );
-  }
-
-  // For future improvements
-  translate(lang: string, key: string): string | TranslationTree {
-    const dict = this.getTranslations(lang);
-    const result = key
-      .split('.')
-      .reduce<
-        string | TranslationTree | undefined
-      >((obj, part) => (typeof obj === 'object' ? obj?.[part] : undefined), dict);
-    return result ?? key;
   }
 
   // Deep merge withfallback to base

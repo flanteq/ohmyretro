@@ -363,7 +363,7 @@ test('grouped child comments omit form spacing while keeping independent folds, 
   // The same spacing rule follows actual form availability for a root in a non-commenting phase.
   const close = await boardPost(page, `/api/boards/${boardId}/close`);
   expect(close.ok()).toBe(true);
-  await expect(page.locator('.phase-label')).toHaveText('Ретро завершено');
+  await expect(page.locator('.phase-label')).toHaveText('Завершено');
   await expect(rootInput).toHaveCount(0);
   await expect(
     root.locator(':scope > .card-face > .comments .comment-row'),

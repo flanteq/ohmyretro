@@ -4,6 +4,8 @@ const { isIP } = require('node:net');
 const { X509Certificate } = require('node:crypto');
 const { rootCertificates } = require('node:tls');
 const YAML = require('yaml');
+const { normalizeBasePath, appPath } = require('./app-path.cjs');
+const { normalizeAiSummaryConfig } = require('./ai-summary-config.cjs');
 
 const DEFAULT_CONFIG_PATH = '/config/config.yml';
 function fail(key, code = 'INVALID') {
@@ -130,18 +132,25 @@ function tlsSettings(input, key, active, configDirectory) {
   return { rejectUnauthorized, ca, ...(caFile ? { caFile } : {}) };
 }
 function validateConfig(raw, configDirectory = '.') {
-  object(raw, ['version', 'app', 'database', 'auth', 'boards'], 'config');
+  object(raw, ['version', 'app', 'database', 'auth', 'boards', 'ai'], 'config');
   if (raw.version !== 1) fail('version');
   const app = object(
     raw.app,
     [
       'publicOrigins',
+      'basePath',
       'trustedProxyCidrs',
       'allowInsecureLocalhost',
       'displayTimeZone',
     ],
     'app',
   );
+  let basePath;
+  try {
+    basePath = normalizeBasePath(app.basePath);
+  } catch {
+    fail('app.basePath');
+  }
   const allowInsecureLocalhost = boolean(
     app.allowInsecureLocalhost,
     false,
@@ -249,7 +258,12 @@ function validateConfig(raw, configDirectory = '.') {
         target.username ||
         target.password ||
         target.hash ||
-        !publicOrigins.includes(target.origin)
+        !publicOrigins.includes(target.origin) ||
+        (enabled &&
+          basePath &&
+          (target.pathname !==
+            appPath(basePath, `/api/auth/${name}/callback`) ||
+            target.search))
       )
         fail(`${key}.callbackUrl`);
     }
@@ -298,7 +312,7 @@ function validateConfig(raw, configDirectory = '.') {
   }
   const boards = object(
     raw.boards === undefined ? {} : raw.boards,
-    ['maxConcurrent', 'maxConnectionsPerBoard'],
+    ['maxConcurrent', 'maxConnectionsPerBoard', 'trashRetentionDays'],
     'boards',
   );
   // Validate the entire structural schema before opening any referenced certificate.
@@ -306,6 +320,7 @@ function validateConfig(raw, configDirectory = '.') {
     version: 1,
     app: {
       publicOrigins,
+      basePath,
       trustedProxyCidrs,
       allowInsecureLocalhost,
       displayTimeZone,
@@ -319,6 +334,12 @@ function validateConfig(raw, configDirectory = '.') {
     },
     auth: { jwtSecret, google, github, ldap },
     boards: {
+      trashRetentionDays: integer(
+        boards.trashRetentionDays,
+        14,
+        'boards.trashRetentionDays',
+        3650,
+      ),
       maxConcurrent: integer(boards.maxConcurrent, 30, 'boards.maxConcurrent'),
       maxConnectionsPerBoard: integer(
         boards.maxConnectionsPerBoard,
@@ -338,6 +359,13 @@ function validateConfig(raw, configDirectory = '.') {
   resolved.database.ssl = {
     enabled: sslEnabled,
     ...tlsSettings(ssl, 'database.ssl', sslEnabled, configDirectory),
+  };
+  const ai = object(raw.ai === undefined ? {} : raw.ai, ['summary'], 'ai');
+  resolved.ai = {
+    summary: normalizeAiSummaryConfig(ai.summary, {
+      resolveCa: (caFile, key) =>
+        tlsSettings({ caFile }, key, true, configDirectory).ca,
+    }),
   };
   return freeze(resolved);
 }

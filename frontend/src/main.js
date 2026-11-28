@@ -9,10 +9,11 @@ import Board from './pages/Board.vue';
 import Profile from './pages/Profile.vue';
 import NotFound from './pages/NotFound.vue';
 import { loadSession, session, safeRedirect } from './lib/session';
+import { appPath } from './lib/app-path';
 import './style.css';
 
 export const router = createRouter({
-  history: createWebHistory(),
+  history: createWebHistory(appPath('/')),
   routes: [
     { path: '/', component: Login },
     { path: '/myboards', component: MyBoards, meta: { auth: true } },

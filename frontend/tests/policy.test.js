@@ -93,8 +93,11 @@ it('uses G2 source-author placement independently of the discussion edit ban and
     ])
       for (const author of ['u', 'foreign']) {
         const permitted =
-          ['owner', 'moderator'].includes(role) ||
-          (role === 'participant' && phase === 'brainstorm' && author === 'u');
+          phase !== 'closed' &&
+          (['owner', 'moderator'].includes(role) ||
+            (role === 'participant' &&
+              phase === 'brainstorm' &&
+              author === 'u'));
         for (const action of ['card:group', 'card:ungroup', 'card:move'])
           expect(
             can(current, role, phase, 'u', action, { id: 'source', author }),
@@ -125,4 +128,66 @@ it('uses G2 source-author placement independently of the discussion edit ban and
     }),
   ).toBe(false);
   expect(can(current, 'readonly', 'voting', 'u', 'card:like')).toBe(true);
+});
+
+describe('closed board content', () => {
+  const roles = ['owner', 'moderator', 'participant', 'readonly'];
+  const actions = [
+    'card:create',
+    'card:edit',
+    'card:delete',
+    'card:like',
+    'card:move',
+    'card:group',
+    'card:ungroup',
+    'comment:create',
+    'comment:delete',
+  ];
+  const current = {
+    global: GLOBAL_POLICY,
+    board: BOARD_POLICY,
+    phase: PHASE_POLICY,
+  };
+
+  it('denies content writes for every role and author, including legacy global grants', () => {
+    const permissive = {
+      ...current,
+      global: {
+        ...current.global,
+        ...Object.fromEntries(actions.map((action) => [action, roles])),
+      },
+    };
+    for (const policies of [current, permissive])
+      for (const role of roles)
+        for (const author of ['u', 'foreign'])
+          for (const action of actions)
+            expect(
+              can(policies, role, 'closed', 'u', action, { author }),
+              `${role}/${author}/${action}`,
+            ).toBe(false);
+  });
+
+  it('preserves phase-independent board management and owner reopen/delete rights', () => {
+    for (const role of roles)
+      for (const action of [
+        'board:manage',
+        'board:manage:role',
+        'board:state:reopen',
+        'board:delete',
+      ])
+        expect(can(current, role, 'closed', 'u', action)).toBe(
+          GLOBAL_POLICY[action]?.includes(role) || false,
+        );
+  });
+
+  it('allows the same existing placement permissions again after reopening', () => {
+    for (const role of ['owner', 'moderator', 'participant'])
+      for (const action of ['card:move', 'card:group', 'card:ungroup']) {
+        const ownCard = { author: 'u' };
+        expect(can(current, role, 'closed', 'u', action, ownCard)).toBe(false);
+        expect(can(current, role, 'brainstorm', 'u', action, ownCard)).toBe(
+          true,
+        );
+      }
+  });
 });

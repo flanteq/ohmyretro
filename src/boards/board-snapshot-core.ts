@@ -19,6 +19,7 @@ type ImmutableJson<T> = T extends Date
 // requester fields or subscription cursor may enter this retained core.
 function allowlisted(state: State) {
   const board = pick(state.board, [
+    'lifecycleGeneration',
     'anonymous',
     'id',
     'hide_ideas',

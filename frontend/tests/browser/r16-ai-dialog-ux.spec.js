@@ -1,0 +1,204 @@
+import { test, expect } from '@playwright/test';
+import { aiFixture, aiBoard, openAiViewer } from './r16-ai-summary-fixture';
+
+test.use({ trace: 'off' });
+for (const [language, width, theme] of [
+  ['ru', 390, 'dark'],
+  ['en', 1440, 'light'],
+])
+  test(`AI dialog UX keeps error recovery and concise consent in ${language} at ${width}/${theme}`, async ({
+    page,
+  }) => {
+    const ru = language === 'ru';
+    const mock = await aiFixture(page, {
+      language,
+      theme,
+      result: false,
+      authMode: 'bearer',
+    });
+    let previewCount = 0;
+    await page.route('**/api/boards/*/ai-summary/preview', async (route) => {
+      previewCount++;
+      const body = route.request().postDataJSON();
+      await route.fulfill({
+        json: {
+          protocol: 'ai-summary-v1',
+          boardId: aiBoard,
+          revision: mock.snapshot().revision,
+          ...body,
+          previewToken: `synthetic-dialog-preview-${previewCount}`,
+          expiresAt: new Date(
+            Date.now() + (previewCount === 1 ? -10000 : 300000),
+          ).toISOString(),
+          route: {
+            source: 'server_default',
+            provider: 'openai-compatible',
+            model: 'synthetic-model',
+            recipient: {
+              origin: 'https://configured.example',
+              basePath: '/',
+              downstreamKnown: false,
+            },
+            transportMode: 'direct',
+            authMode: 'bearer',
+          },
+          quota: { kind: 'dev_bypass', available: true },
+          contextScope: 'cards-counts-v2',
+          contextBytes: 100,
+          consentVersion: 1,
+          limits: {},
+          warnings: [],
+        },
+      });
+    });
+    mock.failNextRead();
+    await page.setViewportSize({ width, height: 1000 });
+    await page.goto('/myboards');
+    await openAiViewer(page);
+    const dialog = page.locator('.ai-summary-dialog');
+    const retry = dialog.getByRole('button', {
+      name: ru ? 'Повторить' : 'Try again',
+      exact: true,
+    });
+    await expect(
+      dialog.getByRole('button', {
+        name: ru ? 'Обновить состояние' : 'Refresh status',
+        exact: true,
+      }),
+    ).toHaveCount(0);
+    await expect(retry).toBeVisible();
+    await retry.click();
+    await expect(dialog).toContainText(
+      ru
+        ? 'Сохранённой ИИ-сводки пока нет.'
+        : 'There is no saved AI summary yet.',
+    );
+    await expect(
+      dialog.locator('.ai-dialog-footnote, .ai-viewer-tools'),
+    ).toHaveCount(0);
+    await dialog
+      .getByRole('button', {
+        name: ru ? 'Создать ИИ-сводку' : 'Create AI Summary',
+        exact: true,
+      })
+      .click();
+    await expect(dialog.locator('.ai-route-meta')).toBeVisible();
+    const labels = await dialog.locator('.ai-route-meta dt').allTextContents();
+    expect(labels.indexOf(ru ? 'Провайдер' : 'Provider')).toBeLessThan(
+      labels.indexOf(ru ? 'Адрес сервиса' : 'Service address'),
+    );
+    await expect(dialog).toContainText(
+      ru
+        ? 'После подтверждения запроса указанные выше данные ретроспективы будут переданы указанному сервису.'
+        : 'After you confirm the request, the retrospective data listed above will be sent to the specified service.',
+    );
+    await expect(dialog).toContainText(
+      ru
+        ? 'тексты комментариев и созданные задачи не передаются.'
+        : 'comment text and created tasks are not sent.',
+    );
+    await expect(dialog).toContainText(
+      ru
+        ? 'Запрос может расходовать квоту сервиса и средства владельца API-ключа.'
+        : 'The request may use the service quota and the API key owner’s funds.',
+    );
+    await expect(dialog).toContainText(
+      ru
+        ? 'После создания запроса на ИИ-сводку доску нельзя переоткрыть до завершения выполнения или отмены запроса.'
+        : 'After an AI Summary request is created, the board cannot be reopened until the request finishes or is cancelled.',
+    );
+    await expect(dialog).not.toContainText(
+      ru
+        ? 'Для отладки суточная квота отключена.'
+        : 'The daily quota is disabled for debugging.',
+    );
+    await expect(dialog).toContainText(
+      ru
+        ? 'Время ожидания истекло. Повторите запрос и подтвердите передачу данных.'
+        : 'The waiting time expired. Retry the request and confirm sending the data.',
+    );
+    await expect(retry).toBeVisible();
+    await retry.click();
+    await expect(
+      dialog.getByRole('button', {
+        name: ru ? 'Передать данные и создать' : 'Send data and create',
+        exact: true,
+      }),
+    ).toBeEnabled();
+    expect(previewCount).toBe(2);
+    await dialog
+      .getByRole('button', { name: ru ? 'Назад' : 'Back', exact: true })
+      .click();
+    for (const status of ['queued', 'pending']) {
+      if (status === 'queued') mock.queue();
+      else mock.pending();
+      await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+      await expect(dialog.locator('.ai-job-status')).toHaveText(
+        status === 'queued'
+          ? ru
+            ? 'В очереди'
+            : 'Queued'
+          : ru
+            ? 'Генерация'
+            : 'Generating',
+      );
+      const job = dialog.locator('.ai-job-state');
+      await expect(job).toContainText(
+        ru
+          ? 'Если запрос не завершится до'
+          : 'If the request has not finished by',
+      );
+      await expect(job).toContainText(
+        ru
+          ? 'Для новой попытки создайте запрос заново.'
+          : 'Create a new request to try again.',
+      );
+      await expect(job).not.toContainText('{date}');
+      await expect(dialog.locator('.ai-dialog-footnote')).toHaveCount(0);
+      const typography = await dialog.evaluate((element) => {
+        const name = getComputedStyle(element.querySelector('.ai-board-name'));
+        const status = getComputedStyle(
+          element.querySelector('.ai-job-status'),
+        );
+        const hints = [...element.querySelectorAll('.ai-job-state > p')].map(
+          (node) => {
+            const style = getComputedStyle(node);
+            return [style.fontSize, style.fontWeight, style.color];
+          },
+        );
+        const panel = element.getBoundingClientRect();
+        const last = element
+          .querySelector('.ai-summary-content')
+          .getBoundingClientRect();
+        return {
+          nameSize: parseFloat(name.fontSize),
+          statusSize: parseFloat(status.fontSize),
+          hints,
+          bottomSpace: panel.bottom - last.bottom,
+          padding: parseFloat(getComputedStyle(element).paddingBottom),
+        };
+      });
+      expect(typography.nameSize).toBeGreaterThan(typography.statusSize);
+      expect(
+        typography.hints.every(
+          (hint) => String(hint) === String(typography.hints[0]),
+        ),
+      ).toBe(true);
+      expect(typography.bottomSpace - typography.padding).toBeLessThanOrEqual(
+        2,
+      );
+      await dialog.screenshot({
+        path: test
+          .info()
+          .outputPath(`ai-job-${status}-${language}-${width}-${theme}.png`),
+        animations: 'disabled',
+      });
+    }
+    expect(mock.mutations).toEqual([]);
+    expect(
+      await page.evaluate(
+        () => document.documentElement.scrollWidth <= innerWidth,
+      ),
+    ).toBe(true);
+    expect(mock.errors).toEqual([]);
+  });

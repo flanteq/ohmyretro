@@ -51,7 +51,7 @@ export const GLOBAL_POLICY: Partial<Record<BoardAction, BoardRole[]>> = {
   'board:manage:likes': ['owner', 'moderator'],
   'board:manage:phase': ['owner', 'moderator'],
   'board:manage:role': ['owner', 'moderator'],
-  'board:state:close': ['owner'],
+  'board:state:close': ['owner', 'moderator'],
   'board:state:reopen': ['owner'],
 };
 

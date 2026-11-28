@@ -6,6 +6,11 @@ import {
   boardCommandFailure,
 } from './board-command';
 import { t } from './i18n';
+import {
+  boardGeneration,
+  capturedLifecycle,
+  sameLifecycle,
+} from './board-lifecycle';
 
 // A confirmed immutable target belongs to this mounted identity. An unrelated
 // selection/read cannot redirect it or settle a lost command acknowledgement.
@@ -17,6 +22,7 @@ export function createActionItemDeletion({
   onReadError,
   report,
   confirm = confirmAction,
+  getGeneration = (item) => boardGeneration(item?.board),
 }) {
   const pending = shallowRef(null),
     unknown = ref(false),
@@ -71,7 +77,8 @@ export function createActionItemDeletion({
         outcome.code === 'ACTION_ITEM_NOT_FOUND'
       )
         forget(intent.actionItemId);
-      if (!boardCommandApplied(outcome)) report?.(boardCommandError(outcome));
+      if (!boardCommandApplied(outcome) && outcome.status !== 'cancelled')
+        report?.(boardCommandError(outcome));
       return outcome;
     } finally {
       if (current(epoch)) busy.value = false;
@@ -94,6 +101,7 @@ export function createActionItemDeletion({
         boardId: candidate.boardId,
         version: candidate.version,
         title: candidate.title,
+        ...capturedLifecycle(getGeneration(candidate)),
       };
       confirming.value = true;
       confirmationId = target.id;
@@ -111,6 +119,16 @@ export function createActionItemDeletion({
       if (!accepted) return null;
       const latest = await read(target.id, epoch);
       if (!current(epoch) || !latest) return null;
+      if (
+        !sameLifecycle(
+          target.expectedLifecycleGeneration,
+          getGeneration(latest),
+        )
+      ) {
+        const outcome = boardCommandFailure('BOARD_LIFECYCLE_STALE');
+        report?.(boardCommandError(outcome));
+        return outcome;
+      }
       if (!latest.capabilities?.canDelete) {
         report?.(
           boardCommandError(
@@ -128,6 +146,7 @@ export function createActionItemDeletion({
         actionItemId: target.id,
         expectedVersion: target.version,
         confirmed: true,
+        ...capturedLifecycle(target.expectedLifecycleGeneration),
       });
       const outcome = await retry();
       if (!current(epoch) || outcome?.code !== 'ACTION_ITEM_VERSION_CONFLICT')

@@ -14,6 +14,7 @@ export function pick<T extends object, K extends keyof T>(
   return out;
 }
 const BOARD = [
+  'lifecycleGeneration',
   'anonymous',
   'hide_ideas',
   'hide_votes',
@@ -443,6 +444,13 @@ export function projectEvent(event: string, value: unknown): unknown {
   if (event === 'state:timer') return projectTimer(value);
   const source = record(value);
   switch (event) {
+    case 'event:board:cue':
+      return fields(value, [
+        'eventId',
+        'lifecycleGeneration',
+        'createdAt',
+        'expiresAt',
+      ]);
     case 'state:presentation':
       return projectPresentation(value);
     case 'state:presentation:hand':
@@ -517,7 +525,7 @@ export function projectEvent(event: string, value: unknown): unknown {
     case 'event:series:invalidate':
       return fields(value, ['boardId']);
     case 'event:board:delete':
-      return fields(value, ['boardId']);
+      return fields(value, ['boardId', 'reason', 'lifecycleGeneration']);
     case 'state:board:visibility':
     case 'state:board:phase':
       return projectBoard(source);

@@ -1,116 +1,144 @@
 # OhMyRetro
 
-**OhMyRetro — self-hosted сервис для командных ретроспектив.** Участники собирают
-идеи на общей доске, голосуют и обсуждают результаты, а ведущий управляет ходом
-встречи. Приложение и данные размещаются на вашем сервере.
+[Русский](README_RU.md) | **English**
 
-## Возможности
+**OhMyRetro is a self-hosted service for team retrospectives.** Participants
+collect ideas on a shared board, vote, and discuss the results while a
+facilitator guides the meeting. The application and its data run on your server.
 
-- **Совместная работа в реальном времени.** Карточки, голоса, комментарии и
-  присутствие участников обновляются у всей команды; после обрыва соединения
-  клиент восстанавливает актуальное состояние.
-- **Последовательные фазы ретро.** Подготовка, сбор идей, голосование,
-  обсуждение и завершение. Доступные действия зависят от текущей фазы и роли.
-- **Гибкие доски.** Шаблоны и настройка колонок, цветовые акценты,
-  перемещение карточек и объединение связанных идей в раскрывающиеся группы.
-  Ведущие могут переносить, объединять и разъединять карточки в любой фазе.
-  Обычные участники управляют своими карточками в сборе идей; автор родительской
-  карточки может перемещать всю стопку, включая чужие вложенные карточки.
-- **Голосование и обсуждение.** Настраиваемый лимит голосов и комментарии
-  к карточкам помогают команде выбрать и разобрать важные вопросы.
-  При объединении голоса собираются на родительской карточке: один голос
-  пользователя на группу, дубликаты освобождают его лимит. При разъединении
-  голоса остаются у прежней родительской карточки.
-- **Поиск на доске.** Поиск по видимому тексту карточек и стопок с переходом
-  к совпадению; колонки и остальные карточки остаются на месте.
-- **Презентация в обсуждении.** Ведущий вручную выбирает карточку или стопку,
-  команда синхронно видит её крупнее по центру и комментирует родительскую
-  карточку. Пульт с поиском позволяет менять цель без завершения показа;
-  участники могут отправлять реакции и поднимать руку. После завершения
-  показа у каждого восстанавливается свой вид доски.
-  Показываемая стопка защищена от изменения, остальные карточки сохраняют
-  обычные права доступа.
-- **Скрытые идеи и голосование.** Независимые режимы позволяют сначала
-  собрать собственные идеи и оценки без чужих подсказок. Ведущий может
-  раскрыть данные вручную. Повторно включить скрытие можно в любой фазе:
-  для идей — без карточек, для голосования — без голосов. Удаление последних
-  соответствующих данных возвращает эту возможность.
-- **Анонимные доски.** Авторы карточек, комментариев и текущие редакторы
-  скрыты от других участников, включая владельца и модераторов. Свои карточки
-  остаются доступны автору; права ведущих сохраняются. Режим выбирается
-  при создании и после этого не меняется; отчёты не содержат авторов.
-- **Отчёты после встречи.** Полный PDF или Markdown с карточками, группами,
-  комментариями и голосами; подписи авторов можно отключить.
-- **Задачи после ретро.** Задачи из карточек или вручную, ответственные,
-  сроки и статусы, личный список назначений и фильтры досок по незавершённым
-  задачам. Обязательства сохраняются после завершения встречи.
-- **Серии встреч.** Продолжение завершённого ретро с сохранением ведущих,
-  история встреч и незавершённые задачи всей предыдущей цепочки.
-  На странице «Мои доски» доступны поиск по названию и фильтры по дате,
-  фазе, серии, задачам и текущей роли. Доски собраны в общий список;
-  роль пользователя видна на каждой карточке.
-- **Редактирование без конфликтов.** Другие участники видят занятую карточку;
-  черновики новых карточек и комментариев изолированы по пользователям
-  и сохраняются в браузере.
-- **Инструменты ведущего.** Управление фазами, таймер, роли владельца,
-  модератора и участника, вопросы для знакомства в подготовке.
-- **Разные способы входа.** Гостевые профили, LDAP, Google и GitHub;
-  доступность провайдеров задаёт администратор. Есть профиль, загрузка аватара,
-  личная палитра и часовая зона.
-- **Управление доступом.** Доски с паролем, серверная проверка прав,
-  отзыв сессий. Повторное открытие одной доски заменяет прежнее подключение
-  пользователя, сохраняя подключения к другим доскам.
-- **Удобная рабочая область.** Скрываемые боковые панели, независимая
-  прокрутка колонок, плавное раскрытие карточек и групп, светлая и тёмная
-  темы, русский и английский языки, адаптация к небольшим экранам.
+## Features
 
-## Размещение и нагрузка
+- **Real-time collaboration.** Cards, votes, comments, and participant presence
+  update for the whole team. After a connection drops, the client recovers the
+  current board state.
+- **Meeting phases.** Preparation, idea collection, voting, discussion, and
+  completion. Available actions depend on the phase and the user's role.
+  Owners and moderators can finish a retrospective; only the owner can reopen it.
+- **Flexible boards.** Templates, configurable columns and colors, card movement,
+  and related ideas combined into expandable stacks. Facilitators can move,
+  group, and ungroup cards until the retrospective finishes. Cards and columns
+  then become read-only; reopen the board to change them. Action items, access
+  management, and board deletion remain available under their usual permissions.
+  Regular participants manage their own cards during idea collection; the author
+  of a parent card can move its entire stack, including other people's children.
+- **Voting and discussion.** Configurable vote limits and card comments help the
+  team select and explore important questions. Grouping collects votes on the
+  parent: one vote per user per stack, with duplicates returned to the user's
+  allowance. Ungrouping leaves the votes on the former parent.
+- **Board search.** Search visible card and stack text and jump to a match while
+  the columns and other cards stay in place.
+- **Presentation during discussion.** A facilitator selects a card or stack;
+  everyone sees it enlarged in the center and can comment on the parent card.
+  A searchable presentation panel changes the target without ending the show.
+  Participants can send reactions and raise their hands. Ending presentation
+  restores each person's board view. The presented stack is protected against
+  changes; other cards retain their usual permissions.
+- **Hidden ideas and voting.** Independent modes let people develop their own
+  ideas and assessments before seeing others. Facilitators can reveal the data
+  manually. Hiding can be enabled again in any phase when there are no cards,
+  for ideas, or no votes, for voting. Removing the last corresponding data makes
+  that option available again.
+- **Anonymous boards.** Card and comment authors and current editors are hidden
+  from other participants, including owners and moderators. Authors still have
+  access to their own cards, and facilitator permissions are preserved. This
+  mode is chosen at creation and cannot be changed later; reports omit authors.
+- **Meeting reports.** Complete PDF or Markdown reports with cards, stacks,
+  comments, and vote counts. Author attribution is optional.
+- **AI summaries on request.** The owner of a completed non-guest board can
+  request a summary from the server's or their own AI provider. A saved, current
+  result is available to participants with read access and included in reports.
+  The feature is optional, disabled by default, and requires explicit consent
+  before sending data.
+- **Action items after the meeting.** Create commitments from cards or manually,
+  assign people, set deadlines and statuses, view personal assignments, and
+  filter boards by unfinished action items. Commitments outlive the meeting.
+- **Meeting series.** Continue a completed retrospective with its facilitators,
+  meeting history, and unfinished action items from the entire previous chain.
+  My boards supports search and filters for creation date, phase, series, action
+  items, and current role. All boards share one list; each card shows your role.
+- **Editing without conflicts.** Other participants see when a card is being
+  edited. Drafts of new cards and comments are isolated by user and saved in
+  the browser.
+- **Facilitator tools.** Phase controls, a timer, owner, moderator and participant
+  roles, and icebreaker questions during preparation.
+- **Sign-in options.** Guest profiles, LDAP, Google, and GitHub. Administrators
+  choose which providers are available. Profiles include avatar upload, a
+  personal palette, and a time zone.
+- **Access control.** Password-protected boards, server-side permission checks,
+  and session revocation. Opening the same board again replaces that user's
+  previous connection while preserving connections to other boards.
+- **Board trash.** Deleted ordinary boards can be restored by their owner
+  within a configurable retention period, 14 days by default. Their position
+  in a meeting series is preserved.
+- **A comfortable workspace.** Collapsible sidebars, independently scrolling
+  columns, smooth card and stack expansion, light and dark themes, Russian and
+  English, and layouts for smaller screens.
 
-Один процесс приложения обслуживает интерфейс, API и совместную работу;
-данные хранятся в PostgreSQL, загруженные аватары — в отдельном каталоге.
-Для production требуется HTTPS reverse proxy. Отдельный frontend-сервер
-не нужен.
+## Hosting and capacity
 
-Синтетическими тестами подтверждена комфортная работа **1500 одновременных
-участников: 30 досок по 50 человек** на описанном в документации оборудовании.
-Значения по умолчанию — 30 открытых досок и 50 подключений на доску;
-администратор может их изменить с учётом ресурсов своей установки.
-Подбор сервера и ограничения оценки — в [требованиях к оборудованию](docs/hardware-requirements.md).
+One application process serves the interface, API, and collaborative features.
+PostgreSQL stores the data; uploaded avatars use a separate directory.
+Production requires an HTTPS reverse proxy. No separate frontend server is needed.
 
-## Документация
+Enabling AI features adds a worker container using the same image. All other
+features work without it.
 
-- [Установка и эксплуатация](docs/deployment.md) — Docker Compose, конфигурация,
-  HTTPS, хранение данных, обновления, миграции и проверка запуска.
-- [Требования к оборудованию](docs/hardware-requirements.md) — подтверждённая
-  нагрузка и ориентировочные характеристики сервера.
-- [Разработка и тестирование](docs/development.md) — запуск из исходников,
-  сборка, структура проекта и изолированные проверки.
-- [Экспорт отчётов](docs/export.md) — форматы, доступ к скачиванию и ограничения.
-- [Личные настройки](docs/profile.md) — палитра, автоматическая и явная часовая зона.
-- [Поиск на доске](docs/board-search.md) — видимые карточки, стопки и переходы.
-- [Презентация карточек](docs/presentation.md) — общий показ, комментарии и возврат к доске.
-- [Скрытые режимы](docs/hidden-modes.md) — собственные идеи и голоса, переключения и раскрытие.
-- [Анонимные доски](docs/anonymous-boards.md) — защита авторства, редактирование и отчёты.
-- [Участие и доступ](docs/participation.md) — попадание в список досок,
-  роли ведущих и право на отчёт.
-- [Задачи](docs/action-items.md) — создание задач, назначения, статусы
-  и работа после завершения ретроспективы.
-- [Серии ретроспектив](docs/series.md) — продолжение встречи, история,
-  прежние задачи и поиск досок.
-- [Выпуск версии](docs/releasing.md) — проверки и публикация образа в GHCR по тегу.
-- [История изменений](CHANGELOG.md) — выпущенные версии и текущий `unreleased`.
-- [Уведомления о сторонних компонентах](THIRD_PARTY_NOTICES.md) — лицензии
-  используемого календаря и его зависимостей.
-- [Схема и параметры конфигурации](docs/configuration.md),
-  [пример YAML](example.config.yml) и [Docker Compose](docker-compose.example.yml).
+Synthetic tests confirmed comfortable operation with **1,500 concurrent
+participants: 30 boards with 50 people each**, on the hardware described in the
+documentation. Defaults are 30 active boards and 50 connections per board;
+administrators can adjust them to match their installation's resources.
+See [hardware requirements](docs/hardware-requirements_EN.md) for server sizing
+and the limits of these estimates.
 
-Документация в основной ветке описывает её текущее состояние. Перед обновлением
-используйте инструкции выбранной версии: возможности из `unreleased` могут
-ещё отсутствовать в последнем опубликованном релизе.
+## Documentation
 
-## Технологии
+- [Installation and operation](docs/deployment_EN.md): Docker Compose,
+  configuration, HTTPS, storage, upgrades, migrations, and startup checks.
+- [Hardware requirements](docs/hardware-requirements_EN.md): verified capacity
+  and approximate server specifications.
+- [Development and testing](docs/development_EN.md): running from source,
+  builds, project structure, and isolated checks.
+- [Report export](docs/export_EN.md): formats, download permissions, and limits.
+- [AI summaries](docs/ai-summary_EN.md): settings, consent, quota, generation
+  status, and saved summaries.
+- [Personal settings](docs/profile_EN.md): palettes and automatic or explicit
+  time zones.
+- [Board search](docs/board-search_EN.md): visible cards, stacks, and navigation.
+- [Card presentation](docs/presentation_EN.md): shared presentation, comments,
+  and returning to the board.
+- [Hidden modes](docs/hidden-modes_EN.md): personal ideas and votes, controls,
+  and revealing data.
+- [Anonymous boards](docs/anonymous-boards_EN.md): authorship protection,
+  editing, and reports.
+- [Participation and access](docs/participation_EN.md): board list membership,
+  facilitator roles, and report permissions.
+- [Action items](docs/action-items_EN.md): creation, assignments, statuses,
+  and work after a retrospective.
+- [Retrospective series](docs/series_EN.md): continuing meetings, history,
+  previous action items, and board search.
+- [Board trash](docs/trash_EN.md): restoration, permanent deletion, and retention.
+- [Releasing](docs/releasing_EN.md): checks and publishing images to GHCR by tag.
+- [Changelog](CHANGELOG.md): released versions and the current `unreleased` work.
+- [Third-party notices](THIRD_PARTY_NOTICES.md): licenses for the calendar,
+  AI transport, and their pinned dependencies.
+- [Configuration schema](docs/configuration_EN.md),
+  [example YAML](example.config.yml), and [Docker Compose](docker-compose.example.yml).
 
-Vue 3 и Vite на клиенте; NestJS, TypeScript и Socket.IO на сервере;
-PostgreSQL 16 для хранения данных. Интерфейс использует собственные CSS-стили
-и SVG-иконки Lucide. Инструкции для локального запуска находятся в
-[руководстве разработчика](docs/development.md).
+Documentation on the main branch describes that branch's current state.
+Before upgrading, use the instructions for your chosen version: `unreleased`
+features may not yet be available in the latest published release.
+
+## Technology
+
+Vue 3 and Vite on the client; NestJS, TypeScript, and Socket.IO on the server;
+PostgreSQL 16 for storage. The interface uses custom CSS and Lucide SVG icons.
+See the [developer guide](docs/development_EN.md) for local setup.
+
+## License
+
+OhMyRetro is licensed under the **GNU Affero General Public License,
+version 3** (`AGPL-3.0-only`). See [LICENSE](LICENSE) for the full text.
+
+Third-party components retain their own licenses. Their
+[notices](THIRD_PARTY_NOTICES.md) and the [font license](assets/report-fonts/OFL.txt)
+are provided separately.

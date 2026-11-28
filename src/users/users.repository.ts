@@ -1,4 +1,10 @@
-import { Injectable, Inject, UnauthorizedException } from '@nestjs/common';
+import {
+  Injectable,
+  Inject,
+  Optional,
+  UnauthorizedException,
+} from '@nestjs/common';
+import { APP_CONFIG, type AppConfig } from '../config/app-config';
 import { Pool, PoolClient } from 'pg';
 import type { LdapIdentity, OAuthIdentity } from '../auth/identity.types';
 import type { AuthUser } from '../auth/auth.context';
@@ -7,7 +13,10 @@ import { avatarVersionUrl } from '../auth/avatar.util';
 
 @Injectable()
 export class UsersRepository {
-  constructor(@Inject('PG_POOL') private pool: Pool) {}
+  constructor(
+    @Inject('PG_POOL') private pool: Pool,
+    @Optional() @Inject(APP_CONFIG) private readonly config?: AppConfig,
+  ) {}
 
   async createGuest(name: string, client?: PoolClient): Promise<AuthUser> {
     const id = randomUUID();
@@ -114,7 +123,11 @@ export class UsersRepository {
     return rows.map(({ id, name, avatar_version }) => ({
       id,
       name,
-      avatarUrl: avatarVersionUrl(id, avatar_version),
+      avatarUrl: avatarVersionUrl(
+        id,
+        avatar_version,
+        this.config?.app.basePath ?? '',
+      ),
     }));
   }
 

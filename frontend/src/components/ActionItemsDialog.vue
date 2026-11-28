@@ -41,6 +41,12 @@ import { applyBoardEvent } from '../lib/board-state';
 import { actionItemToday, actionItemDueDateError } from '../lib/action-items';
 import { ideasHidden } from '../lib/board-visibility';
 import { sourceItem } from '../lib/board-privacy';
+import {
+  assertLifecycle,
+  boardGeneration,
+  capturedLifecycle,
+  sameLifecycle,
+} from '../lib/board-lifecycle';
 const props = defineProps({
   board: Object,
   offboard: Boolean,
@@ -51,6 +57,23 @@ const props = defineProps({
   hiddenMetadata: { type: Array, default: () => [] },
 });
 const inherited = ref(null);
+const refreshing = ref(false);
+const refreshPending = computed(
+  () =>
+    refreshing.value || props.board.loading?.value || inherited.value?.loading,
+);
+async function refreshAll() {
+  if (!current() || refreshPending.value) return;
+  refreshing.value = true;
+  try {
+    await Promise.allSettled([
+      props.board.refresh(),
+      inherited.value?.refresh(),
+    ]);
+  } finally {
+    refreshing.value = false;
+  }
+}
 const emit = defineEmits([
   'close',
   'board-denied',
@@ -78,7 +101,12 @@ const form = reactive(actionItemForm()),
   initial = ref(''),
   sourceId = ref(null),
   editingId = ref(null),
-  draftBaseVersion = ref(null);
+  draftBaseVersion = ref(null),
+  draftGeneration = ref(undefined);
+const scopeGeneration = () => {
+  const generation = boardGeneration(state.board);
+  return props.board.lifecycleGeneration ?? generation;
+};
 const candidates = ref([]),
   candidatesLoading = ref(false),
   candidatesError = ref(false);
@@ -104,6 +132,7 @@ function changeDueDate(value) {
     : '';
 }
 const deletion = createActionItemDeletion({
+  getGeneration: (item) => boardGeneration(item?.board) ?? scopeGeneration(),
   isCurrent: current,
   command: (operation, payload) => props.board.command(operation, payload),
   readCurrent: async (id) => {
@@ -113,6 +142,7 @@ const deletion = createActionItemDeletion({
     );
     if (!current() || epoch !== state.actionItemDeletion?.epoch)
       throw cancelledRequest();
+    assertLifecycle(scopeGeneration(), result);
     if (current()) {
       detailToday.value = result.today || '';
       if (selectedId.value === id) detail.value = sourceItem(result.actionItem);
@@ -206,6 +236,8 @@ const canEdit = computed(
 const hasConflict = computed(
   () =>
     conflict.value ||
+    (view.value === 'editor' &&
+      !sameLifecycle(draftGeneration.value, scopeGeneration())) ||
     Boolean(
       editingId.value &&
       actionItemDraftConflicts(draftBaseVersion.value, detail.value),
@@ -278,6 +310,7 @@ function clearForm(preserveUncertain = false) {
   sourceId.value = null;
   editingId.value = null;
   draftBaseVersion.value = null;
+  draftGeneration.value = undefined;
   if (!preserveUncertain) {
     uncertain.value = null;
     metadataExpired.value = false;
@@ -538,6 +571,7 @@ async function readDetailNow() {
       expectedVersion !== selectedVersion.value
     )
       return;
+    assertLifecycle(scopeGeneration(), result);
     detail.value = sourceItem(result.actionItem);
     detailToday.value = result.today || '';
   } catch (error) {
@@ -588,6 +622,7 @@ async function loadCandidates() {
     const result = await api(
       `/api/boards/${state.board.id}/action-items/assignee-candidates`,
     );
+    assertLifecycle(scopeGeneration(), result);
     if (current() && sequence === candidateSequence)
       candidates.value = result.candidates;
   } catch (error) {
@@ -662,6 +697,7 @@ async function create(card = null) {
   selectedId.value = null;
   detail.value = null;
   sourceId.value = card?.id || null;
+  draftGeneration.value = scopeGeneration();
   // A commitment has its own title. Only the description is offered as a starting point.
   form.description = card?.text || '';
   initial.value = JSON.stringify(form);
@@ -695,6 +731,7 @@ async function edit() {
   initial.value = JSON.stringify(form);
   editingId.value = detail.value.id;
   draftBaseVersion.value = detail.value.version;
+  draftGeneration.value = scopeGeneration();
   sourceId.value = detail.value.sourceCardId;
   view.value = 'editor';
   conflict.value = false;
@@ -717,6 +754,7 @@ async function loadCurrentVersion() {
   Object.assign(form, actionItemForm(detail.value));
   initial.value = JSON.stringify(form);
   draftBaseVersion.value = detail.value.version;
+  draftGeneration.value = scopeGeneration();
   sourceId.value = detail.value.sourceCardId;
   conflict.value = false;
   errorText.value = '';
@@ -746,6 +784,7 @@ async function reapplyChanges() {
   initial.value = JSON.stringify(rebased.initial);
   Object.assign(form, rebased.form);
   draftBaseVersion.value = rebased.baseVersion;
+  draftGeneration.value = scopeGeneration();
   sourceId.value = detail.value.sourceCardId;
   conflict.value = false;
   errorText.value = '';
@@ -779,7 +818,7 @@ async function save() {
     errorText.value = t(`app.actionItems.${invalid}`);
     return;
   }
-  const submitted = editingId.value
+  const proposed = editingId.value
     ? actionItemUpdateIntent(
         editingId.value,
         draftBaseVersion.value,
@@ -791,6 +830,13 @@ async function save() {
         operation: 'action-item:create',
         payload: { sourceCardId: sourceId.value, ...actionItemPayload(form) },
       };
+  const submitted = uncertain.value || {
+    ...proposed,
+    payload: {
+      ...capturedLifecycle(draftGeneration.value),
+      ...proposed.payload,
+    },
+  };
   if (editingId.value && !Object.keys(submitted.payload.patch || {}).length) {
     clearForm();
     return;
@@ -873,6 +919,7 @@ async function status(nextStatus) {
     if (!detail.value?.capabilities?.allowedStatuses.includes(nextStatus))
       return;
     pendingStatus.value = {
+      ...capturedLifecycle(scopeGeneration()),
       actionItemId: detail.value.id,
       expectedVersion: detail.value.version,
       status: nextStatus,
@@ -1097,6 +1144,19 @@ defineExpose({
       </div>
     </div>
     <div :inert="discard || undefined" :aria-busy="reading || saving">
+      <div
+        v-if="offboard && !embedded && !detailsOnly && view === 'list'"
+        class="action-item-list-toolbar"
+      >
+        <button
+          type="button"
+          class="button secondary"
+          :disabled="busy || refreshPending"
+          @click="refreshAll"
+        >
+          <Icon name="refresh" :size="16" />{{ t('app.actionItems.refresh') }}
+        </button>
+      </div>
       <p v-if="errorText" class="action-item-notice danger-text" role="alert">
         {{ errorText }}
       </p>
@@ -1253,7 +1313,7 @@ defineExpose({
             </button>
           </div>
           <div
-            v-if="!embedded && (sourceFilter || offboard)"
+            v-if="!embedded && sourceFilter"
             class="action-item-list-toolbar"
           >
             <button
@@ -1263,17 +1323,6 @@ defineExpose({
               @click="sourceFilter = null"
             >
               {{ t('app.actionItems.allItems') }}
-            </button>
-            <button
-              v-if="offboard"
-              type="button"
-              class="text-button"
-              :disabled="busy"
-              @click="board.refresh()"
-            >
-              <Icon name="refresh" :size="16" />{{
-                t('app.actionItems.refresh')
-              }}
             </button>
           </div>
           <p
@@ -1465,6 +1514,7 @@ defineExpose({
           :board-id="state.board.id"
           :is-current="current"
           :request-selection="selectInherited"
+          :external-refresh="offboard && !detailsOnly"
           @anchor-denied="anchorDenied"
           @changed="(id) => emit('changed', id)"
           @source-denied="sourceDenied"

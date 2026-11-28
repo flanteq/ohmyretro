@@ -232,9 +232,7 @@ test('server advances phases for both clients and with no board viewers, stoppin
     await expect(visitor.locator('.card-edit-badge')).toBeVisible();
     await expire();
     for (const client of [page, visitor]) {
-      await expect(client.locator('.phase-label')).toHaveText(
-        'Ретро завершено',
-      );
+      await expect(client.locator('.phase-label')).toHaveText('Завершено');
       await expect(client.locator('.timer-pill')).toHaveClass(/is-stopped/);
       await expect(
         client.locator('.card-edit-form, .card-edit-badge'),

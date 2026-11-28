@@ -32,11 +32,11 @@ Agents read the repository themselves; do not send the entire source in messages
 At the first launch of each specialist session, verify real tool access.
 The agent must actually read `package.json` and its profile file with a tool:
 
-| Role | Profile file |
-| --- | --- |
-| frontend | `frontend/src/main.js` |
-| backend | `src/boards/boards.gateway.ts` |
-| qa | `src/boards/boards.gateway.spec.ts` |
+| Role     | Profile file                        |
+| -------- | ----------------------------------- |
+| frontend | `frontend/src/main.js`              |
+| backend  | `src/boards/boards.gateway.ts`      |
+| qa       | `src/boards/boards.gateway.spec.ts` |
 
 A textual claim alone does not pass this gate. Continue only after successful
 reads. On failure, stop dependent work and report the exact error and launch
@@ -129,6 +129,12 @@ paths and placeholders, not details of a real installation. Actual tested hardwa
 is the exception. Public documentation must stand alone without private links
 or local evidence files.
 
+Public guides in `docs/` use explicit `_EN` and `_RU` filename suffixes.
+The root English `README.md` and `CHANGELOG.md` keep their unsuffixed names;
+their Russian versions use `_RU`.
+Update both languages together, preserve technical values and examples, and
+keep documentation links within the selected language except language switches.
+
 Keep backlogs, roadmap, meeting records, plans, QA reports and local installation
 context in ignored `docs-internal/`, outside the Docker build context. If present,
 read `docs-internal/local-environment.md` for workspace paths and existing
@@ -136,8 +142,18 @@ authorizations, and relevant handoff/requirements for the assigned stage.
 Do not require these private documents in a fresh public checkout.
 
 Record features, behavior changes and fixes under `[unreleased]` in the root
-`CHANGELOG.md`, without assigning a version. Entry `0.2.0` describes the original
-snapshot. Version selection and release require PO agreement.
+`CHANGELOG.md` and `CHANGELOG_RU.md`, without assigning a version. Entry `0.2.0`
+describes the original snapshot. Version selection and release require PO agreement.
+
+Describe each release's final state, not its development history. Consolidate
+pre-release fixes and polish into the entry introducing that feature. Reserve
+Changed and Fixed for changes to capabilities already shipped in earlier
+versions; keep intermediate implementation and acceptance notes private.
+
+Easter eggs are an exception to public feature documentation: do not describe
+their existence, triggers or behavior in public documentation, READMEs,
+changelogs or release notes. Keep any necessary details in ignored
+`docs-internal/` only.
 
 ## Temporary work and test data
 

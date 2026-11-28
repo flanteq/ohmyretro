@@ -1,9 +1,10 @@
 # Mount its containing directory read-only at /config in the container.
-# See docs/configuration.md for the complete schema and conditional fields.
+# See docs/configuration_EN.md for the complete schema and conditional fields.
 version: 1
 app:
   publicOrigins:
     - https://retro.example.invalid
+  basePath: '' # For example /retro; reverse proxy must preserve this prefix.
   trustedProxyCidrs: []
   displayTimeZone: UTC
   allowInsecureLocalhost: false
@@ -40,5 +41,11 @@ auth:
       rejectUnauthorized: true
       # caFile: directory-ca-chain.pem
 boards:
+  trashRetentionDays: 14
   maxConcurrent: 30
   maxConnectionsPerBoard: 50
+ai:
+  summary:
+    enabled: false
+    quotas:
+      systemDailyLimit: 1

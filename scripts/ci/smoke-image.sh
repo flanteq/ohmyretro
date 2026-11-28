@@ -1,6 +1,9 @@
 #!/bin/sh
 set -eu
 : "${RELEASE_IMAGE:?Set RELEASE_IMAGE to the built local image}"
+# Optional harness argument is written into YAML; the application still reads
+# only /config/config.yml, never an environment base-path override.
+base_path="${1-}"
 run="ohmyretro-image-check-${GITHUB_RUN_ID:-local}-$$"
 network="$run-net"
 db="$run-db"
@@ -31,16 +34,16 @@ done
 docker run --rm --network none --entrypoint node \
   --volume "$configdir:/config" "$RELEASE_IMAGE" -e '
 const fs=require("fs");fs.writeFileSync("/config/config.yml",JSON.stringify({
-version:1,app:{publicOrigins:["https://retro.example.invalid"]},
+version:1,app:{publicOrigins:["https://retro.example.invalid"],basePath:process.argv[1]},
 database:{host:"db",port:5432,name:"retro_image_test",user:"postgres",password:""},
 auth:{jwtSecret:"isolated-image-smoke-not-a-production-secret"}
-}),{mode:0o600,flag:"wx"});'
+}),{mode:0o600,flag:"wx"});' "$base_path"
 docker run -d --name "$app" --network "$network" \
   --mount "type=bind,source=$configdir,target=/config,readonly" \
   --env NODE_ENV=production "$RELEASE_IMAGE" >/dev/null
 wait_ready() {
   i=0
-  until docker exec "$app" node -e 'fetch("http://127.0.0.1:3000/api/health/ready").then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))' >/dev/null 2>&1; do
+  until docker exec "$app" node -e 'const c=require("/app/scripts/app-config.cjs").loadConfig();fetch("http://127.0.0.1:3000"+c.app.basePath+"/api/health/ready").then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))' >/dev/null 2>&1; do
     i=$((i + 1)); [ "$i" -lt 60 ] || return 1; sleep 1
   done
 }

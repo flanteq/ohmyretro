@@ -1,4 +1,6 @@
+import { randomUUID } from 'node:crypto';
 import { r3Describe, r3Fixture } from '../../test/r3-fixture';
+import { captureContext } from '../ai-summary/context';
 import { myBoardsQuery } from './my-boards-query';
 import type { AuthUser } from '../auth/auth.context';
 import type { BoardRole } from './boards.policy';
@@ -833,5 +835,222 @@ r3Describe('R8 MyBoards combined snapshot search', () => {
         );
       });
     }
+  });
+
+  it('filters saved AI results before totals and both page sizes, including stale and previous results during work or failure', async () => {
+    const owner = await f.user('google'),
+      viewer = await f.user('google');
+    const ready: string[] = [],
+      without: string[] = [];
+    for (let i = 0; i < 17; i++) {
+      const board = await f.board(owner, 'closed');
+      await f.pool.query(
+        'UPDATE boards SET name=$2,created_at=$3 WHERE id=$1',
+        [
+          board.id,
+          `AI filter ${i}`,
+          `2026-11-${String(i + 1).padStart(2, '0')}T12:00:00Z`,
+        ],
+      );
+      await f.sessions.read(viewer, (db) =>
+        f.boards.recordParticipation(board.id, viewer.sub, 'active_phase', db),
+      );
+      if (i < 14) {
+        ready.push(board.id);
+        const db = await f.pool.connect();
+        try {
+          const context = await captureContext(db, board.id);
+          await db.query(
+            `INSERT INTO board_ai_summaries(board_id,generation_id,source_digest,digest_version,prompt_version,result_schema_version,text,generated_at,provider,model)
+             VALUES($1,$2,$3,'cards-counts-v2','summary-markdown-v3','limited-markdown-v1','Synthetic saved result',clock_timestamp(),'synthetic','synthetic')`,
+            [board.id, randomUUID(), context.digest],
+          );
+        } finally {
+          db.release();
+        }
+      } else without.push(board.id);
+    }
+    await f.pool.query(
+      "UPDATE board_ai_summaries SET source_digest=repeat('0',64) WHERE board_id=$1",
+      [ready[1]],
+    );
+    // An active retry or a terminal failure is independent of a stored result.
+    for (const [boardId, active] of [
+      [ready[2], true],
+      [ready[3], false],
+      [without[0], true],
+      [without[1], false],
+    ] as const)
+      await f.pool.query(
+        `INSERT INTO ai_summary_jobs(board_id,owner_id,command_id,enqueue_revision,route_source,quota_policy,route_fingerprint,profile_revision,route_snapshot,
+          input_snapshot,input_digest,prompt_version,state,created_at,deadline_at,attempt_count,first_attempt_intent_at,terminal_at)
+         VALUES($1,$2,$3,1,'server_default','dev_bypass',repeat('a',64),0,'{}',
+          CASE WHEN $4 THEN 'Synthetic input' ELSE NULL END,CASE WHEN $4 THEN repeat('b',64) ELSE NULL END,'summary-markdown-v3',
+          CASE WHEN $4 THEN 'retry_wait' ELSE 'failed' END,statement_timestamp(),statement_timestamp()+interval '24 hours',
+          CASE WHEN $4 THEN 1 ELSE 0 END,CASE WHEN $4 THEN clock_timestamp() ELSE NULL END,CASE WHEN $4 THEN NULL ELSE clock_timestamp() END)`,
+        [boardId, owner.sub, randomUUID(), active],
+      );
+    const page = await listBoards(owner, {
+      view: 'all',
+      aiSummary: 'any',
+      sort: 'oldest',
+    });
+    expect(page.columns[0].pagination).toEqual({
+      total: 14,
+      pages: 2,
+      page: 1,
+    });
+    expect(page.columns[0].boards.map((b) => b!.id)).toEqual(
+      ready.slice(0, 12),
+    );
+    expect(page.columns[0].boards[0]).toMatchObject({
+      aiSummary: { savedResultState: 'complete', status: 'complete' },
+    });
+    expect(page.columns[0].boards[1]).toMatchObject({
+      aiSummary: { savedResultState: 'stale', status: 'stale' },
+    });
+    expect(page.columns[0].boards[2]).toMatchObject({
+      aiSummary: { savedResultState: 'complete', status: 'pending' },
+    });
+    expect(page.columns[0].boards[3]).toMatchObject({
+      aiSummary: { savedResultState: 'complete', ownerOutcome: 'failed' },
+    });
+    const last = await listBoards(owner, {
+      view: 'all',
+      aiSummary: 'any',
+      sort: 'oldest',
+      page: '999',
+    });
+    expect(last.columns[0].pagination).toEqual({
+      total: 14,
+      pages: 2,
+      page: 2,
+    });
+    expect(last.columns[0].boards.map((b) => b!.id)).toEqual(ready.slice(12));
+    const none = await listBoards(owner, { view: 'all', aiSummary: 'none' });
+    expect(none.columns[0].pagination).toEqual({ total: 3, pages: 1, page: 1 });
+    expect(none.columns[0].boards.map((b) => b!.id).sort()).toEqual(
+      without.toSorted(),
+    );
+    expect((await listBoards(owner)).columns[0].pagination.total).toBe(17);
+    const legacy = await listBoards(owner, { aiSummary: 'any' });
+    expect(legacy.columns[0].pagination).toEqual({
+      total: 14,
+      pages: 2,
+      page: 1,
+    });
+    expect(legacy.columns[0].boards).toHaveLength(8);
+    const participant = await listBoards(viewer, { aiSummary: 'any' });
+    expect(participant.columns[1].pagination.total).toBe(14);
+    expect(participant.columns[1].boards).toHaveLength(8);
+    await f.sessions.read(owner, (db) =>
+      f.actionItems.repo.create(
+        ready[0],
+        null,
+        { title: 'Open', description: '', assigneeId: null, dueDate: null },
+        db,
+      ),
+    );
+    const combined = await listBoards(
+      owner,
+      {
+        view: 'all',
+        aiSummary: 'any',
+        q: 'AI filter 0',
+        phase: 'closed',
+        role: 'owner',
+      },
+      'open',
+    );
+    expect(combined.columns[0].pagination.total).toBe(1);
+    expect(combined.columns[0].boards.map((b) => b!.id)).toEqual([ready[0]]);
+    expect(
+      (
+        await listBoards(viewer, {
+          view: 'all',
+          aiSummary: 'any',
+          role: 'owner',
+        })
+      ).columns[0].pagination.total,
+    ).toBe(0);
+
+    const writer = await f.observer.connect();
+    try {
+      await writer.query('BEGIN');
+      await writer.query('DELETE FROM board_ai_summaries WHERE board_id=$1', [
+        ready[0],
+      ]);
+      expect(
+        (await listBoards(owner, { view: 'all', aiSummary: 'any' })).columns[0]
+          .pagination.total,
+      ).toBe(14);
+      await writer.query('ROLLBACK');
+      expect(
+        (await listBoards(owner, { view: 'all', aiSummary: 'none' })).columns[0]
+          .pagination.total,
+      ).toBe(3);
+      await writer.query('BEGIN');
+      await writer.query('DELETE FROM board_ai_summaries WHERE board_id=$1', [
+        ready[0],
+      ]);
+      await writer.query('COMMIT');
+    } finally {
+      await writer.query('ROLLBACK');
+      writer.release();
+    }
+    expect(
+      (await listBoards(owner, { view: 'all', aiSummary: 'any' })).columns[0]
+        .pagination.total,
+    ).toBe(13);
+    expect(
+      (
+        await listBoards(owner, { view: 'all', aiSummary: 'none' })
+      ).columns[0].boards.map((b) => b!.id),
+    ).toContain(ready[0]);
+    expect(f.events).toEqual([]);
+  });
+
+  it('keeps saved-result search behind qualification and protected-board access after role revocation', async () => {
+    const owner = await f.user('google'),
+      moderator = await f.user('google'),
+      unqualified = await f.user('google'),
+      stranger = await f.user('google'),
+      board = await f.board(owner, 'closed');
+    await f.pool.query(
+      `INSERT INTO board_ai_summaries(board_id,generation_id,source_digest,digest_version,prompt_version,result_schema_version,text,generated_at,provider,model)
+       VALUES($1,$2,repeat('0',64),'cards-counts-v2','summary-markdown-v3','limited-markdown-v1','Synthetic stale result',clock_timestamp(),'synthetic','synthetic')`,
+      [board.id, randomUUID()],
+    );
+    await f.boards.roleSet(board.id, moderator.sub, 'moderator', 'public');
+    await f.boards.roleSet(board.id, unqualified.sub, 'readonly', 'public');
+    expect(
+      (
+        await listBoards(moderator, {
+          view: 'all',
+          aiSummary: 'any',
+          role: 'moderator',
+        })
+      ).columns[0].boards.map((b) => b!.id),
+    ).toEqual([board.id]);
+    for (const user of [unqualified, stranger])
+      for (const aiSummary of ['any', 'none'])
+        expect(
+          (await listBoards(user, { view: 'all', aiSummary })).columns[0]
+            .pagination.total,
+        ).toBe(0);
+    await f.pool.query(
+      "UPDATE boards SET password_hash='protected' WHERE id=$1",
+      [board.id],
+    );
+    await f.boards.roleSet(board.id, moderator.sub, 'participant', 'public');
+    for (const aiSummary of ['any', 'none'])
+      expect(
+        (await listBoards(moderator, { view: 'all', aiSummary })).columns[0]
+          .pagination.total,
+      ).toBe(0);
+    expect(
+      (await listBoards(owner, { view: 'all', aiSummary: 'any' })).columns[0]
+        .pagination.total,
+    ).toBe(1);
   });
 });

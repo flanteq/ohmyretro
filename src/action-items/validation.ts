@@ -124,7 +124,14 @@ export function actionItemInput(
         : op === 'action-item:delete'
           ? ['actionItemId', 'expectedVersion', 'confirmed']
           : ['actionItemId', 'expectedVersion', 'status'];
-  keys(value, ['boardId', 'commandId', 'issuedAt', 'joinRequestId', ...extra]);
+  keys(value, [
+    'boardId',
+    'commandId',
+    'issuedAt',
+    'expectedLifecycleGeneration',
+    'joinRequestId',
+    ...extra,
+  ]);
   uuid(value.boardId, 'boardId');
   validateCommand(value as ActionItemCommand);
   if (op === 'action-item:create') {

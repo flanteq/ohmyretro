@@ -6,6 +6,8 @@ import {
   Catch,
   ExceptionFilter,
   HttpException,
+  Inject,
+  Optional,
 } from '@nestjs/common';
 import type { Request, Response } from 'express';
 import { RateLimitError } from './rate-limiter';
@@ -16,6 +18,9 @@ import {
 } from '../boards/board-command.types';
 import { UUID } from '../boards/board-command.types';
 import { InputError } from '../common/runtime-validation';
+import { APP_CONFIG, type AppConfig } from '../config/app-config';
+import { logicalPath } from '../config/app-path';
+import { AiSummaryError } from '../ai-summary/errors';
 
 // Resolve the same constructor used by Express's installed parser, rather than
 // trusting status/type properties attached to an arbitrary application Error.
@@ -123,6 +128,9 @@ function parserStatus(error: unknown, req: Request): number | undefined {
 
 @Catch()
 export class SecurityExceptionFilter implements ExceptionFilter {
+  constructor(
+    @Optional() @Inject(APP_CONFIG) private readonly config?: AppConfig,
+  ) {}
   catch(error: unknown, host: ArgumentsHost) {
     if (host.getType() !== 'http') return;
     const res = host.switchToHttp().getResponse<Response>();
@@ -162,7 +170,10 @@ export class SecurityExceptionFilter implements ExceptionFilter {
         ? error.getStatus()
         : errorStatus(failure.code));
     const code =
-      req.originalUrl.split('?')[0] === '/api/users/avatar' && status === 413
+      logicalPath(
+        this.config?.app.basePath ?? '',
+        req.originalUrl,
+      )?.toLowerCase() === '/api/users/avatar' && status === 413
         ? 'AVATAR_TOO_LARGE'
         : !known && error instanceof HttpException && status < 500
           ? `HTTP_${status}`
@@ -179,11 +190,15 @@ export class SecurityExceptionFilter implements ExceptionFilter {
       res.setHeader('Retry-After', Math.ceil(retryAfterMs / 1000));
     // Domain details are accepted only from our own typed error, never arbitrary exceptions.
     const details =
-      error instanceof InputError
-        ? error.details
-        : body.details instanceof Object && isCommand
-          ? safeIssues(body.details)
-          : undefined;
+      error instanceof AiSummaryError
+        ? safeAiDetails(error.details)
+        : error instanceof InputError
+          ? error.details
+          : body.details instanceof Object && isCommand
+            ? raw === 'AI_DAILY_QUOTA_EXCEEDED'
+              ? safeAiDetails(body.details)
+              : safeIssues(body.details)
+            : undefined;
     res.status(status).json({
       ...(isCommand
         ? {
@@ -206,6 +221,19 @@ export class SecurityExceptionFilter implements ExceptionFilter {
       ...(retryAfterMs === undefined ? {} : { retryAfterMs }),
     });
   }
+}
+function safeAiDetails(value: unknown) {
+  if (!value || typeof value !== 'object') return undefined;
+  const data = value as Record<string, unknown>;
+  if (
+    typeof data.nextAvailableAt !== 'string' ||
+    !/^\d{4}-\d\d-\d\dT[\d:.]+Z$/.test(data.nextAvailableAt) ||
+    typeof data.timeZone !== 'string' ||
+    data.timeZone.length > 100 ||
+    !/^[A-Za-z0-9_+./-]+$/.test(data.timeZone)
+  )
+    return undefined;
+  return { nextAvailableAt: data.nextAvailableAt, timeZone: data.timeZone };
 }
 function safeIssues(value: unknown) {
   const fields = new Set([

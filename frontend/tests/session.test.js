@@ -54,6 +54,49 @@ const principal = (sessionId = 'one', sub = 'actor') => ({
   user: { sub, name: 'A', type: 'guest' },
   sessionId,
 });
+
+describe('mounted session return navigation', () => {
+  const boardPath = '/board/11111111-1111-1111-1111-111111111111';
+  const item = '22222222-2222-4222-8222-222222222222';
+  it.each(['', '/retro', '/tools/retro'])(
+    'returns to the logical deep link after expiry at %j',
+    async (prefix) => {
+      document.querySelector = () => ({ getAttribute: () => prefix });
+      window.location.pathname = `${prefix}${boardPath}`;
+      window.location.search = `?item=${item}`;
+      vi.resetModules();
+      auth = await import('../src/lib/session');
+      await bootstrap();
+      auth.endSession();
+      expect(assign).toHaveBeenCalledWith(
+        `${prefix}/?redirect=${encodeURIComponent(`${boardPath}?item=${item}`)}`,
+      );
+    },
+  );
+
+  it('keeps the logical redirect on a mounted login page without prefixing it twice', async () => {
+    document.querySelector = () => ({ getAttribute: () => '/retro' });
+    window.location.pathname = '/retro/';
+    window.location.search = '?redirect=%2Fprofile';
+    vi.resetModules();
+    auth = await import('../src/lib/session');
+    await bootstrap();
+    auth.endSession();
+    expect(assign).toHaveBeenCalledWith('/retro/?redirect=%2Fprofile');
+  });
+
+  it('does not turn a neighboring mount or external return into an allowed app route', async () => {
+    document.querySelector = () => ({ getAttribute: () => '/retro' });
+    window.location.pathname = '/retrox/profile';
+    vi.resetModules();
+    auth = await import('../src/lib/session');
+    await bootstrap();
+    auth.endSession();
+    expect(assign).toHaveBeenCalledWith('/retro/?redirect=%2Fmyboards');
+    expect(auth.safeRedirect('/retro/profile')).toBe('/myboards');
+    expect(auth.safeRedirect('//outside.example/profile')).toBe('/myboards');
+  });
+});
 async function bootstrap() {
   h.api.mockImplementation((path) =>
     Promise.resolve(path.endsWith('/me') ? principal() : { providers: {} }),

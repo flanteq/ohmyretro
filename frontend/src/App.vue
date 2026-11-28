@@ -6,6 +6,7 @@ import { session, toasts, logout } from './lib/session';
 import { t } from './lib/i18n';
 import LanguageMenu from './components/LanguageMenu.vue';
 import Icon from './components/Icon.vue';
+import BrandMark from './components/BrandMark.vue';
 import Avatar from './components/Avatar.vue';
 import ConfirmationDialog from './components/ConfirmationDialog.vue';
 import { dismissConfirmation } from './lib/confirmation';
@@ -54,7 +55,7 @@ watch(
         :to="session.user ? '/myboards' : '/'"
         class="brand"
         aria-label="OhMyRetro"
-        ><span class="brand-mark"><Icon name="sparkles" :size="22" /></span
+        ><span class="brand-mark"><BrandMark :size="22" /></span
         ><span
           >ohmy<span class="brand-light">retro</span
           ><span class="brand-dot">.</span></span

@@ -1,0 +1,75 @@
+export type AiProvider =
+  | 'openai-compatible'
+  | 'anthropic'
+  | 'cloudflare-workers-ai';
+export type AiTransportMode = 'direct' | 'global_proxy';
+export type AiAuthMode = 'bearer' | 'api_key' | 'none';
+export type ProviderOverride = Readonly<{
+  provider: AiProvider;
+  model: string;
+  baseUrl: string;
+  accountId?: string;
+  authMode: AiAuthMode;
+}>;
+export type SavedProviderOverride = Omit<ProviderOverride, 'model'> &
+  Readonly<{ model?: string }>;
+export type AiDefaultRoute = Readonly<{
+  provider: AiProvider;
+  model: string;
+  baseUrl: string;
+  accountId?: string;
+  auth: Readonly<{ mode: AiAuthMode; apiKey?: string }>;
+  transport: Readonly<{ mode: AiTransportMode; apiTrustProfile: string }>;
+}>;
+export type AiProxy = Readonly<{
+  type: 'http' | 'https' | 'socks5';
+  host: string;
+  port: number;
+  auth?: Readonly<{ username: string; password: string }>;
+  trustProfile: string;
+  allowPublicAddresses: boolean;
+  allowedCidrs: readonly string[];
+  allowInsecureAuth: boolean;
+}>;
+export type AiTrustProfile = Readonly<{
+  systemRoots: boolean;
+  caFile?: string;
+  ca?: readonly string[];
+}>;
+export type AiEgressRule = Readonly<{
+  id: string;
+  endpointOrigin: string;
+  basePath: string;
+  allowPublicAddresses: boolean;
+  allowedCidrs: readonly string[];
+  chatTokenParameter: 'max_tokens' | 'max_completion_tokens';
+}>;
+export type AiSummaryConfig = Readonly<{
+  enabled: boolean;
+  encryption: Readonly<{
+    activeKeyId: string;
+    keys: Readonly<Record<string, string>>;
+    identityKey: string;
+  }> | null;
+  default: AiDefaultRoute | null;
+  proxy: AiProxy | null;
+  trustProfiles: Readonly<Record<string, AiTrustProfile>>;
+  egress: Readonly<{
+    requireProxy: boolean;
+    rules: readonly AiEgressRule[];
+  }>;
+  worker: Readonly<{ attemptTimeoutSeconds: number }>;
+  quotas: Readonly<{ systemDailyLimit: number }>;
+}>;
+export const DISABLED_AI_SUMMARY: AiSummaryConfig;
+export function validateProviderOverride(input: unknown): ProviderOverride;
+export function validateSavedProviderOverride(
+  input: unknown,
+): SavedProviderOverride;
+export function normalizeAiSummaryConfig(
+  input: unknown,
+  options?: {
+    resolveCa?: (name: string, key: string) => readonly string[];
+    systemRoots?: readonly string[];
+  },
+): AiSummaryConfig;

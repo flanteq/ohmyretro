@@ -55,6 +55,15 @@ describe('R8 strict search and continuation inputs', () => {
       page: Number.MAX_SAFE_INTEGER,
     });
   });
+  it('accepts saved AI summary presence independently of other board filters', () => {
+    for (const aiSummary of ['any', 'none']) {
+      expect(myBoardsQuery({ aiSummary })).toEqual({ aiSummary });
+      expect(
+        myBoardsQuery({ view: 'all', page: '2', phase: 'closed', aiSummary }),
+      ).toEqual({ view: 'all', page: 2, phase: 'closed', aiSummary });
+    }
+    expect(myBoardsQuery({})).not.toHaveProperty('aiSummary');
+  });
   it.each([
     { view: '' },
     { view: 'owner' },
@@ -89,6 +98,13 @@ describe('R8 strict search and continuation inputs', () => {
     { series: 'all' },
     { q: 'x'.repeat(151) },
     { q: ['one', 'two'] },
+    { aiSummary: '' },
+    { aiSummary: 'all' },
+    { aiSummary: 'ready' },
+    { aiSummary: 'ANY' },
+    { aiSummary: 'any\0' },
+    { aiSummary: ['any', 'none'] },
+    { aiSummary: true },
   ])('rejects malformed filter %j', (query) => {
     expect(() => myBoardsQuery(query)).toThrow('VALIDATION_ERROR');
   });

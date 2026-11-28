@@ -1,6 +1,12 @@
 <script setup>
 import { sourceItem, sourceRead } from '../lib/board-privacy';
 import {
+  boardGeneration,
+  capturedLifecycle,
+  createBoardLifecycle,
+  assertLifecycle,
+} from '../lib/board-lifecycle';
+import {
   ref,
   computed,
   watch,
@@ -103,26 +109,48 @@ let disposed = false,
   detailSequence = 0,
   accessEpoch = 0;
 const current = () => !disposed && isSessionCurrent(actor);
+const taskLifecycles = new Map();
+function taskLifecycle(item, authoritative = false) {
+  const id = item.boardId || item.board?.id;
+  let lifecycle = taskLifecycles.get(id);
+  if (!lifecycle) {
+    lifecycle = createBoardLifecycle();
+    lifecycle.observe(item.board);
+    taskLifecycles.set(id, lifecycle);
+  } else if (authoritative) {
+    if (lifecycle.observe(item.board)) {
+      detailSequence++;
+      if (detail.value?.boardId === id) detail.value = null;
+    }
+  } else assertLifecycle(lifecycle.generation, item.board);
+  return lifecycle;
+}
 const mutate = createBoardApiScope(actor.actorId, current);
 const deletion = createActionItemDeletion({
   isCurrent: current,
-  command: (_operation, intent) =>
-    mutate(
+  command: (_operation, intent) => {
+    const lifecycle = taskLifecycles.get(intent.boardId),
+      ticket = lifecycle?.epoch;
+    return mutate(
       `/api/boards/${intent.boardId}/action-items/${intent.actionItemId}`,
       {
         boardId: intent.boardId,
         operation: 'action-item:delete',
         method: 'DELETE',
         body: {
+          ...capturedLifecycle(intent.expectedLifecycleGeneration),
           expectedVersion: intent.expectedVersion,
           confirmed: intent.confirmed,
         },
+        isCurrent: () => current() && (!lifecycle || lifecycle.current(ticket)),
       },
-    ),
+    );
+  },
   readCurrent: async (id) => {
     const epoch = accessEpoch;
     const result = await api(`/api/action-items/my/${id}`);
     if (!current() || epoch !== accessEpoch) throw cancelledRequest();
+    taskLifecycle(result.actionItem);
     if (result.today) today.value = result.today;
     if (selected.value === id) detail.value = sourceItem(result.actionItem);
     return sourceItem(result.actionItem);
@@ -232,6 +260,7 @@ async function readDetail() {
       epoch === accessEpoch &&
       query === queryKey.value
     ) {
+      taskLifecycle(result.actionItem);
       const day = result.today || today.value;
       if (
         !actionItemOverdue(result.actionItem, day) &&
@@ -313,6 +342,8 @@ async function load() {
       query !== queryKey.value
     )
       return;
+    for (const section of Object.values(result.sections))
+      for (const item of section.items) taskLifecycle(item, true);
     sections.value = sourceRead(result).sections;
     overduePage.value = result.sections.overdue.pagination.page;
     tasksPage.value = result.sections.tasks.pagination.page;
@@ -441,6 +472,7 @@ async function status(value) {
   )
     return;
   pendingStatus.value = {
+    ...capturedLifecycle(boardGeneration(detail.value.board)),
     actionItemId: detail.value.id,
     boardId: detail.value.boardId,
     expectedVersion: detail.value.version,
@@ -452,6 +484,8 @@ async function submitStatus() {
   const intent = pendingStatus.value;
   if (!intent || saving.value || statusExpired.value || !current()) return;
   saving.value = true;
+  const lifecycle = taskLifecycles.get(intent.boardId),
+    ticket = lifecycle?.epoch;
   try {
     const outcome = await mutate(
       `/api/boards/${intent.boardId}/action-items/${intent.actionItemId}/status`,
@@ -459,12 +493,14 @@ async function submitStatus() {
         boardId: intent.boardId,
         operation: 'action-item:status:set',
         body: {
+          ...capturedLifecycle(intent.expectedLifecycleGeneration),
           expectedVersion: intent.expectedVersion,
           status: intent.status,
         },
+        isCurrent: () => current() && (!lifecycle || lifecycle.current(ticket)),
       },
     );
-    if (!current()) return;
+    if (!current() || (lifecycle && !lifecycle.current(ticket))) return;
     statusExpired.value = outcome.code === 'COMMAND_EXPIRED';
     statusUnknown.value = outcome.status === 'unknown' || statusExpired.value;
     if (!statusUnknown.value) pendingStatus.value = null;

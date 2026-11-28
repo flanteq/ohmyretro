@@ -374,7 +374,7 @@ const menu = (page) =>
 const exportButton = (page) =>
   page.locator('.board-toolbar-export button[aria-haspopup="menu"]');
 const exportMenu = (page) =>
-  page.getByRole('menu', { name: /^(Экспорт отчёта|Готовим отчёт…)$/ });
+  page.getByRole('menu', { name: /^(Экспорт|Готовим отчёт…)$/ });
 
 async function prepareMyBoardsTrigger(page) {
   await expect(page.locator('.board-tile')).toBeVisible();

@@ -2,6 +2,7 @@
 import { ref, onBeforeUnmount, onMounted } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { api } from '../lib/api';
+import { appPath } from '../lib/app-path';
 import {
   session,
   loadSession,
@@ -74,7 +75,9 @@ async function login() {
   }
 }
 function oauth(provider) {
-  return `/api/auth/${provider}?redirect=${encodeURIComponent(safeRedirect(route.query.redirect))}`;
+  return appPath(
+    `/api/auth/${provider}?redirect=${encodeURIComponent(safeRedirect(route.query.redirect))}`,
+  );
 }
 </script>
 <template>

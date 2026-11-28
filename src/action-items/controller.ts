@@ -119,9 +119,13 @@ export class ActionItemsController {
         if (
           Object.keys(body).some(
             (key) =>
-              !['commandId', 'issuedAt', 'expectedVersion', 'status'].includes(
-                key,
-              ),
+              ![
+                'commandId',
+                'issuedAt',
+                'expectedLifecycleGeneration',
+                'expectedVersion',
+                'status',
+              ].includes(key),
           )
         )
           throw new Error('VALIDATION_ERROR');
@@ -156,9 +160,13 @@ export class ActionItemsController {
         if (
           Object.keys(body).some(
             (key) =>
-              !['commandId', 'issuedAt', 'expectedVersion', 'patch'].includes(
-                key,
-              ),
+              ![
+                'commandId',
+                'issuedAt',
+                'expectedLifecycleGeneration',
+                'expectedVersion',
+                'patch',
+              ].includes(key),
           )
         )
           throw new Error('VALIDATION_ERROR');
@@ -196,6 +204,7 @@ export class ActionItemsController {
               ![
                 'commandId',
                 'issuedAt',
+                'expectedLifecycleGeneration',
                 'expectedVersion',
                 'confirmed',
               ].includes(key),

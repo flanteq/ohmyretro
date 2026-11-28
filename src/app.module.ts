@@ -14,7 +14,7 @@ import {
 } from '@nestjs/common';
 import cookieParser from 'cookie-parser';
 import { ScheduleModule } from '@nestjs/schedule';
-import { I18nService } from './i18n/i18n.service';
+import { AiSummaryModule } from './ai-summary/module';
 
 @Module({
   imports: [
@@ -22,17 +22,16 @@ import { I18nService } from './i18n/i18n.service';
     SecurityModule,
     BoardsModule,
     AuthModule,
+    AiSummaryModule,
     ScheduleModule.forRoot(),
   ],
   controllers: [FrontendController],
-  providers: [AppService, I18nService],
+  providers: [AppService],
 })
 export class AppModule implements NestModule {
   static register(config: AppConfig): DynamicModule {
     return { module: AppModule, imports: [AppConfigModule.register(config)] };
   }
-  constructor(private readonly i18n: I18nService) {}
-
   configure(consumer: MiddlewareConsumer) {
     consumer.apply(cookieParser(), AuthContextMiddleware).forRoutes('*');
   }

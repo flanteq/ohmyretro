@@ -1,3 +1,8 @@
+import { lifecycleGeneration } from './trash/board-lifecycle';
+import {
+  type SummaryListRead,
+  projectSummaryList,
+} from '../ai-summary/read-model';
 import { continuationCapability } from './series/types';
 import type { MyBoardsQuery } from './my-boards-query';
 import { boardCreate, page } from '../common/runtime-validation';
@@ -5,7 +10,7 @@ import { projectBoard, pick } from './board-projections';
 import { VISIBILITY_FIELDS } from './board-visibility';
 import { SessionService } from '../auth/session.service';
 import { PreferencesService } from '../auth/preferences.service';
-import type { BoardRow, CommandReceipt } from './boards.types';
+import type { BoardRow, BoardListRow, CommandReceipt } from './boards.types';
 import type { BoardRole } from './boards.policy';
 import { CommandInput, validateCommand } from './board-command.types';
 import { CommandReceiptsRepository } from './command-receipts.repository';
@@ -100,6 +105,14 @@ export class BoardsService {
             receiptState.replay.refs.boardId!,
             client,
           );
+          if (
+            current &&
+            lifecycleGeneration(current) !==
+              (receiptState.replay.result_lifecycle_generation ?? '0')
+          ) {
+            await this.sessions.final(client, user);
+            return null;
+          }
           if (current && !(await this.roleGet(current.id, user.sub, client)))
             throw new Error('ACCESS_DENIED');
           await this.sessions.final(client, user);
@@ -158,11 +171,12 @@ export class BoardsService {
     if (!receiptState.replay)
       console.log(`[board] Board ${board_data.name} (${board!.id}) created`);
 
-    const boardId = board?.id ?? receiptState.replay?.refs.boardId;
+    const boardId = board?.id;
     return {
       boardId,
+      ...(board ? { lifecycleGeneration: lifecycleGeneration(board) } : {}),
       ...(board ? { anonymous: board.anonymous ?? false } : {}),
-      url: `/board/${boardId}`,
+      ...(boardId ? { url: `/board/${boardId}` } : {}),
       createdAt: board?.created_at ?? null,
       ...(command
         ? {
@@ -171,7 +185,7 @@ export class BoardsService {
             commandId: command.commandId,
             replayed: !!receiptState.replay,
             result: {
-              refs: { boardId },
+              refs: boardId ? { boardId } : {},
               ...(!board ? { resourceGone: true } : {}),
             },
             stream: null,
@@ -212,6 +226,7 @@ export class BoardsService {
     if (!board) return null;
     return {
       ...projectBoard(board),
+      lifecycleGeneration: lifecycleGeneration(board),
       isGuest: board.is_guest,
       series: board.series ?? null,
       ...('role' in board
@@ -226,6 +241,26 @@ export class BoardsService {
         ? ('protected' as const)
         : ('public' as const),
       anonymous: board.anonymous ?? false,
+    };
+  }
+
+  // List-only projection: never widen projectBoard or WS snapshots/events.
+  private mapListedBoard(
+    board: BoardListRow & { ai_summary?: SummaryListRead },
+  ) {
+    const mapped = this.mapBoard(board);
+    if (!mapped) return null;
+    return {
+      ...mapped,
+      ...(board.ai_summary
+        ? {
+            aiSummary: projectSummaryList(
+              board.commit_revision,
+              board.role,
+              board.ai_summary,
+            ),
+          }
+        : {}),
     };
   }
 
@@ -262,7 +297,7 @@ export class BoardsService {
         seriesOptions: rows[0]?.series_options ?? [],
         columns: rows.map((row) => ({
           ...BOARDS_COLUMNS_CONFIG[row.group_role],
-          boards: row.boards.map((b) => this.mapBoard(b)),
+          boards: row.boards.map((b) => this.mapListedBoard(b)),
           pagination: { total: row.total, pages: row.pages, page: row.page },
         })),
       };
@@ -299,11 +334,11 @@ export class BoardsService {
     return {
       effectiveTimeZone: preferences.effectiveTimeZone,
       preferencesRevision: preferences.revision,
-      seriesOptions: [],
+      seriesOptions: [] as import('./series/types').SeriesSummary[],
       columns: [
         {
           ...BOARDS_COLUMNS_CONFIG.owner,
-          boards: ownerBoards.map((b) => this.mapBoard(b)),
+          boards: ownerBoards.map((b) => this.mapListedBoard(b)),
           pagination: {
             total: ownerPg.total,
             pages: ownerPg.pages,
@@ -312,7 +347,7 @@ export class BoardsService {
         },
         {
           ...BOARDS_COLUMNS_CONFIG.participant,
-          boards: participantBoards.map((b) => this.mapBoard(b)),
+          boards: participantBoards.map((b) => this.mapListedBoard(b)),
           pagination: {
             total: participantPg.total,
             pages: participantPg.pages,

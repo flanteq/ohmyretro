@@ -41,6 +41,10 @@ export type BoardRow = import('./board-visibility').BoardVisibility & {
   expires_at: Date | null;
   last_activity_at: Date;
   commit_revision: string;
+  trashed_at?: Date | string | null;
+  trash_purge_at?: Date | string | null;
+  trashed_by?: string | null;
+  lifecycle_generation?: string;
 };
 export type BoardPhaseState = Pick<
   BoardRow,
@@ -80,6 +84,8 @@ export type CommandRefs = {
   commentId?: string;
 };
 export type CommandReceipt = {
+  lifecycle_generation?: string | null;
+  result_lifecycle_generation?: string | null;
   actor_id: string;
   scope: string;
   operation: string;

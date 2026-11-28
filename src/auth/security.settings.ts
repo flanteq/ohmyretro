@@ -3,6 +3,7 @@ import type { CookieOptions, Request } from 'express';
 import type { IncomingMessage } from 'node:http';
 import { BlockList, isIP } from 'node:net';
 import { APP_CONFIG, type AppConfig } from '../config/app-config';
+import { logicalPath } from '../config/app-path';
 
 @Injectable()
 export class SecuritySettings {
@@ -75,6 +76,10 @@ export class SecuritySettings {
     return current;
   }
   engineAllowed(req: IncomingMessage): boolean {
+    if (this.config.app.basePath) {
+      const path = logicalPath(this.config.app.basePath, req.url || '/');
+      if (path !== '/socket.io/' && path !== '/socket.io') return false;
+    }
     if (req.headers.origin !== undefined)
       return this.allowed(req.headers.origin);
     if (req.method !== 'GET' || req.headers.upgrade) return false;

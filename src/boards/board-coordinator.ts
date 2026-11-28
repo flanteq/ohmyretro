@@ -7,6 +7,7 @@ import { randomUUID } from 'node:crypto';
 import { CardEditLocks } from './card-edit-locks';
 import type { BoardTransaction } from './board-transaction';
 import { BoardPresentation } from './board-presentation';
+import { BoardCue } from './board-cue';
 
 export type BoardChange = {
   event: string;
@@ -28,6 +29,7 @@ export type BoardSubscription = {
 export class BoardCoordinator {
   readonly epoch = randomUUID();
   readonly presentation: BoardPresentation;
+  readonly cue = new BoardCue();
   constructor(@Optional() settings?: SecuritySettings) {
     this.presentation = new BoardPresentation(
       this.epoch,
@@ -251,10 +253,13 @@ export class BoardCoordinator {
     this.emit(board.id, 'state:board:phase', projectBoard(visible));
     this.emit(board.id, 'state:timer', board.timers ?? null);
   }
-  deleted(boardId: string) {
+  deleted(
+    boardId: string,
+    lifecycle?: { reason: 'trashed'; lifecycleGeneration: string },
+  ) {
     this.stopPresentation(boardId);
     this.edits.invalidate(boardId);
-    this.emit(boardId, 'event:board:delete', { boardId });
+    this.emit(boardId, 'event:board:delete', { boardId, ...lifecycle });
     this.markers.delete(boardId);
     this.presentation.delete(boardId);
     if (this.pending.has(boardId)) this.deletedBoards.add(boardId);

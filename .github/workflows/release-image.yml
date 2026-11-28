@@ -51,6 +51,10 @@ jobs:
         run: |
           npm install --global pnpm@10.28.2
           pnpm install --frozen-lockfile
+      - name: Install certificate fixture tool
+        run: |
+          apt-get update
+          apt-get install --yes --no-install-recommends openssl
       - name: Prepare isolated databases
         run: |
           node scripts/ci/prepare-databases.cjs
@@ -80,6 +84,7 @@ jobs:
           r4-auth.spec.js r3-sync.spec.js card-editing.spec.js
           r8-series.spec.js r8-date-range.spec.js r9-presentation.spec.js
           r13-board-search.spec.js r14-timezone.spec.js
+          r16-ai-summary.spec.js r16-ai-summary-visual.spec.js
       - name: Reject skipped or empty browser run
         run: node scripts/ci/check-browser-results.cjs test-results/browser.json
       - name: Save test reports
@@ -124,10 +129,13 @@ jobs:
             org.opencontainers.image.source=https://github.com/${{ github.repository }}
             org.opencontainers.image.revision=${{ github.sha }}
             org.opencontainers.image.version=${{ steps.release.outputs.version }}
-      - name: Check exact built image and restart
+            org.opencontainers.image.licenses=AGPL-3.0-only
+      - name: Check exact built image at root and prefixed paths, including restart
         env:
           RELEASE_IMAGE: ${{ steps.release.outputs.image }}
-        run: sh scripts/ci/smoke-image.sh
+        run: |
+          sh scripts/ci/smoke-image.sh
+          sh scripts/ci/smoke-image.sh /retro
       - name: Log into GHCR
         uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
         with:

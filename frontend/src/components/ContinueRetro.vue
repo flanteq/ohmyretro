@@ -14,6 +14,7 @@ import { rememberCreatedBoard } from '../lib/board-creation';
 import { validateText, validateBoardPassword } from '../lib/input-validation';
 import { t } from '../lib/i18n';
 import { COLUMN_COLORS } from '../../../src/columns/column-colors';
+import { capturedLifecycle } from '../lib/board-lifecycle';
 const props = defineProps({ boardId: { type: String, required: true } });
 const emit = defineEmits(['close', 'changed', 'denied']);
 const router = useRouter(),
@@ -89,6 +90,7 @@ async function create() {
       validateBoardPassword(password.value);
     if (invalid) return report(invalid);
     submitted.value = {
+      ...capturedLifecycle(context.lifecycleGeneration),
       expectedContinuationVersion: data.value.continuation.version,
       board: {
         hide_ideas: blindMode.value,

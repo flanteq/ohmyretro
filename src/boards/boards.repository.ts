@@ -1,3 +1,5 @@
+import { assertActiveBoard } from './trash/board-lifecycle';
+import { summaryListSql, type SummaryListRead } from '../ai-summary/read-model';
 import { APP_CONFIG, type AppConfig } from '../config/app-config';
 import type {
   BoardRow,
@@ -15,6 +17,7 @@ import { Pool, PoolClient } from 'pg';
 import { AuthUser } from '../auth/auth.context';
 import { RetroPhase } from './boards.policy';
 import { BoardTransaction } from './board-transaction';
+import { AiSummaryService } from '../ai-summary/service';
 
 export const MY_BOARDS_PAGE_SIZE = 8;
 const MY_BOARDS_UNIFIED_PAGE_SIZE = 12;
@@ -30,6 +33,7 @@ export class BoardsRepository {
   constructor(
     @Inject('PG_POOL') private pool: Pool,
     @Optional() @Inject(APP_CONFIG) config?: AppConfig,
+    @Optional() private readonly aiSummary?: AiSummaryService,
   ) {
     this.timeZone = config?.app.displayTimeZone ?? 'UTC';
   }
@@ -105,7 +109,7 @@ export class BoardsRepository {
         'SELECT * FROM boards WHERE id = $1 FOR UPDATE',
         [boardId],
       );
-      if (!rows[0]) throw new Error('BOARD_NOT_FOUND');
+      assertActiveBoard(rows[0]);
       return operation({ client, board: rows[0] });
     });
   }
@@ -207,7 +211,7 @@ export class BoardsRepository {
       `INSERT INTO board_members(board_id,user_id,role,qualified_at,basis)
       SELECT b.id,p.user_id,NULL,clock_timestamp(),'active_phase'
       FROM unnest($2::uuid[],$3::text[],$4::uuid[]) AS p(user_id,session_id,admission_id)
-      JOIN boards b ON b.id=$1 AND b.phase IN ('brainstorm','voting','discussion')
+      JOIN boards b ON b.id=$1 AND b.trashed_at IS NULL AND b.phase IN ('brainstorm','voting','discussion')
       JOIN auth_sessions s ON s.id=p.session_id AND s.user_id=p.user_id
       JOIN board_admissions a ON a.board_id=b.id AND a.user_id=p.user_id AND a.admission_id=p.admission_id
       LEFT JOIN board_members m ON m.board_id=b.id AND m.user_id=p.user_id
@@ -237,7 +241,7 @@ export class BoardsRepository {
         `WITH page AS (
         SELECT b.*,COALESCE(m.role::text,'participant') AS role
         FROM board_members m JOIN boards b ON b.id=m.board_id
-        WHERE m.user_id=$1 AND m.qualified_at IS NOT NULL
+        WHERE b.trashed_at IS NULL AND m.user_id=$1 AND m.qualified_at IS NOT NULL
           AND (NULLIF(b.password_hash,'') IS NULL OR m.role IS NOT NULL)
           AND CASE WHEN m.role='owner' THEN 'owner' ELSE 'participant' END=$2
         ORDER BY b.created_at DESC,b.id DESC LIMIT $3 OFFSET $4
@@ -269,7 +273,7 @@ export class BoardsRepository {
         total: number;
         pages: number;
         page: number;
-        boards: BoardListRow[];
+        boards: (BoardListRow & { ai_summary: SummaryListRead })[];
       }>(
         `WITH related AS (
       SELECT board_id FROM board_members WHERE user_id=$1 AND qualified_at IS NOT NULL),
@@ -279,23 +283,25 @@ export class BoardsRepository {
         CASE WHEN m.role='owner' THEN 'owner' ELSE 'participant' END AS group_role
         FROM related r JOIN boards b ON b.id=r.board_id LEFT JOIN retro_series s ON s.id=b.series_id LEFT JOIN board_members m ON m.board_id=b.id AND m.user_id=$1
         LEFT JOIN board_members own ON own.board_id=b.id AND own.role='owner' LEFT JOIN users u ON u.id=own.user_id LEFT JOIN counts a ON a.source_board_id=b.id
-        WHERE (NULLIF(b.password_hash,'') IS NULL OR m.role IS NOT NULL)),
+        WHERE b.trashed_at IS NULL AND (NULLIF(b.password_hash,'') IS NULL OR m.role IS NOT NULL)),
       visible AS MATERIALIZED (SELECT * FROM accessible WHERE ($4='all' OR ($4='any' AND "actionItemsTotal">0) OR ($4='open' AND "actionItemsOpen">0))
        AND ($6::text IS NULL OR name ILIKE $6 ESCAPE E'\\\\')
        AND ($7::text IS NULL OR created_at>=($7::date::timestamp AT TIME ZONE $14))
        AND ($8::text IS NULL OR created_at<(($8::date+1)::timestamp AT TIME ZONE $14))
        AND ($9::text IS NULL OR ($9='open' AND phase::text<>'closed') OR phase::text=$9)
        AND ($10::text IS NULL OR ($10='none' AND series_id IS NULL) OR series_id::text=$10)
-       AND ($13::text IS NULL OR role=$13)),
+       AND ($13::text IS NULL OR role=$13)
+       AND ($15::text IS NULL OR EXISTS(SELECT 1 FROM board_ai_summaries saved WHERE saved.board_id=accessible.id)=($15='any'))),
       totals AS (SELECT g.group_role,count(v.id)::int AS total,GREATEST(1,ceil(count(v.id)::numeric/$5::int)::int) AS pages FROM (VALUES('all'),('owner'),('participant')) g(group_role) LEFT JOIN visible v ON g.group_role='all' OR v.group_role=g.group_role
         WHERE CASE WHEN $11::text='all' THEN g.group_role='all' ELSE g.group_role<>'all' END GROUP BY g.group_role),
       paging AS (SELECT *,LEAST(CASE WHEN group_role='all' THEN $12::int WHEN group_role='owner' THEN $2::int ELSE $3::int END,pages) AS page FROM totals)
       SELECT p.*,(SELECT COALESCE(json_agg(o ORDER BY o.name,o.id),'[]'::json) FROM (SELECT DISTINCT s.id,s.name FROM accessible a JOIN retro_series s ON s.id=a.series_id) o) AS series_options,COALESCE((SELECT json_agg(to_jsonb(row) || jsonb_build_object(
+          'commit_revision',row.commit_revision::text,
           'created_at',to_char(row.created_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
           'expires_at',to_char(row.expires_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
           'last_activity_at',to_char(row.last_activity_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'))
           ORDER BY row.created_at ${direction},row.id ${direction}) FROM (
-        SELECT selected.*,
+        SELECT selected.*,${summaryListSql('selected.id', 'selected.role')} AS ai_summary,
           (SELECT count(*)::text FROM board_columns c WHERE c.board_id=selected.id) AS columns_count,
           (SELECT count(*)::text FROM column_cards c JOIN board_columns col ON col.id=c.column_id WHERE col.board_id=selected.id) AS cards_count,
           (SELECT count(*)::text FROM board_members members WHERE members.board_id=selected.id) AS members_count
@@ -318,6 +324,7 @@ export class BoardsRepository {
           Math.min(query.page ?? 1, 2147483647),
           query.role ?? null,
           timeZone,
+          query.aiSummary ?? null,
         ],
       )
     ).rows;
@@ -330,7 +337,7 @@ export class BoardsRepository {
     }>(
       `SELECT CASE WHEN m.role='owner' THEN 'owner' ELSE 'participant' END AS role,count(*)::int AS total
        FROM board_members m JOIN boards b ON b.id=m.board_id
-       WHERE m.user_id=$1 AND m.qualified_at IS NOT NULL
+       WHERE b.trashed_at IS NULL AND m.user_id=$1 AND m.qualified_at IS NOT NULL
          AND (NULLIF(b.password_hash,'') IS NULL OR m.role IS NOT NULL)
        GROUP BY 1`,
       [user.sub],
@@ -363,7 +370,18 @@ export class BoardsRepository {
     return rows.map((r) => r.id);
   }
 
-  async deleteBoard(boardId: string, client?: PoolClient) {
+  async deleteBoard(
+    boardId: string,
+    client?: PoolClient,
+  ): Promise<BoardRow | undefined> {
+    if (this.aiSummary && !client)
+      return this.withBoardTransaction(boardId, ({ client }) =>
+        this.deleteBoard(boardId, client),
+      );
+    if (this.aiSummary && client) {
+      const board = await this.aiSummary.repo.board(client, boardId);
+      if (board) await this.aiSummary.beforeDelete(client, board);
+    }
     const { rows } = await (client ?? this.pool).query<BoardRow>(
       `
       DELETE FROM boards WHERE id = $1 RETURNING *
@@ -392,7 +410,7 @@ export class BoardsRepository {
       FROM boards b
       LEFT JOIN retro_series s ON s.id=b.series_id
       LEFT JOIN board_timer t ON t.board_id = b.id
-      WHERE b.id = $1
+      WHERE b.id = $1 AND b.trashed_at IS NULL
       `,
       [boardId],
     );
@@ -410,7 +428,9 @@ export class BoardsRepository {
   async getBoardPassword(boardId: string, client?: PoolClient) {
     const { rows } = await (client ?? this.pool).query<
       Pick<BoardRow, 'password_hash'>
-    >(`SELECT password_hash FROM boards WHERE id = $1`, [boardId]);
+    >(`SELECT password_hash FROM boards WHERE id = $1 AND trashed_at IS NULL`, [
+      boardId,
+    ]);
     return rows[0];
   }
 
@@ -418,7 +438,7 @@ export class BoardsRepository {
     const { rows } = await this.pool.query<{ id: string }>(
       expired
         ? 'SELECT id FROM boards WHERE is_guest AND expires_at < now() ORDER BY id'
-        : "SELECT id FROM boards WHERE phase <> 'closed' ORDER BY id",
+        : "SELECT id FROM boards WHERE trashed_at IS NULL AND phase <> 'closed' ORDER BY id",
     );
     return rows.map((row) => row.id);
   }
@@ -433,12 +453,17 @@ export class BoardsRepository {
   ): Promise<BoardPhaseState | null>;
   async cleanupBoard(boardId: string, expired: boolean) {
     return this.transaction(async (client) => {
-      const locked = await client.query(
-        'SELECT id FROM boards WHERE id=$1 FOR UPDATE',
+      const locked = await client.query<{ id: string; removable: boolean }>(
+        'SELECT id,is_guest AND expires_at<now() AS removable FROM boards WHERE id=$1 FOR UPDATE',
         [boardId],
       );
       if (!locked.rowCount) return null;
       if (expired) {
+        if (!locked.rows[0].removable) return null;
+        if (this.aiSummary) {
+          const board = await this.aiSummary.repo.board(client, boardId);
+          if (board) await this.aiSummary.beforeDelete(client, board);
+        }
         const removed = await client.query<{ id: string }>(
           'DELETE FROM boards WHERE id=$1 AND is_guest AND expires_at<now() RETURNING id',
           [boardId],
@@ -446,7 +471,7 @@ export class BoardsRepository {
         return removed.rows[0] ?? null;
       }
       const changed = await client.query<BoardPhaseState>(
-        `UPDATE boards b SET phase='closed',hide_ideas=false,hide_votes=false,commit_revision=commit_revision+1 WHERE b.id=$1 AND b.phase<>'closed'
+        `UPDATE boards b SET phase='closed',hide_ideas=false,hide_votes=false,commit_revision=commit_revision+1 WHERE b.id=$1 AND b.trashed_at IS NULL AND b.phase<>'closed'
         AND b.last_activity_at<now()-INTERVAL '12 hours'
         RETURNING id,name,phase,max_likes,created_at,is_guest,expires_at,commit_revision,hide_ideas,hide_votes,anonymous`,
         [boardId],
@@ -617,6 +642,10 @@ export class BoardsRepository {
     const operation = async (client: PoolClient) => {
       // Lock the board before resetting its timer, matching timer:start's lock order.
       // Separate statements also see a first timer inserted while this update waited.
+      if (this.aiSummary) {
+        const board = await this.aiSummary.repo.board(client, boardId);
+        if (board) await this.aiSummary.beforePhase(client, board, phase);
+      }
       const { rows } = await client.query<BoardPhaseState>(
         `
           UPDATE boards
@@ -646,14 +675,14 @@ export class BoardsRepository {
     const { rows } = await this.pool.query<{
       id: string;
     }>(`SELECT b.id FROM boards b JOIN board_timer t ON t.board_id=b.id
-      WHERE b.phase IN ('brainstorm','voting','discussion') AND t.is_running AND t.started_at IS NOT NULL
+      WHERE b.trashed_at IS NULL AND b.phase IN ('brainstorm','voting','discussion') AND t.is_running AND t.started_at IS NOT NULL
       AND t.started_at+t.duration_minutes*INTERVAL '1 minute'<=clock_timestamp() ORDER BY b.id LIMIT 100`);
     return rows.map((row) => row.id);
   }
 
   async getRunningTimerIds(): Promise<string[]> {
     const { rows } = await this.pool.query<{ id: string }>(
-      'SELECT board_id AS id FROM board_timer WHERE is_running ORDER BY board_id',
+      'SELECT t.board_id AS id FROM board_timer t JOIN boards b ON b.id=t.board_id WHERE b.trashed_at IS NULL AND t.is_running ORDER BY t.board_id',
     );
     return rows.map((row) => row.id);
   }
@@ -664,7 +693,7 @@ export class BoardsRepository {
       // skip these boards; the next statement rechecks timers after any concurrent stop.
       const { rows: candidates } = await client.query<{ id: string }>(
         `SELECT b.id FROM boards b
-         WHERE b.phase IN ('brainstorm', 'voting', 'discussion') AND ($1::uuid IS NULL OR b.id=$1)
+         WHERE b.trashed_at IS NULL AND b.phase IN ('brainstorm', 'voting', 'discussion') AND ($1::uuid IS NULL OR b.id=$1)
            AND EXISTS (
              SELECT 1 FROM board_timer t WHERE t.board_id = b.id
                AND t.is_running AND t.started_at IS NOT NULL

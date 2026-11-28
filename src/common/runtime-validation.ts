@@ -167,9 +167,37 @@ export function boardCreate(value: {
 export function boardShape(event: string, value: unknown) {
   object(value);
   rejectAnonymousUpdate(value);
+  if (
+    value.expectedLifecycleGeneration !== undefined &&
+    (typeof value.expectedLifecycleGeneration !== 'string' ||
+      !/^(0|[1-9][0-9]{0,18})$/.test(value.expectedLifecycleGeneration) ||
+      BigInt(value.expectedLifecycleGeneration) > 9223372036854775807n)
+  )
+    throw new InputError(
+      'VALIDATION_ERROR',
+      'expectedLifecycleGeneration',
+      'INVALID_VALUE',
+    );
   uuid(value.boardId, 'boardId');
   uuid(value.joinRequestId, 'joinRequestId');
   if (event.startsWith('board:')) uuid(value.requestId, 'requestId');
+  if (event === 'board:cue') {
+    const allowed = new Set([
+      'boardId',
+      'joinRequestId',
+      'requestId',
+      'expectedLifecycleGeneration',
+      'epoch',
+      'commandId',
+      'issuedAt',
+    ]);
+    for (const key of Object.keys(value))
+      if (!allowed.has(key))
+        throw new InputError('VALIDATION_ERROR', key, 'UNKNOWN_FIELD');
+    uuid(value.epoch, 'epoch');
+    if (typeof value.expectedLifecycleGeneration !== 'string')
+      throw new InputError();
+  }
   if (event === 'board:join') {
     if (value.boardProtocol !== BOARD_PROTOCOL)
       throw new InputError(
@@ -216,6 +244,7 @@ export function boardShape(event: string, value: unknown) {
       'joinRequestId',
       'commandId',
       'issuedAt',
+      'expectedLifecycleGeneration',
       'epoch',
       ...(businessFields[event] ?? []),
     ]);

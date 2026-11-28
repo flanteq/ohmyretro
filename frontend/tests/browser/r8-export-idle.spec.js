@@ -10,8 +10,8 @@ const allowed = {
   formats: ['pdf', 'markdown'],
 };
 const trigger = (page) =>
-  page.getByRole('button', { name: 'Экспорт отчёта', exact: true });
-const menu = (page) => page.getByRole('menu', { name: 'Экспорт отчёта' });
+  page.getByRole('button', { name: 'Экспорт', exact: true });
+const menu = (page) => page.getByRole('menu', { name: 'Экспорт' });
 const retry = (page) =>
   page.getByRole('menuitem', { name: 'Повторить', exact: true });
 
@@ -30,6 +30,12 @@ async function fixture(page) {
   // Delay consumption after a real HTTP response. Unlike a held route, an
   // abort cannot finish the old consumer before the next request starts.
   await page.addInitScript(() => {
+    // Isolated network-none Chromium still serves local fixtures while its
+    // native connectivity flag reports offline. Model the online fixture here.
+    Object.defineProperty(navigator, 'onLine', {
+      configurable: true,
+      value: true,
+    });
     const nativeFetch = window.fetch;
     window.r8Exports = { hold: null, pending: [] };
     window.fetch = async (...args) => {

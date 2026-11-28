@@ -21,13 +21,16 @@ const props = defineProps({
   quietLoading: Boolean,
 });
 const emit = defineEmits(['continue']);
-const actionButton = ref(null);
+const actionButton = ref(null),
+  dataBoardId = ref(null);
 let refreshSequence = 0;
 const actor = captureSession();
 const current = () => props.isCurrent() && isSessionCurrent(actor);
 const context = createSeriesResource({ isCurrent: current });
 const continuation = computed(() =>
-  current() ? context.state.data?.continuation : null,
+  current() && dataBoardId.value === props.boardId
+    ? context.state.data?.continuation
+    : null,
 );
 const nextBoard = computed(() => {
   const board = continuation.value?.existingBoard;
@@ -36,7 +39,11 @@ const nextBoard = computed(() => {
 async function refresh() {
   if (props.disabled || !current()) return;
   const sequence = ++refreshSequence;
-  await context.read(`/api/boards/${props.boardId}/continuation`);
+  const boardId = props.boardId;
+  const data = await context.read(`/api/boards/${boardId}/continuation`);
+  if (!current() || sequence !== refreshSequence || boardId !== props.boardId)
+    return;
+  if (data) dataBoardId.value = boardId;
   await nextTick();
   if (
     !props.menuOnly ||
@@ -90,7 +97,7 @@ onBeforeUnmount(() => {
 </script>
 <template>
   <p
-    v-if="context.state.loading"
+    v-if="context.state.loading && !(quietLoading && nextBoard)"
     class="hint"
     :class="{
       'visually-hidden':

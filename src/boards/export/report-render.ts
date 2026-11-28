@@ -1,10 +1,16 @@
 import { calendarAt } from '../../config/calendar';
+import {
+  renderSummaryMarkdown,
+  renderSummaryEditMarkdown,
+} from '../../ai-summary/document';
 import type { BoardReport, ExportOptions, ReportCard } from './export.types';
 import { EXPORT_LIMITS } from './export.types';
 
 export const reportLabels = {
   ru: {
     report: 'Полный отчёт ретроспективы',
+    aiSummary: 'ИИ-сводка',
+    aiGenerated: 'Сводка создана',
     created: 'Доска создана',
     captured: 'Протокол сформирован',
     phase: 'Фаза: завершено',
@@ -32,6 +38,8 @@ export const reportLabels = {
   },
   en: {
     report: 'Full retrospective report',
+    aiSummary: 'AI Summary',
+    aiGenerated: 'Summary generated',
     created: 'Board created',
     captured: 'Report generated',
     phase: 'Phase: closed',
@@ -137,6 +145,17 @@ export function renderMarkdown(
   ];
   if (report.participantsMayBeIncomplete)
     parts.push(labels.participantsMayBeIncomplete);
+  if (report.aiSummary)
+    parts.push(
+      `## ${labels.aiSummary}`,
+      `${labels.aiGenerated}: ${formatReportDate(report.aiSummary.generatedAt, timeZone)}`,
+      report.aiSummary.contentFormat === 'markdown' &&
+        report.aiSummary.document?.version === 'summary-document-v1'
+        ? (report.aiSummary.sourceFormat === 'limited_markdown_edit_v2'
+            ? renderSummaryEditMarkdown
+            : renderSummaryMarkdown)(report.aiSummary.document, 2)
+        : paragraph(report.aiSummary.text),
+    );
   const card = (item: ReportCard, number: string, child = false) => {
     parts.push(
       `${child ? '####' : '###'} ${child ? labels.child : labels.card} ${number}`,

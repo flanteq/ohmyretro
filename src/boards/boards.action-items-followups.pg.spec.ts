@@ -5,7 +5,7 @@ import type { BoardsRepository } from './boards.repository';
 import { r3Describe, r3Fixture, commandIntent } from '../../test/r3-fixture';
 import { ExportRepository } from './export/export.repository';
 import { exportOptions } from './export/export.types';
-import * as developmentPolicy from '../action-items/development-policy';
+import * as developmentPolicy from '../development/flags';
 
 r3Describe(
   'AI followups deletion, continuous cancellation age and migration013',

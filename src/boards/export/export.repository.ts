@@ -1,3 +1,9 @@
+import {
+  assertLifecycleGeneration,
+  lifecycleGeneration,
+} from '../trash/board-lifecycle';
+import { readSavedSummary } from '../../ai-summary/read-model';
+import { presentSummary, sourceFormat } from '../../ai-summary/document';
 import { Inject, Injectable, Optional } from '@nestjs/common';
 import type { Pool, PoolClient } from 'pg';
 import type { AuthUser } from '../../auth/auth.context';
@@ -18,6 +24,7 @@ import {
 type ExportBoard = Pick<
   BoardRow,
   | 'id'
+  | 'lifecycle_generation'
   | 'phase'
   | 'is_guest'
   | 'expires_at'
@@ -88,9 +95,9 @@ export class ExportRepository {
   private async authorize(db: PoolClient, boardId: string, user: AuthUser) {
     const board = (
       await db.query<ExportBoard>(
-        `SELECT id,phase,is_guest,expires_at,commit_revision,created_at,anonymous,
+        `SELECT id,phase,is_guest,expires_at,commit_revision,created_at,anonymous,lifecycle_generation,
          NULLIF(password_hash,'') IS NOT NULL AS protected
-         FROM boards WHERE id=$1 FOR SHARE`,
+         FROM boards WHERE id=$1 AND trashed_at IS NULL FOR SHARE`,
         [boardId],
       )
     ).rows[0];
@@ -119,13 +126,22 @@ export class ExportRepository {
   status(boardId: string, user: AuthUser, signal: AbortSignal) {
     return this.transaction(user, signal, async (db) => {
       const { board, eligible } = await this.authorize(db, boardId, user);
+      const summary = await readSavedSummary(db, boardId);
       await this.sessions.final(db, user);
       assertExportActive(signal);
       return {
+        lifecycleGeneration: lifecycleGeneration(board),
         canExport: board.phase === 'closed' && eligible,
         closed: board.phase === 'closed',
         authorsAllowed: !board.anonymous,
         formats: ['pdf', 'markdown'],
+        aiSummary: {
+          savedResultState: summary.state,
+          included:
+            board.phase === 'closed' &&
+            eligible &&
+            summary.state === 'complete',
+        },
       };
     });
   }
@@ -143,10 +159,12 @@ export class ExportRepository {
         ? await this.preferences.resolve(db, user, deviceTimeZone)
         : undefined;
       const { board, eligible } = await this.authorize(db, boardId, user);
+      assertLifecycleGeneration(board, options.expectedLifecycleGeneration);
       if (!eligible) throw new Error('EXPORT_FORBIDDEN');
       if (board.phase !== 'closed') throw new Error('EXPORT_NOT_CLOSED');
       const includeAuthors = options.includeAuthors && !board.anonymous;
       accepted?.();
+      const summary = await readSavedSummary(db, boardId);
       // First count IDs only, without touching potentially unbounded legacy text.
       const counts = (
         await db.query<Record<string, string>>(
@@ -180,16 +198,37 @@ export class ExportRepository {
            cards AS NOT MATERIALIZED (SELECT c.id FROM column_cards c JOIN cols ON cols.id=c.column_id)
            SELECT octet_length((SELECT COALESCE(name,'Retro Board') FROM boards WHERE id=$1))::bigint
            + octet_length($3::text) + 24
+           + CASE WHEN $4::boolean THEN COALESCE((SELECT octet_length(COALESCE(edited_text,text))::bigint+96 FROM board_ai_summaries WHERE board_id=$1),0) ELSE 0 END
            + COALESCE((SELECT sum(octet_length(name)::bigint) FROM board_columns WHERE board_id=$1),0)
            + COALESCE((SELECT sum(octet_length(c.text)::bigint + octet_length(to_char(c.created_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')) + CASE WHEN $2 THEN COALESCE(octet_length(u.name),0) ELSE 0 END) FROM column_cards c JOIN cols ON cols.id=c.column_id LEFT JOIN users u ON u.id=c.author_id),0)
            + COALESCE((SELECT sum(octet_length(c.text)::bigint + octet_length(to_char(c.created_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')) + CASE WHEN $2 THEN COALESCE(octet_length(u.name),0) ELSE 0 END) FROM card_comments c JOIN cards ON cards.id=c.card_id LEFT JOIN users u ON u.id=c.author_id),0)
            + COALESCE((SELECT sum(octet_length(a.title)::bigint+octet_length(a.description)+octet_length(a.status)+COALESCE(octet_length(a.due_date::text),0)+COALESCE(octet_length(u.name),0)) FROM action_items a LEFT JOIN users u ON u.id=a.assignee_id WHERE a.source_board_id=$1),0)
            + COALESCE((SELECT sum(octet_length(u.name)::bigint + 3) FROM board_members m JOIN users u ON u.id=m.user_id WHERE m.board_id=$1 AND m.qualified_at IS NOT NULL),0) AS bytes`,
-          [boardId, includeAuthors, board.created_at.toISOString()],
+          [
+            boardId,
+            includeAuthors,
+            board.created_at.toISOString(),
+            summary.state === 'complete',
+          ],
         )
       ).rows[0];
       if (BigInt(budget.bytes) > BigInt(EXPORT_LIMITS.sourceBytes))
         throw new Error('EXPORT_TOO_LARGE');
+      const saved =
+        summary.state === 'complete'
+          ? (
+              await db.query<{
+                text: string;
+                generatedAt: string;
+                result_schema_version: string;
+                edited: boolean;
+                editedAt: string | null;
+              }>(
+                `SELECT COALESCE(edited_text,text) AS text,COALESCE(edited_result_schema_version,result_schema_version) AS result_schema_version,edited_text IS NOT NULL AS edited,to_char(edited_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS "editedAt",to_char(generated_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS "generatedAt" FROM board_ai_summaries WHERE board_id=$1`,
+                [boardId],
+              )
+            ).rows[0]
+          : undefined;
       const participants = (
         await db.query<{ name: string; legacy: boolean }>(
           `SELECT u.name,m.basis IN ('join','legacy_assignment') AS legacy
@@ -277,6 +316,17 @@ export class ExportRepository {
       if (actionItems.length > EXPORT_LIMITS.actionItems)
         throw new Error('EXPORT_TOO_LARGE');
       const report: BoardReport = {
+        ...(saved
+          ? {
+              aiSummary: {
+                ...presentSummary(saved.text, saved.result_schema_version),
+                generatedAt: saved.generatedAt,
+                edited: saved.edited,
+                editedAt: saved.editedAt,
+                sourceFormat: sourceFormat(saved.result_schema_version),
+              },
+            }
+          : {}),
         participants: participants.map((participant) => participant.name),
         participantsMayBeIncomplete: participants.some(
           (participant) => participant.legacy,
@@ -310,6 +360,7 @@ export class ExportRepository {
       assertExportActive(signal);
       return {
         report,
+        lifecycleGeneration: lifecycleGeneration(board),
         revision: String(board.commit_revision),
         ...(preferences ? { timeZone: preferences.effectiveTimeZone } : {}),
       };
@@ -326,6 +377,7 @@ export class ExportRepository {
     const generation = user.session?.generation;
     return this.transaction(user, signal, async (db) => {
       const { board, eligible } = await this.authorize(db, boardId, user);
+      assertLifecycleGeneration(board, frozen.lifecycleGeneration);
       if (!eligible) throw new Error('EXPORT_FORBIDDEN');
       if (
         board.phase !== 'closed' ||

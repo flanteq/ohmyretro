@@ -45,6 +45,7 @@ export async function r3Fixture(
   visibility = true,
   utc = true,
   settingsOptions: Parameters<typeof testSettings>[0] = {},
+  trash = true,
 ) {
   let target: URL;
   try {
@@ -151,6 +152,17 @@ export async function r3Fixture(
         : []),
       '018_user_preferences.sql',
       '019_add_palette_presets.sql',
+      '020_ai_summary_queue.sql',
+      ...(trash &&
+      upgrade &&
+      unifiedParticipation &&
+      cancellationClock &&
+      series &&
+      visibility
+        ? ['021_board_trash.sql']
+        : []),
+      '022_ai_summary_configurable_quota.sql',
+      '023_ai_summary_manual_edits.sql',
     ])
       await pool.query(
         readFileSync(join(__dirname, '../migrations', name), 'utf8'),

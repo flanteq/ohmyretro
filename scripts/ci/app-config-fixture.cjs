@@ -15,6 +15,7 @@ function testConfigForDatabase(value, options = {}) {
   return validateConfig({
     version: 1,
     app: {
+      basePath: options.basePath ?? '',
       publicOrigins: options.publicOrigins || [
         'http://127.0.0.1:3000',
         'http://localhost:3000',

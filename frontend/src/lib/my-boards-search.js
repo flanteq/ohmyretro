@@ -8,6 +8,7 @@ export const emptyBoardSearch = () => ({
   phase: '',
   series: '',
   role: '',
+  aiSummary: '',
 });
 // One chosen calendar day is an inclusive start in the application's zone.
 export function normalizeBoardDateRange({ createdFrom = '', createdTo = '' }) {

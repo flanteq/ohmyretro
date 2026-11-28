@@ -30,6 +30,15 @@ export class CommandReceiptsRepository {
     );
     const receipt = rows[0];
     if (receipt) {
+      if (scope !== 'global') {
+        // Caller checks active board/current generation under its board lock
+        // before projecting a replay. A preflight lookup is only an opaque hint.
+        if (
+          (input.expectedLifecycleGeneration ?? '0') !==
+          (receipt.result_lifecycle_generation ?? '0')
+        )
+          throw new Error('BOARD_LIFECYCLE_STALE');
+      }
       if (
         receipt.fingerprint !== fingerprint ||
         Number(receipt.issued_at) !== input.issuedAt
@@ -60,10 +69,11 @@ export class CommandReceiptsRepository {
     refs: CommandRefs,
     cleanup: CleanupRef[],
     revision: string | null,
+    resultGeneration?: string,
   ) {
     await db.query(
       `INSERT INTO board_command_receipts(actor_id,scope,operation,command_id,issued_at,fingerprint,
-      board_id,changed,refs,cleanup,commit_revision) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
+      board_id,changed,refs,cleanup,commit_revision,lifecycle_generation,result_lifecycle_generation) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`,
       [
         actor,
         scope,
@@ -76,6 +86,8 @@ export class CommandReceiptsRepository {
         JSON.stringify(refs),
         JSON.stringify(cleanup),
         revision,
+        input.expectedLifecycleGeneration ?? '0',
+        resultGeneration ?? input.expectedLifecycleGeneration ?? '0',
       ],
     );
   }

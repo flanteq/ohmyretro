@@ -1,9 +1,10 @@
 services:
   ohmyretro:
     build: .
+    image: ohmyretro:local
     container_name: ohmyretro
     ports:
-      - "127.0.0.1:3000:3000"
+      - '127.0.0.1:3000:3000'
     volumes:
       - type: bind
         source: /absolute/path/to/config
@@ -15,3 +16,18 @@ services:
         # Replace this placeholder with an absolute directory outside the checkout.
         source: /absolute/path/to/avatars
         target: /app/static/avatars
+  ai-worker:
+    profiles: [ai]
+    image: ohmyretro:local
+    entrypoint: [node, dist/ai-summary/worker-main.js]
+    command: [--config, /config/config.yml]
+    depends_on:
+      - ohmyretro
+    restart: on-failure
+    volumes:
+      - type: bind
+        source: /absolute/path/to/config
+        target: /config
+        read_only: true
+        bind:
+          create_host_path: false

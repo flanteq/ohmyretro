@@ -1,4 +1,6 @@
+import { parseLifecycleGeneration } from '../trash/board-lifecycle';
 import { InputError, object } from '../../common/runtime-validation';
+import type { SummaryPresentation } from '../../ai-summary/document';
 
 export const EXPORT_LIMITS = Object.freeze({
   columns: 100,
@@ -15,6 +17,7 @@ export const EXPORT_LIMITS = Object.freeze({
   requestMs: 30000,
 });
 export type ExportOptions = {
+  expectedLifecycleGeneration?: string;
   format: 'pdf' | 'markdown';
   includeAuthors: boolean;
   locale: 'ru' | 'en';
@@ -23,7 +26,13 @@ export function exportOptions(value: unknown): ExportOptions {
   object(value);
   if (
     Object.keys(value).some(
-      (key) => !['format', 'includeAuthors', 'locale'].includes(key),
+      (key) =>
+        ![
+          'format',
+          'includeAuthors',
+          'locale',
+          'expectedLifecycleGeneration',
+        ].includes(key),
     ) ||
     !['pdf', 'markdown'].includes(value.format as string) ||
     (value.includeAuthors !== undefined &&
@@ -32,7 +41,13 @@ export function exportOptions(value: unknown): ExportOptions {
       !['ru', 'en'].includes(value.locale as string))
   )
     throw new InputError();
+  const expectedLifecycleGeneration = parseLifecycleGeneration(
+    value.expectedLifecycleGeneration,
+  );
   return {
+    ...(expectedLifecycleGeneration === undefined
+      ? {}
+      : { expectedLifecycleGeneration }),
     format: value.format as ExportOptions['format'],
     includeAuthors: value.includeAuthors !== false,
     locale: (value.locale ?? 'ru') as ExportOptions['locale'],
@@ -48,6 +63,13 @@ export type ReportCard = {
   children: ReportCard[];
 };
 export type BoardReport = {
+  aiSummary?: Pick<SummaryPresentation, 'text'> &
+    Partial<Pick<SummaryPresentation, 'contentFormat' | 'document'>> & {
+      generatedAt: string;
+      edited?: boolean;
+      sourceFormat?: string;
+      editedAt?: string | null;
+    };
   participants: string[];
   participantsMayBeIncomplete: boolean;
   actionItems?: ReportActionItem[];
@@ -65,6 +87,7 @@ export type ReportActionItem = {
   dueDate: string | null;
 };
 export type FrozenReport = {
+  lifecycleGeneration?: string;
   report: BoardReport;
   revision: string;
   timeZone?: string;

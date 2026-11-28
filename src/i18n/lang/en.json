@@ -47,7 +47,7 @@
       "brainstorm": "Brainstorm",
       "voting": "Voting",
       "discussion": "Discussion",
-      "closed": "Retro finished"
+      "closed": "Completed"
     },
     "placeholders": {
       "boardName": "Board name",
@@ -132,32 +132,58 @@
         "classic_scrum": {
           "title": "Classic Scrum",
           "description": "A traditional retrospective format: reflect on what went well, what could be improved, and define the next steps.",
-          "columns": ["Went well", "To improve", "Action items"]
+          "columns": [
+            "Went well",
+            "To improve",
+            "Action items"
+          ]
         },
         "start_stop_continue": {
           "title": "Start / Stop / Continue",
           "description": "Identify what the team should start doing, stop doing, and continue doing.",
-          "columns": ["Start", "Stop", "Continue"]
+          "columns": [
+            "Start",
+            "Stop",
+            "Continue"
+          ]
         },
         "mad_sad_glad": {
           "title": "Mad / Sad / Glad",
           "description": "An emotion-based format to discuss what caused frustration, disappointment, or satisfaction.",
-          "columns": ["Mad", "Sad", "Glad"]
+          "columns": [
+            "Mad",
+            "Sad",
+            "Glad"
+          ]
         },
         "four_ls": {
           "title": "4 Ls",
           "description": "Review the sprint through four lenses: what we liked, learned, lacked, and longed for.",
-          "columns": ["Liked", "Learned", "Lacked", "Longed for"]
+          "columns": [
+            "Liked",
+            "Learned",
+            "Lacked",
+            "Longed for"
+          ]
         },
         "sailboat": {
           "title": "Sailboat",
           "description": "A metaphor-based format: what moves the team forward, what slows it down, what the goal is, and what risks lie ahead.",
-          "columns": ["Wind", "Anchor", "Goal", "Risks"]
+          "columns": [
+            "Wind",
+            "Anchor",
+            "Goal",
+            "Risks"
+          ]
         },
         "lean_coffee": {
           "title": "Lean Coffee",
           "description": "The team proposes topics, votes on priorities, and discusses them in time-boxed sessions.",
-          "columns": ["Topics", "Discussing", "Discussed"]
+          "columns": [
+            "Topics",
+            "Discussing",
+            "Discussed"
+          ]
         }
       }
     },
@@ -218,62 +244,86 @@
     "BOARD_REOPENED": "Board successfully reopened"
   },
   "icebreakers": {
-    "fun_alien": "If an alien visited today, what would impress them most?",
-    "fun_dream_job": "If you could try any job for a day, what would it be?",
-    "fun_emoji": "Which emoji sums up your mood today?",
-    "fun_fiction": "Which fictional world would you like to live in?",
-    "fun_game_item": "If you could find a magic item today, what would it be?",
-    "fun_game_level": "Which game best represents your week so far?",
-    "fun_game": "If your life were a board game, what rule would change today?",
-    "fun_hobby": "If you had time for any hobby right now, what would you choose?",
-    "fun_joke": "What joke best describes your day?",
-    "fun_magic_trick": "If you could instantly improve one skill, what would it be?",
-    "fun_movie_night": "What movie title fits your day so far?",
-    "fun_movie": "If your week were a movie, what would it be called?",
-    "fun_random": "What unexpected event would make today more fun?",
-    "fun_superpower": "What superpower would help you most at work?",
-    "fun_time_machine": "If you had a time machine, which moment today would you revisit?",
-    "fun_travel": "If you could teleport anywhere right now, where would you go?",
-    "fun_weird_boss": "What feels like the final boss of your day?",
-    "fun_weird_cosmic": "Do you feel aligned with the universe today?",
-    "fun_weird_glitch": "What glitch did you notice in your day?",
-    "fun_weird_matrix": "Red pill or blue pill for today?",
-    "fun_weird_npc": "Do you feel like the main character or a background NPC today?",
-    "fun_weird_patchnotes": "What patch notes would describe your day?",
-    "fun_weird_respawn": "If you could respawn today, when would you start?",
-    "fun_weird_secret": "Did you unlock any secret achievement today?",
-    "fun_weird_sidequest": "What side quest are you currently on?",
-    "fun_weird_simulation": "Does today feel real or like a simulation?",
-    "fun_weird_speedrun": "Are you speedrunning tasks or taking your time?",
-    "light_book": "What book are you reading or recently enjoyed?",
-    "light_cafe": "Home office or café today?",
-    "light_cultural_event": "Have you attended any interesting events recently?",
-    "light_hobby": "What hobby helps you unwind?",
-    "light_music_mood": "Which song instantly boosts your energy?",
-    "light_music": "Which song matches your mood today?",
-    "light_relax": "What helps you relax after a busy day?",
-    "light_room": "Where do you feel most comfortable?",
-    "light_show": "What series are you watching right now?",
-    "light_song_lyric": "Which lyric fits your mood today?",
-    "light_tea": "Tea or coffee — what matches your mood?",
-    "light_walk_place": "If you could go for a walk now, where would you go?",
-    "light_weather": "How’s the weather affecting your mood?",
-    "light_weekend_plan": "Any plans for the weekend?",
-    "light_weekend": "How did you spend your last weekend?",
-    "light_weekly_goal": "What small goal did you achieve this week?",
-    "reflective_challenge": "What challenge taught you the most this week?",
-    "reflective_change": "What small change had a big impact recently?",
-    "reflective_choice": "What decision worked out well recently?",
-    "reflective_growth": "How did you grow this week?",
-    "reflective_habit": "Which habit helped you recently?",
-    "reflective_insight": "What insight did you gain recently?",
-    "reflective_learned": "What’s something new you learned recently?",
-    "reflective_moment": "What moment this week felt especially rewarding?",
-    "reflective_motivation": "What motivated you most this week?",
-    "reflective_practice": "What improved your productivity recently?",
-    "reflective_proud": "What are you most proud of this sprint?",
-    "reflective_skill": "What skill did you improve recently?",
-    "reflective_success": "What recent achievement made you feel proud?",
-    "reflective_team": "How did teamwork help your results this sprint?"
+    "fun_fiction": "Which fictional world would you love to spend some time in?",
+    "fun_movie": "What would a movie about your \"adventures\" at work be called?",
+    "fun_superpower": "What superpower would be most useful to you at work?",
+    "fun_weird_boss": "What feels like your \"final boss\" right now?",
+    "fun_weird_glitch": "When was the last time something in real life made you think, \"This has to be a bug!\"?",
+    "fun_weird_npc": "Are you the main character or an NPC today?",
+    "fun_weird_patchnotes": "What would you put in the patch notes for today?",
+    "fun_weird_secret": "What would you award yourself a secret achievement for?",
+    "fun_weird_sidequest": "What unexpected \"side quest\" have you picked up lately?",
+    "reflective_change": "What small change had a surprisingly big impact?",
+    "reflective_choice": "What decision you made recently turned out particularly well?",
+    "reflective_learned": "What new thing have you managed to learn lately?",
+    "reflective_moment": "What recent moment would you like to remember for a long time?",
+    "fun_dream_job": "If you could try any job for one day, which one would you choose?",
+    "fun_emoji": "Which emoji best captures your mood right now?",
+    "fun_game_level": "What game does your current work rhythm feel like?",
+    "fun_hobby": "What hobby would you spend an unexpectedly free evening on?",
+    "fun_magic_trick": "What skill would you instantly level up with a snap of your fingers?",
+    "fun_movie_night": "What movie does your day feel like?",
+    "fun_travel": "Where would you teleport to right now?",
+    "fun_weird_speedrun": "Are you speedrunning tasks today or taking the scenic route?",
+    "fun_game_item": "What magical item would you love to find today?",
+    "light_book": "What book would you recommend without a second thought?",
+    "light_hobby": "What hobby helps you switch off from work?",
+    "light_music_mood": "What song never fails to lift your mood?",
+    "light_relax": "What helps you recharge after a rough day?",
+    "light_show": "What TV series are you watching right now?",
+    "light_tea": "Tea, coffee, or something stronger today?",
+    "light_walk_place": "Where would you go for a walk if you suddenly had an hour free?",
+    "light_weekly_goal": "What have you finally done after putting it off for ages?",
+    "reflective_challenge": "What was tough at first but turned out to be worth the effort?",
+    "reflective_insight": "What makes you see familiar things in a new light?",
+    "reflective_proud": "What went especially well this sprint thanks to you?",
+    "reflective_skill": "What skill have you managed to level up a little lately?",
+    "reflective_success": "What personal win would you like to celebrate?",
+    "reflective_motivation": "What motivates you the most?",
+    "fun_sprint_packaging": "If this sprint came in a box at a store, what would the packaging say?",
+    "fun_task_completion_sound": "What sound should play when you finally close a particularly annoying task?",
+    "fun_do_not_touch": "What deserves a \"Do not touch, it works\" sign?",
+    "fun_pointless_process_award": "Which work process deserves an award for sheer pointlessness?",
+    "fun_desk_meeting_substitute": "What item on your desk could stand in for you on a call?",
+    "fun_not_a_bug": "What at work deserves the comment \"It's not a bug, it's a feature\"?",
+    "fun_team_sitcom": "What would an episode of a sitcom about our team be called?",
+    "fun_rule_day_off": "What workplace rule would you suspend for 24 hours just to see what happens?",
+    "fun_skip_button": "Which work processes desperately need a \"Skip\" button?",
+    "fun_deployment_soundtrack": "What track would you play for a ceremonial deployment?",
+    "fun_team_mascot": "What could be our team's mascot or lucky charm?",
+    "fun_chat_movie_title": "What line from the team chat would make a great movie title?",
+    "light_unfair_reputation": "What perfectly ordinary thing do you think gets an unfairly bad rap?",
+    "light_small_joy": "What little thing unexpectedly brightened your day recently?",
+    "light_free_hour": "How would you spend a surprise free hour with absolutely no guilt?",
+    "light_best_purchase": "What purchase do you still consider one of your best?",
+    "light_nostalgic_smell": "What smell instantly brings back a happy memory?",
+    "light_suspicious_food": "What dish looks suspicious but tastes absolutely amazing?",
+    "light_harmless_argument": "What completely harmless topic would you argue about till the bitter end?",
+    "light_unexpected_talent": "What are you surprisingly good at even though nobody taught you?",
+    "light_make_by_hand": "What would you love to try making with your own hands?",
+    "light_childhood_missing": "What do you really miss from your childhood?",
+    "light_fifteen_minute_tour": "What place would you show a visitor if you had only 15 minutes?",
+    "light_from_annoying_to_lovable": "What used to annoy you but has actually grown on you?",
+    "light_first_time_again": "What book, game, or movie would you love to forget just to experience it for the first time again?",
+    "light_robot_chore": "What household chore would you happily hand over to a robot forever?",
+    "light_bad_advice_wins": "What advice sounded stupid at first but actually turned out to be useful?",
+    "reflective_five_minute_adventure": "What task looked like a five-minute job but turned into a whole adventure?",
+    "reflective_cross_field_lesson": "What useful thing did someone from a completely different field teach you?",
+    "reflective_team_hidden_strength": "What does our team do so well that we barely notice it anymore?",
+    "reflective_unexpected_lifehack": "What unexpected trick once saved you half a day?",
+    "reflective_unsung_hero": "What behind-the-scenes work deserves a medal?",
+    "reflective_small_decision_big_payoff": "What decision seemed trivial at first but paid off in a big way?",
+    "reflective_work_moment_replay": "What moment at work would you happily relive?",
+    "reflective_held_together_by_luck": "What in our workflow is held together by sheer luck but somehow still works?",
+    "reflective_automation_relief": "What automation saved you from your most annoying routine task?",
+    "reflective_underrated_tool": "What work tool deserves a monument even though hardly anyone knows about it?",
+    "reflective_beautiful_bug": "What bug was so beautiful that you almost felt bad fixing it?",
+    "reflective_strange_decision_success": "What decision seemed weird at first but turned out to be a great one?",
+    "easter_three_sprints": "What can you accomplish in three sprints?",
+    "easter_497_tests": "How many tests does it take to declare a button working: 3, 30, or 497?",
+    "easter_last_sprint_paradox": "If the Last Sprint is the next one, which sprint are we in now?",
+    "easter_life_after_last_sprint": "Is there life after the Last Sprint?",
+    "easter_freaking_awesome_qa": "What would have to happen for QA to honestly say, \"EVERYTHING IS FREAKING AWESOME!\"?",
+    "easter_darth_firos": "What would you ask Darth Firos before he says, \"I'D INTERROGATE THEM!\"?"
   }
 }

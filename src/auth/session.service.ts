@@ -231,7 +231,11 @@ export class SessionService implements OnModuleDestroy {
             sub: user.id,
             name: user.name,
             type: user.type,
-            avatarUrl: avatarVersionUrl(user.id, user.avatar_version),
+            avatarUrl: avatarVersionUrl(
+              user.id,
+              user.avatar_version,
+              this.settings.config.app.basePath,
+            ),
             session: h,
           },
           session: h,

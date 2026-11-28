@@ -1,11 +1,14 @@
 import { InputError } from '../common/runtime-validation';
+import { AI_ERROR_STATUS, AiSummaryError } from '../ai-summary/errors';
 import { randomUUID } from 'node:crypto';
+import { parseLifecycleGeneration } from './trash/board-lifecycle';
 import { createHmac } from 'node:crypto';
 
 export type CommandInput = {
   commandId: string;
   issuedAt: number;
   joinRequestId?: string;
+  expectedLifecycleGeneration?: string;
 };
 export type CleanupRef = { cardId: string; editId: string; socketId: string };
 export class BoardCapacityError extends Error {
@@ -31,6 +34,7 @@ export function validateCommand(input: CommandInput) {
     Number(input.commandId.split(':')[0]) !== input.issuedAt
   )
     throw new Error('PROTOCOL_MISMATCH');
+  parseLifecycleGeneration(input.expectedLifecycleGeneration);
 }
 export function validateUnseen(input: CommandInput, now = Date.now()) {
   if (input.issuedAt < now - COMMAND_WINDOW) throw new Error('COMMAND_EXPIRED');
@@ -100,6 +104,13 @@ export function businessInput(input: object): Record<string, unknown> {
   );
 }
 const SAFE_CODES = new Set([
+  'BOARD_CUE_STALE',
+  'BOARD_LIFECYCLE_STALE',
+  'BOARD_TRASH_FORBIDDEN',
+  'BOARD_TRASH_NOT_FOUND',
+  'BOARD_NOT_TRASHED',
+  'BOARD_TRASH_EXPIRED',
+  'BOARD_TRASH_CONFIRMATION_REQUIRED',
   'PREFERENCES_VERSION_CONFLICT',
   'BOARD_VISIBILITY_LOCKED',
   'PRESENTATION_FORBIDDEN',
@@ -201,7 +212,7 @@ const SAFE_CODES = new Set([
   'SERVER_ERROR',
 ]);
 export function isPublicErrorCode(code: string) {
-  return SAFE_CODES.has(code);
+  return SAFE_CODES.has(code) || Object.hasOwn(AI_ERROR_STATUS, code);
 }
 export function commandError(error: unknown, commandId?: string) {
   const failure = error as
@@ -211,7 +222,7 @@ export function commandError(error: unknown, commandId?: string) {
   const raw = typeof failure?.message === 'string' ? failure.message : '';
   const code = failure?.commitUnknown
     ? 'COMMIT_UNKNOWN'
-    : SAFE_CODES.has(raw)
+    : SAFE_CODES.has(raw) || Object.hasOwn(AI_ERROR_STATUS, raw)
       ? raw
       : 'SERVER_ERROR';
   const correlationId = randomUUID();
@@ -234,7 +245,9 @@ export function commandError(error: unknown, commandId?: string) {
   return {
     ok: false as const,
     correlationId,
-    ...(error instanceof InputError ? { details: error.details } : {}),
+    ...(error instanceof InputError || error instanceof AiSummaryError
+      ? { details: error.details }
+      : {}),
     status: failure?.commitUnknown ? 'unknown' : 'rejected',
     commandId:
       typeof commandId === 'string' && COMMAND_ID.test(commandId)
@@ -254,6 +267,14 @@ export function commandError(error: unknown, commandId?: string) {
 }
 
 export function errorStatus(code: string): number {
+  if (code === 'BOARD_CUE_STALE') return 409;
+  if (code === 'BOARD_LIFECYCLE_STALE' || code === 'BOARD_NOT_TRASHED')
+    return 409;
+  if (code === 'BOARD_TRASH_FORBIDDEN') return 403;
+  if (code === 'BOARD_TRASH_NOT_FOUND') return 404;
+  if (code === 'BOARD_TRASH_EXPIRED') return 410;
+  if (code === 'BOARD_TRASH_CONFIRMATION_REQUIRED') return 400;
+  if (Object.hasOwn(AI_ERROR_STATUS, code)) return AI_ERROR_STATUS[code];
   if (code === 'PREFERENCES_VERSION_CONFLICT') return 409;
   if (code === 'ACTION_ITEM_NOT_FOUND') return 404;
   if (

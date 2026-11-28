@@ -36,6 +36,9 @@ const props = defineProps({
   presentationMode: { type: String, default: 'normal' },
 });
 const presenting = computed(() => props.presentationMode !== 'normal');
+const golden = computed(() =>
+  (props.card.text || '').toLowerCase().includes('три спринта назад'),
+);
 const contentScroll = ref(null),
   composerTarget = ref(null),
   unreadComments = ref(0);
@@ -527,6 +530,7 @@ async function group(id) {
     class="retro-card"
     :class="{
       'nested-card': nested,
+      'is-golden-card': golden,
       'card-grabbed':
         board.grabbed.has(card.id) || board.drag.state.cardId === card.id,
       'is-card-stack': children.length && !effectiveExpanded,

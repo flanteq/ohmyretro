@@ -1,3 +1,7 @@
+import {
+  assertActiveBoard,
+  lifecycleGeneration,
+} from '../boards/trash/board-lifecycle';
 import { Injectable } from '@nestjs/common';
 import type { PoolClient } from 'pg';
 import type { AuthUser } from '../auth/auth.context';
@@ -8,7 +12,7 @@ import type { BoardRole } from '../boards/boards.policy';
 import type { BoardRow } from '../boards/boards.types';
 import { personalActionItemQuery } from './validation';
 import { InputError } from '../common/runtime-validation';
-import { DEV_ALLOW_PAST_ACTION_ITEM_DUE_DATES } from './development-policy';
+import { DEV_ALLOW_PAST_ACTION_ITEM_DUE_DATES } from '../development/flags';
 import { ActionItemsRepository } from './repository';
 import { actionItemCapabilities, actionItemBoardCapabilities } from './policy';
 import {
@@ -195,11 +199,15 @@ export class ActionItemsService {
           boardId,
         ])
       ).rows[0];
-      if (!board) throw new Error('BOARD_NOT_FOUND');
+      assertActiveBoard(board);
       const context = { board, client: db };
       const role = await this.role(context, user.sub);
       if (!role) throw new Error('ACCESS_DENIED');
-      const value = await operation(context, role);
+      const result = await operation(context, role);
+      const value = {
+        ...result,
+        lifecycleGeneration: lifecycleGeneration(board),
+      };
       await this.sessions.final(db, user);
       return value;
     });
@@ -232,6 +240,7 @@ export class ActionItemsService {
         ...(await this.repo.calendar(context.client)),
         board: {
           id: context.board.id,
+          lifecycleGeneration: lifecycleGeneration(context.board),
           name: context.board.name,
           phase: context.board.phase,
           anonymous: context.board.anonymous,
@@ -262,6 +271,7 @@ export class ActionItemsService {
       const counts = await this.repo.counts(boardId, context.client);
       return {
         boardId,
+        lifecycleGeneration: lifecycleGeneration(context.board),
         commitRevision: context.board.commit_revision,
         actionItemsTotal: counts.total,
         actionItemsOpen: counts.open,
@@ -292,7 +302,8 @@ export class ActionItemsService {
             [found.source_board_id],
           )
         ).rows[0];
-        if (!board) throw new Error('ACTION_ITEM_NOT_FOUND');
+        if (!board || board.trashed_at != null)
+          throw new Error('ACTION_ITEM_NOT_FOUND');
         const context = { board, client: db };
         const role = await this.role(context, user.sub);
         if (!role) throw new Error('ACTION_ITEM_NOT_FOUND');
@@ -306,6 +317,7 @@ export class ActionItemsService {
             sourceCard: await this.repo.sourceCard(item, db),
             board: {
               id: board.id,
+              lifecycleGeneration: lifecycleGeneration(board),
               name: board.name,
               phase: board.phase,
               createdAt: board.created_at.toISOString(),
@@ -390,6 +402,7 @@ export class ActionItemsService {
       ),
       board: {
         id: item.boardId,
+        lifecycleGeneration: row.board_lifecycle_generation ?? '0',
         name: row.board_name,
         phase: row.board_phase,
         createdAt: row.board_created_at,

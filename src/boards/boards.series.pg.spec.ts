@@ -238,7 +238,7 @@ r3Describe('R8 linear series PostgreSQL invariants and canonical reads', () => {
       history.items.every(
         (x) =>
           Object.keys(x).sort().join(',') ===
-          'anonymous,createdAt,id,name,phase',
+          'anonymous,createdAt,id,lifecycleGeneration,name,phase',
       ),
     ).toBe(true);
     const inherited = await s.inherited(p.owner, e.id, 1);
@@ -280,8 +280,16 @@ r3Describe('R8 linear series PostgreSQL invariants and canonical reads', () => {
         [c.id],
       )
     ).rows[0];
-    expect(tombstone.superseded).toBe(true);
+    expect(tombstone.superseded).toBe(false);
     expect(tombstone.deleted_at).toBeInstanceOf(Date);
+    expect(
+      (
+        await f.pool.query<{ previous_node_id: string }>(
+          'SELECT previous_node_id FROM retro_series_nodes WHERE id=$1',
+          [replacement.id],
+        )
+      ).rows[0].previous_node_id,
+    ).toBe(future.id);
   });
   it('same key duplicates, parent gone recovery, child denied/gone masking and parent read gate never return raw refs', async () => {
     const p = await setup('protected'),
@@ -307,7 +315,10 @@ r3Describe('R8 linear series PostgreSQL invariants and canonical reads', () => {
       resourceGone: true,
     });
     await f.boards.deleteBoard(p.id);
-    expect((await s.continue(mod, p.id, request)).url).toContain(id);
+    expect((await s.continue(mod, p.id, request)).result).toEqual({
+      refs: {},
+      resourceGone: true,
+    });
     await f.pool.query(
       'UPDATE board_members SET role=NULL WHERE board_id=$1 AND user_id=$2',
       [id, mod.sub],
@@ -834,7 +845,16 @@ r3Describe('R8 linear series PostgreSQL invariants and canonical reads', () => {
         ).rows[0].name,
       ).toBeNull();
       await old.pool.query(sql);
-      expect(await old.boards.getBoardById(board.id)).toMatchObject({
+      // This fixture intentionally ends at historical schema14. Current runtime
+      // readers require schema21; verify the migration's preserved row directly.
+      expect(
+        (
+          await old.pool.query<{ id: string; series_id: string | null }>(
+            'SELECT id,series_id FROM boards WHERE id=$1',
+            [board.id],
+          )
+        ).rows[0],
+      ).toMatchObject({
         id: board.id,
         series_id: null,
       });

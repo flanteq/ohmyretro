@@ -25,6 +25,7 @@ const props = defineProps({
   boardId: { type: String, required: true },
   isCurrent: { type: Function, required: true },
   requestSelection: Function,
+  externalRefresh: Boolean,
 });
 const emit = defineEmits(['anchor-denied', 'source-denied', 'changed']);
 const actor = captureSession(),
@@ -312,10 +313,12 @@ function itemMissing(id) {
   selectedItem.value = { id, boardId, board, missing: true };
   read();
 }
+async function refresh() {
+  if (!current()) return;
+  await Promise.allSettled([source.value?.refresh(true), read()]);
+}
 function foreground() {
-  if (document.visibilityState === 'hidden') return;
-  source.value?.refresh(true);
-  read();
+  if (document.visibilityState !== 'hidden') return refresh();
 }
 onCalendarChange(() => {
   if (current()) read();
@@ -334,7 +337,14 @@ onBeforeUnmount(() => {
   window.removeEventListener('online', foreground);
   document.removeEventListener('visibilitychange', foreground);
 });
-defineExpose({ leave, collapseForSwitch });
+defineExpose({
+  leave,
+  collapseForSwitch,
+  refresh,
+  get loading() {
+    return resource.state.loading || Boolean(source.value?.loading.value);
+  },
+});
 </script>
 <template>
   <section
@@ -347,6 +357,7 @@ defineExpose({ leave, collapseForSwitch });
         <p class="hint">{{ t('app.series.inheritedIntro') }}</p>
       </div>
       <button
+        v-if="!externalRefresh"
         type="button"
         class="text-button"
         :disabled="resource.state.loading"

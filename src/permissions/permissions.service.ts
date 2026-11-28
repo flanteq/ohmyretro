@@ -43,6 +43,14 @@ export class PermissionService {
     if (!board) throw new Error('BOARD_NOT_FOUND');
     if (!role) throw new Error('ACCESS_DENIED');
 
+    // Closing freezes content even for globally privileged owners/moderators.
+    // Gateway writers pass the board read under their SQL row lock.
+    if (
+      board.phase === 'closed' &&
+      (action.startsWith('card:') || action.startsWith('comment:'))
+    )
+      throw new Error('ACTION_NOT_ALLOWED_IN_PHASE');
+
     const globalRoles = GLOBAL_POLICY[action];
     if (globalRoles?.includes(role)) return;
 

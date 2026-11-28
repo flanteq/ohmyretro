@@ -1,3 +1,9 @@
+import {
+  assertActiveBoard,
+  assertLifecycleGeneration,
+} from './trash/board-lifecycle';
+import { BoardTrashService } from './trash/board-trash.service';
+import type { BoardLifecycleReply } from './trash/board-trash.service';
 import { VISIBILITY_FIELDS } from './board-visibility';
 import { continuationCapability } from './series/types';
 import { BoardMessage } from './board-message';
@@ -113,6 +119,8 @@ export type BoardBinding = {
   generation?: number;
   admissionId?: string;
   boardProtocol?: typeof BOARD_PROTOCOL;
+  lifecycleGeneration?: string;
+  expectedLifecycleGeneration?: string;
 };
 export type BoardSocketData = {
   user?: AuthUserExtended & { exp?: number };
@@ -163,6 +171,8 @@ export type EphemeralSuccess = {
   replayed?: boolean;
 };
 export type DurableSuccess = {
+  lifecycleGeneration?: string;
+  lifecycle?: BoardLifecycleReply['lifecycle'];
   ok: true;
   status: 'applied' | 'noop';
   commandId?: string;
@@ -306,6 +316,7 @@ export class BoardsGateway {
       // transaction repeats the authoritative lookup after the original barrier.
       if (
         !durable ||
+        event === 'board:cue' ||
         event === 'card:edit:start' ||
         event.startsWith('presentation:')
       )
@@ -400,6 +411,7 @@ export class BoardsGateway {
     ),
     receipts?: CommandReceiptsRepository,
     @Optional() private readonly actionItems?: ActionItemsService,
+    @Optional() private readonly trash?: BoardTrashService,
   ) {
     this.capacity = new BoardCapacity(
       settings.limits.maxConcurrentBoards,
@@ -515,7 +527,8 @@ export class BoardsGateway {
           ).rows[0];
           assertSocket();
           if (socket) await this.assertAdmission(socket, boardId, db);
-          if (!board) throw new Error('BOARD_NOT_FOUND');
+          assertActiveBoard(board);
+          assertLifecycleGeneration(board, input.expectedLifecycleGeneration);
           const context = { board, client: db };
           calendar = await this.actionItems!.repo.calendar(db);
           const role = await this.actionItems!.role(context, user.sub);
@@ -620,6 +633,7 @@ export class BoardsGateway {
       });
       return {
         ...result,
+        lifecycleGeneration: input.expectedLifecycleGeneration ?? '0',
         stream:
           socket && socket.data.boardBinding === binding
             ? this.coordinator.cursor(socket.id)
@@ -753,7 +767,7 @@ export class BoardsGateway {
   private assertBinding(
     client: BoardSocket,
     boardId: string,
-    data?: { joinRequestId?: string },
+    data?: { joinRequestId?: string; expectedLifecycleGeneration?: string },
   ) {
     this.assertCurrentAuth(client);
     if (
@@ -763,6 +777,13 @@ export class BoardsGateway {
     )
       throw new Error('BOARD_CONNECTION_REPLACED');
     const binding = client.data.boardBinding;
+    if (binding && data && data !== binding)
+      assertLifecycleGeneration(
+        {
+          lifecycle_generation: binding.lifecycleGeneration ?? '0',
+        },
+        data.expectedLifecycleGeneration,
+      );
     if (binding && binding.boardProtocol !== BOARD_PROTOCOL)
       throw new Error('PROTOCOL_MISMATCH');
     if (
@@ -900,6 +921,7 @@ export class BoardsGateway {
   }
 
   private async reconcile(context: BoardTransaction, presentation = true) {
+    assertActiveBoard(context.board);
     const boardId = context.board.id;
     this.coordinator.rememberBoard({
       id: boardId,
@@ -1349,6 +1371,7 @@ export class BoardsGateway {
           replay: null,
         };
         let resourceGone = false;
+        let boardMissing = false;
         let revision: string | undefined;
         let changed = false;
         let refs: CommandRefs = {};
@@ -1393,6 +1416,10 @@ export class BoardsGateway {
           if (binding !== client.data.boardBinding)
             throw new Error('BOARD_NOT_JOINED');
           const board = locked.rows[0];
+          if (board) {
+            assertActiveBoard(board);
+            assertLifecycleGeneration(board, data.expectedLifecycleGeneration);
+          }
           if (durable)
             receiptState.replay = await this.receipts.lookup(
               db,
@@ -1405,6 +1432,7 @@ export class BoardsGateway {
           if (!board) {
             if (receiptState.replay) {
               resourceGone = true;
+              boardMissing = true;
               return;
             }
             throw new Error('BOARD_NOT_FOUND');
@@ -1531,7 +1559,7 @@ export class BoardsGateway {
             commandId: data.commandId,
             replayed: true,
             result: {
-              refs: projectRefs(receiptState.replay.refs),
+              refs: boardMissing ? {} : projectRefs(receiptState.replay.refs),
               ...(resourceGone ? { resourceGone: true } : {}),
             },
             stream: this.coordinator.cursor(client.id),
@@ -1863,6 +1891,127 @@ export class BoardsGateway {
     this.assertCurrentAuth(client);
   }
 
+  @SubscribeMessage('board:cue')
+  @BoardMessage('board:cue')
+  async handleBoardCue(
+    @MessageBody() data: BoardRequest & CommandInput & { epoch: string },
+    @ConnectedSocket() socket: BoardSocket,
+  ) {
+    let release: (() => void) | undefined;
+    const binding = socket.data.boardBinding;
+    const user = socket.data.user
+      ? Object.freeze({ ...socket.data.user })
+      : undefined;
+    try {
+      const assertCaptured = () => {
+        if (!user) throw new Error('AUTH_UNAUTHORIZED');
+        this.assertReadPrincipal(socket, user);
+        this.assertBinding(socket, data.boardId, data);
+        if (socket.data.boardBinding !== binding)
+          throw new Error('BOARD_NOT_JOINED');
+        if (data.epoch !== this.coordinator.epoch)
+          throw new Error('BOARD_CUE_STALE');
+      };
+      assertCaptured();
+      validateCommand(data);
+      validateUnseen(data);
+      this.coordinator.cue.admit(socket.data.user!.sub, data.boardId);
+      release = this.rates.admit(socket.data.user!.sub, data.boardId);
+      return await this.coordinator.run(data.boardId, async () => {
+        assertCaptured();
+        let reply:
+          | {
+              ok: true;
+              status: 'applied' | 'noop';
+              requestId: string;
+              commandId: string;
+              alreadyCelebrated: boolean;
+            }
+          | undefined;
+        let installError: unknown;
+        await this.withUserBoardTransaction(
+          data.boardId,
+          user!,
+          async (context) => {
+            assertCaptured();
+            assertLifecycleGeneration(
+              context.board,
+              data.expectedLifecycleGeneration,
+            );
+            const admission = (
+              await context.client.query<{ admission_id: string }>(
+                'SELECT admission_id FROM board_admissions WHERE board_id=$1 AND user_id=$2',
+                [data.boardId, user!.sub],
+              )
+            ).rows[0];
+            if (
+              !binding?.admissionId ||
+              !admission ||
+              admission.admission_id !== binding.admissionId
+            )
+              throw new Error('BOARD_CONNECTION_REPLACED');
+            const assertUnexpired = () => {
+              if (
+                context.board.is_guest &&
+                context.board.expires_at &&
+                context.board.expires_at.getTime() <= Date.now()
+              )
+                throw new Error('BOARD_NOT_FOUND');
+            };
+            assertUnexpired();
+            const role = await this.boardsService.roleGet(
+              data.boardId,
+              user!.sub,
+              context.client,
+              context.board,
+            );
+            if (!role) throw new Error('ACCESS_DENIED');
+            validateUnseen(data);
+            this.boardsRepo.afterCommit(
+              context.client,
+              `board-cue:${data.boardId}`,
+              () => {
+                assertCaptured();
+                assertUnexpired();
+                const signal = this.coordinator.cue.claim(
+                  data.boardId,
+                  String(context.board.lifecycle_generation ?? '0'),
+                );
+                if (signal)
+                  this.coordinator.signal(
+                    data.boardId,
+                    'event:board:cue',
+                    signal,
+                    true,
+                  );
+                reply = {
+                  ok: true,
+                  status: signal ? 'applied' : 'noop',
+                  requestId: data.requestId,
+                  commandId: data.commandId,
+                  alreadyCelebrated: !signal,
+                };
+              },
+              (error) => {
+                installError = error;
+              },
+            );
+          },
+          socket,
+        );
+        if (!reply)
+          throw installError instanceof Error
+            ? installError
+            : new Error('AUTH_UNAVAILABLE');
+        return reply;
+      });
+    } catch (error) {
+      return commandError(error, data?.commandId);
+    } finally {
+      release?.();
+    }
+  }
+
   private sessionTransaction<T>(
     user: AuthUserExtended,
     operation: (db: PoolClient) => Promise<T>,
@@ -1885,7 +2034,12 @@ export class BoardsGateway {
         'SELECT * FROM boards WHERE id=$1 FOR UPDATE',
         [boardId],
       );
-      if (!rows[0]) throw new Error('BOARD_NOT_FOUND');
+      assertActiveBoard(rows[0]);
+      if (socket)
+        assertLifecycleGeneration(
+          rows[0],
+          socket.data.boardBinding?.lifecycleGeneration,
+        );
       if (socket) await this.assertAdmission(socket, boardId, db, user);
       return operation({ client: db, board: rows[0] });
     });
@@ -2180,6 +2334,10 @@ export class BoardsGateway {
                 user,
                 async (context) => {
                   assertGeneration();
+                  assertLifecycleGeneration(
+                    context.board,
+                    data.expectedLifecycleGeneration,
+                  );
                   if (
                     !(await this.boardsService.roleGet(
                       data.boardId,
@@ -2369,6 +2527,7 @@ export class BoardsGateway {
               generation,
               admissionId: data.admissionId,
               boardProtocol: BOARD_PROTOCOL,
+              lifecycleGeneration: state.board.lifecycleGeneration ?? '0',
             };
             this.promoteSocket(client);
             await this.withUserBoardTransaction(
@@ -2419,6 +2578,7 @@ export class BoardsGateway {
               ok: true as const,
               ...cursor,
               admissionId: data.admissionId,
+              lifecycleGeneration: state.board.lifecycleGeneration ?? '0',
               boardProtocol: BOARD_PROTOCOL,
               requestId: data.requestId,
               serverTime: Date.now(),
@@ -3786,12 +3946,15 @@ export class BoardsGateway {
           data.cardId,
           context.client,
         );
-        await this.assertPlacementHintAllowed(
-          user,
-          data.boardId,
-          context,
-          source,
-        );
+        // A late drag-release only clears an ephemeral hint after close.
+        // mutation() still checks the current binding, session and board access.
+        if (context.board.phase !== 'closed')
+          await this.assertPlacementHintAllowed(
+            user,
+            data.boardId,
+            context,
+            source,
+          );
         context.emit('event:card:release', data.cardId);
         return { ok: true };
       },
@@ -4233,7 +4396,12 @@ export class BoardsGateway {
     try {
       rejectAnonymousUpdate(input);
       validateCommand(input);
-      const fingerprint = this.sessions.fingerprint(op, business);
+      const fingerprint = this.sessions.fingerprint(op, {
+        ...(business as Record<string, unknown>),
+        ...(input.expectedLifecycleGeneration === undefined
+          ? {}
+          : { expectedLifecycleGeneration: input.expectedLifecycleGeneration }),
+      });
       return await this.runHttp<DurableSuccess & { value?: HttpValue }>(
         boardId,
         user,
@@ -4251,6 +4419,13 @@ export class BoardsGateway {
               [boardId],
             );
             const board = rows[0];
+            if (board) {
+              assertActiveBoard(board);
+              assertLifecycleGeneration(
+                board,
+                input.expectedLifecycleGeneration,
+              );
+            }
             receiptState.replay = await this.receipts.lookup(
               db,
               user.sub,
@@ -4310,7 +4485,7 @@ export class BoardsGateway {
               commandId: input.commandId,
               replayed: true,
               result: {
-                refs: projectRefs(receiptState.replay.refs),
+                refs: missing ? {} : projectRefs(receiptState.replay.refs),
                 ...(missing ? { resourceGone: true } : {}),
               },
               stream: null,
@@ -4351,6 +4526,9 @@ export class BoardsGateway {
         },
       ).then((result) => ({
         ...result,
+        ...(!result.result.resourceGone
+          ? { lifecycleGeneration: input.expectedLifecycleGeneration ?? '0' }
+          : {}),
         needsSync: !!result.needsSync || this.coordinator.hasDirty(boardId),
       }));
     } catch (error: unknown) {
@@ -4466,6 +4644,7 @@ export class BoardsGateway {
     user: AuthUserExtended,
     input: DeleteConfirmation,
   ) {
+    if (this.trash) return this.trash.trash(user, boardId, input);
     const rawBoardId = boardId;
     boardId = boardId.toLowerCase();
     return this.httpCommand(

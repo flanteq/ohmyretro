@@ -17,6 +17,7 @@ export function continueInput(value: unknown): ContinueInput {
   keys(value, [
     'commandId',
     'issuedAt',
+    'expectedLifecycleGeneration',
     'expectedContinuationVersion',
     'board',
     'seriesName',

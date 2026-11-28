@@ -6,22 +6,24 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import type { Request, Response } from 'express';
-import { join } from 'path';
+import { logicalPath } from '../config/app-path';
+import { sendShell } from './shell';
 
 @Catch(NotFoundException)
 export class NotFoundExceptionFilter implements ExceptionFilter {
+  constructor(private readonly basePath = '') {}
   catch(exception: NotFoundException, host: ArgumentsHost) {
     const ctx = host.switchToHttp();
     const req = ctx.getRequest<Request>();
     const res = ctx.getResponse<Response>();
+    const path = logicalPath(this.basePath, req.originalUrl);
     if (
       req.method === 'GET' &&
-      !/^\/(api|assets|avatars|socket\.io)(\/|$)/.test(req.path) &&
+      path !== null &&
+      !/^\/(api|assets|avatars|socket\.io)(\/|$)/i.test(path) &&
       req.accepts('html')
     ) {
-      res
-        .status(404)
-        .sendFile(join(process.cwd(), 'client-dist', 'index.html'));
+      sendShell(res.status(404), this.basePath);
       return;
     }
     const code =

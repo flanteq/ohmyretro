@@ -3,6 +3,7 @@ import { actionItemMessages, actionItemErrors } from './action-items-i18n';
 import { retroSeriesMessages, retroSeriesErrors } from './retro-series-i18n';
 import { formatInstant } from './display-time';
 import { preferencesMessages } from './preferences-i18n';
+import { aiSummaryMessages } from './ai-summary-i18n';
 import en from '../../../src/i18n/lang/en.json';
 import ru from '../../../src/i18n/lang/ru.json';
 
@@ -11,6 +12,33 @@ export const locale = ref(
 );
 const extra = {
   ru: {
+    trash: {
+      title: 'Корзина',
+      hint: 'Здесь только ваши удалённые доски. Восстановление не открывает доску и не запускает таймер. После указанного срока восстановление недоступно.',
+      empty: 'В корзине пока нет досок.',
+      deletedAt: 'Удалена',
+      purgeAfter: 'Хранится до',
+      restore: 'Восстановить',
+      purge: 'Удалить навсегда',
+      restoreTitle: 'Восстановить доску?',
+      restoreMessage:
+        'Доска «{boardName}» со всеми связанными данными и задачами будет восстановлена в состояние на момент удаления.',
+      purgeTitle: 'Удалить доску навсегда?',
+      purgeMessage:
+        'Доска «{boardName}», её карточки, комментарии и задачи будут удалены без возможности восстановления.',
+      restoreDone: 'Доска восстановлена. Её можно открыть из «Моих досок».',
+      purgeDone: 'Доска удалена навсегда.',
+      restoreExpired: 'Срок восстановления истёк.',
+      unknown:
+        'Результат действия с доской «{boardName}» пока неизвестен. Повторите тот же запрос, прежде чем закрыть корзину.',
+      expired:
+        'Срок повтора запроса для доски «{boardName}» истёк. Обновите состояние и при необходимости подтвердите действие заново.',
+      showCurrent: 'Обновить состояние',
+      deleteTitle: 'Переместить доску в корзину?',
+      move: 'В корзину',
+      deleteMessage:
+        'Доска и все связанные задачи ({total}) будут удалены. Вы сможете восстановить доску до истечения срока хранения, после которого она будет удалена окончательно.',
+    },
     boardSearch: {
       title: 'Найти на доске',
       label: 'Текст карточки',
@@ -86,8 +114,13 @@ const extra = {
       feelAtHome: 'БУДЬТЕ КАК ДОМА',
       conversationToAction: 'ОТ РАЗГОВОРА К ДЕЛУ',
     },
+    profileTabs: {
+      label: 'Настройки профиля',
+      personalization: 'Персонализация',
+      aiFeatures: 'ИИ-функции',
+    },
     export: {
-      label: 'Экспорт отчёта',
+      label: 'Экспорт',
       authors: 'Включать авторов',
       preparing: 'Готовим отчёт…',
       checking: 'Проверяем доступ к экспорту…',
@@ -176,8 +209,9 @@ const extra = {
     reopen: 'Открыть снова',
     confirmClose: 'Завершить ретроспективу?',
     finishRetro: 'Завершить ретро',
+    finish: 'Завершить',
     otherTransitions: 'Другие переходы',
-    finishOwnerOnly: 'Завершить ретро может только владелец доски',
+    finishFacilitatorOnly: 'Завершить ретро может владелец или модератор доски',
     notFound: 'Страница не найдена',
     unavailable: 'Не удалось загрузить данные',
     created: 'Создана',
@@ -280,6 +314,33 @@ const extra = {
     account: 'Аккаунт',
   },
   en: {
+    trash: {
+      title: 'Trash',
+      hint: 'Only boards you own appear here. Restoring does not open a board or start its timer. Restoration is unavailable after the listed deadline.',
+      empty: 'There are no boards in Trash.',
+      deletedAt: 'Deleted',
+      purgeAfter: 'Kept until',
+      restore: 'Restore',
+      purge: 'Delete permanently',
+      restoreTitle: 'Restore this board?',
+      restoreMessage:
+        'The board “{boardName}”, along with all linked data and action items, will be restored to its state at the time of deletion.',
+      purgeTitle: 'Delete this board permanently?',
+      purgeMessage:
+        '“{boardName}”, its cards, comments and Action items will be deleted permanently. This cannot be undone.',
+      restoreDone: 'Board restored. You can open it from My boards.',
+      purgeDone: 'Board deleted permanently.',
+      restoreExpired: 'The restoration deadline has passed.',
+      unknown:
+        'The outcome for “{boardName}” is unknown. Retry the same request before closing Trash.',
+      expired:
+        'The retry window for “{boardName}” has expired. Refresh its state and confirm a new action if needed.',
+      showCurrent: 'Refresh current state',
+      deleteTitle: 'Move this board to Trash?',
+      move: 'Move to Trash',
+      deleteMessage:
+        'The board and all linked action items ({total}) will be deleted. You can restore the board before the retention period expires, after which it will be permanently deleted.',
+    },
     boardSearch: {
       title: 'Find on this board',
       label: 'Card text',
@@ -355,8 +416,13 @@ const extra = {
       feelAtHome: 'MAKE YOURSELF AT HOME',
       conversationToAction: 'FROM CONVERSATION TO ACTION',
     },
+    profileTabs: {
+      label: 'Profile settings',
+      personalization: 'Personalization',
+      aiFeatures: 'AI-features',
+    },
     export: {
-      label: 'Export report',
+      label: 'Export',
       authors: 'Include authors',
       preparing: 'Preparing report…',
       checking: 'Checking export access…',
@@ -445,8 +511,10 @@ const extra = {
     reopen: 'Reopen',
     confirmClose: 'Finish this retrospective?',
     finishRetro: 'Finish retro',
+    finish: 'Finish',
     otherTransitions: 'Other transitions',
-    finishOwnerOnly: 'Only the board owner can finish the retro',
+    finishFacilitatorOnly:
+      'The board owner or a moderator can finish the retro',
     notFound: 'Page not found',
     unavailable: 'Could not load data',
     created: 'Created',
@@ -551,6 +619,15 @@ const extra = {
 };
 const clientErrors = {
   ru: {
+    BOARD_LIFECYCLE_STALE:
+      'Состояние доски изменилось. Обновите список и подтвердите действие заново.',
+    BOARD_TRASH_FORBIDDEN: 'Корзина недоступна для этой учётной записи.',
+    BOARD_TRASH_NOT_FOUND:
+      'Доска больше недоступна в вашей корзине. Обновите список.',
+    BOARD_TRASH_EXPIRED: 'Срок восстановления доски истёк. Обновите список.',
+    BOARD_NOT_TRASHED: 'Доска уже не находится в корзине. Обновите список.',
+    BOARD_TRASH_CONFIRMATION_REQUIRED:
+      'Обновите список и подтвердите действие заново.',
     BOARD_VISIBILITY_LOCKED:
       'Скрытие можно включить, только если на доске ещё нет соответствующих карточек или голосов.',
     PRESENTATION_FORBIDDEN: 'Нет прав на управление показом.',
@@ -615,6 +692,16 @@ const clientErrors = {
     PROTOCOL_MISMATCH: 'Версия соединения изменилась. Обновите страницу.',
   },
   en: {
+    BOARD_LIFECYCLE_STALE:
+      'The board has changed. Refresh the list and confirm the action again.',
+    BOARD_TRASH_FORBIDDEN: 'Trash is unavailable for this account.',
+    BOARD_TRASH_NOT_FOUND:
+      'This board is no longer available in your Trash. Refresh the list.',
+    BOARD_TRASH_EXPIRED:
+      'The restoration deadline has passed. Refresh the list.',
+    BOARD_NOT_TRASHED: 'This board is no longer in Trash. Refresh the list.',
+    BOARD_TRASH_CONFIRMATION_REQUIRED:
+      'Refresh the list and confirm the action again.',
     BOARD_VISIBILITY_LOCKED:
       'Hiding can only be enabled when the board has no corresponding cards or votes.',
     PRESENTATION_FORBIDDEN: 'You cannot control the presentation.',
@@ -682,6 +769,8 @@ const clientErrors = {
 };
 export function t(key) {
   const lang = locale.value;
+  if (key.startsWith('app.aiSummary.'))
+    return aiSummaryMessages[lang]?.[key.slice(14)] ?? key;
   if (key.startsWith('app.preferences.'))
     return preferencesMessages[lang]?.[key.slice(16)] ?? key;
   if (key.startsWith('app.series.'))

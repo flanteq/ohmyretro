@@ -1,0 +1,404 @@
+export const aiSummaryMessages = {
+  ru: {
+    title: 'ИИ-сводка',
+    editResult: 'Редактировать',
+    saveEdit: 'Сохранить',
+    cancelEdit: 'Отмена',
+    manuallyEdited: 'Изменено вручную',
+    revert: 'Вернуть ИИ-оригинал',
+    revertTitle: 'Вернуть исходную ИИ-сводку?',
+    revertMessage:
+      'Все ручные изменения будут удалены. Сохранится исходный ответ ИИ. Это действие нельзя отменить.',
+    discardTitle: 'Не сохранять изменения?',
+    discardMessage: 'Несохранённые изменения будут потеряны.',
+    discardUnknown:
+      'Результат сохранения пока неизвестен. Закрытие удалит черновик и возможность повторить этот запрос. Уже принятое сервером сохранение останется в силе.',
+    discard: 'Не сохранять',
+    editRecovery:
+      'Результат запроса пока неизвестен. Проверьте его или повторите тот же запрос. Черновик сохранён в этом окне.',
+    editorText: 'Редактируемая сводка',
+    codeText: 'Исходный текст сводки',
+    formatting: 'Форматирование сводки',
+    paragraph: 'Абзац',
+    heading: 'Заголовок',
+    bold: 'Жирный',
+    bulletList: 'Маркированный список',
+    orderedList: 'Нумерованный список',
+    undo: 'Отменить изменение',
+    redo: 'Повторить изменение',
+    codeMode: 'Как код',
+    visualMode: 'Визуально',
+    literalHint:
+      'Исходный текст остаётся обычным текстом, пока вы не примените форматирование.',
+    documentInvalid:
+      'Не удалось сохранить такое форматирование или превышен размер сводки. Изменения остались в редакторе. Упростите их или отмените последнее действие.',
+    resultMissing:
+      'Сохранённой сводки больше нет. Ваш черновик остался в редакторе.',
+    settings: 'ИИ-настройки',
+    deleteResult: 'Удалить ИИ-сводку',
+    showCurrent: 'Показать текущее состояние',
+    deleteExpired:
+      'Срок восстановления запроса удаления истёк. Можно показать текущее состояние без повторного удаления.',
+    deleteConfirmTitle: 'Удалить сохранённую ИИ-сводку?',
+    deleteConfirmMessage:
+      'Сохранённая ИИ-сводка будет удалена и перестанет включаться в новые отчёты. Использованная квота не возвращается. Новая генерация не запускается.',
+    deleteRecovery:
+      'Результат удаления пока неизвестен. Проверьте запрос или повторите тот же запрос. Новый запрос удаления автоматически не создаётся.',
+    resultChanged:
+      'Сохранённая сводка изменилась. Ваш черновик остался в редакторе. Проверьте текущее состояние перед новым действием.',
+    settingsHint: 'Настройки подключения для ИИ-функций.',
+    disabled: 'ИИ-сводка отключена администратором',
+    source: 'Подключение к ИИ',
+    server: 'Настройки сервера',
+    personal: 'Мои настройки',
+    provider: 'Провайдер',
+    model: 'Модель',
+    modelStep: 'Выбор модели',
+    saveConnection: 'Сохранить подключение',
+    saveModel: 'Сохранить модель',
+    modelCatalog: 'Список моделей',
+    searchModels: 'Поиск моделей',
+    manualModel: 'Задать вручную',
+    refreshModels: 'Обновить список',
+    noModels: 'Модели не найдены. ID можно задать вручную.',
+    modelHint:
+      'Сохраните модель, чтобы использовать личное подключение для генерации. Можно указать ID вручную.',
+    saveConnectionFirst: 'Сначала сохраните изменения подключения.',
+    accountChangedKey:
+      'Account ID изменён. Для нового аккаунта может потребоваться другой API-ключ.',
+    endpointChangedKey:
+      'Endpoint изменён. Для нового адреса может потребоваться другой API-ключ.',
+    loadingModels: 'Загружается список моделей…',
+    catalogUnavailable:
+      'Список моделей недоступен. Укажите ID вручную или обновите список.',
+    catalogRateLimited:
+      'Список пока нельзя обновить. Можно задать модель вручную и повторить обновление позже.',
+    catalogPartial:
+      'Показана часть моделей. Нужный ID также можно задать вручную.',
+
+    endpoint: 'Endpoint',
+    account: 'Cloudflare Account ID',
+    authentication: 'Авторизация',
+    keyAuth: 'API-ключ',
+    noAuth: 'Без ключа (если разрешено сервером)',
+    key: 'API-ключ',
+    keySaved: 'Ключ сохранён',
+    keyMissing: 'Ключ не сохранён',
+    replaceKey: 'Заменить ключ',
+    setKey: 'Установить ключ',
+    removeKey: 'Удалить ключ',
+    deleteKeyTitle: 'Удалить API-ключ?',
+    deleteKeyMessage:
+      'Сохранённый API-ключ будет удалён сразу. Настройки подключения и несохранённые изменения останутся. Для подключения с ключом потребуется новый API-ключ.',
+    keyRemoved: 'API-ключ удалён',
+    keyInput: 'Новый API-ключ',
+    connection: 'Соединение',
+    direct: 'Напрямую',
+    global_proxy: 'Глобальный прокси',
+    connectionHint: 'Прямое подключение запрещено настройками сервера.',
+    saveSettings: 'Сохранить ИИ-настройки',
+    resetDraft: 'Отменить изменения',
+    deleteOverride: 'Удалить личные ИИ-настройки и ключ',
+    deleteSettingsTitle: 'Удаление ИИ-настроек',
+    deleteSettingsMessage:
+      'Вы собираетесь удалить персональные настройки ИИ-интеграций и сохранённый API-ключ. Дальнейшие запросы будут использовать серверный маршрут, если он доступен, с учётом действующей квоты. Режим соединения сохранится.',
+    deleteHint:
+      'Режим соединения сохранится. Следующие запросы используют серверный маршрут, если он доступен.',
+    savedSettings: 'ИИ-настройки сохранены',
+    conflict:
+      'ИИ-настройки изменились в другой вкладке. Сверьте текущие значения; ключ нужно ввести заново.',
+    reloadSettings: 'Загрузить текущие настройки',
+    cryptoUnavailable:
+      'Хранилище ключей недоступно. Обратитесь к администратору.',
+    routeUnavailable:
+      'Маршрут пока недоступен. Проверьте настройки и разрешения установки.',
+    create: 'Создать ИИ-сводку',
+    regenerate: 'Создать заново',
+    confirmTitle: 'Создать ИИ-сводку?',
+    confirm: 'Передать данные и создать',
+    back: 'Назад',
+    refresh: 'Обновить состояние',
+    noResult: 'Сохранённой ИИ-сводки пока нет.',
+    queued: 'В очереди',
+    pending: 'Генерация',
+    complete: 'Готова',
+    stale: 'Устарела',
+    queueHint: 'Запрос сохранён. До начала обработки его можно отменить.',
+    pendingHint: 'Сводка готовится. Можно закрыть окно. Отмена уже недоступна.',
+    freezeHint:
+      'После создания запроса на ИИ-сводку доску нельзя переоткрыть до завершения выполнения или отмены запроса.',
+    cancelJob: 'Отменить запрос',
+    deadline:
+      'Если запрос не завершится до {date}, он будет остановлен. Для новой попытки создайте запрос заново.',
+    nextAttempt: 'Следующая попытка',
+    generated: 'Создана',
+    resultHint: 'ИИ-сводка: проверьте выводы.',
+    staleHint:
+      'С момента создания сводки данные на доске изменились. Устаревшая версия не будет включена в экспорт.',
+    oldResult: 'Предыдущая сохранённая сводка',
+    previousResult: 'Предыдущая сводка',
+    savedText: 'Текст сохранённой сводки',
+    scrollMore: 'Прокрутите, чтобы прочитать дальше',
+    jobFailed: 'Не удалось создать ИИ-сводку',
+    jobCancelled: 'Запрос отменён',
+    jobExpired: 'Срок запроса истёк',
+    jobStopped: 'Генерация остановлена',
+    failedRead:
+      'Не удалось обновить состояние. Последние данные могут быть неактуальны.',
+    unavailable:
+      'ИИ-сводка недоступна. Повторите запрос или проверьте настройки.',
+    recipient: 'Адрес сервиса',
+    upstreamUnknown: 'Конечный upstream определяется настроенным сервисом.',
+    data: 'Данные',
+    dataScope: 'Карточки, стопки, колонки, число голосов и комментариев.',
+    privacy:
+      'Авторство, список участников, тексты комментариев и созданные задачи не передаются. Имена и другие персональные данные могут быть в самих текстах карточек.',
+    disclosure:
+      'После подтверждения запроса указанные выше данные ретроспективы будут переданы указанному сервису.',
+    systemQuota:
+      'Суточный лимит общего подключения: {limit}. Квота общая для всех ваших досок; день определяется часовым поясом приложения.',
+    personalQuota:
+      'Личные настройки: продуктовая суточная квота не применяется. Ограничения и стоимость зависят от сервиса.',
+    debugQuota:
+      'Для отладки суточная квота отключена. Ограничения провайдера сохраняются.',
+    noAuthCost:
+      'Маршрут не использует API-ключ. Возможные расходы и ограничения определяются настроенным сервисом.',
+    cost: 'Запрос может расходовать квоту сервиса и средства владельца API-ключа.',
+    nextAvailable: 'Следующая генерация доступна',
+    applicationZone: 'Часовой пояс приложения',
+    recovery:
+      'Результат отправки пока неизвестен. Новый запрос автоматически не создаётся.',
+    checkAgain: 'Проверить снова',
+    retrySame: 'Повторить тот же запрос',
+    newRequest: 'Новый запрос с новым подтверждением',
+    previewExpired:
+      'Время ожидания истекло. Повторите запрос и подтвердите передачу данных.',
+    exportIncluded: 'В отчёт будет включена сохранённая актуальная ИИ-сводка.',
+    exportStale: 'Устаревшая ИИ-сводка не включена в отчёт.',
+    openOnlyClosed: 'Новая генерация доступна после завершения ретро.',
+    noop: 'Настройки не изменились',
+    configuring: 'Настроить в профиле',
+    working: 'Выполняется…',
+    loading: 'Загрузка…',
+    tokenParameter: 'Параметр бюджета модели',
+    cancelTooLate: 'Генерация уже началась, отмена недоступна.',
+    quotaDenied: 'Лимит общего ИИ-сервиса на сегодня использован.',
+    checkSettings: 'Проверьте настройки провайдера и разрешённый маршрут.',
+  },
+  en: {
+    title: 'AI Summary',
+    editResult: 'Edit summary',
+    saveEdit: 'Save',
+    cancelEdit: 'Cancel',
+    manuallyEdited: 'Manually edited',
+    revert: 'Restore AI original',
+    revertTitle: 'Restore the original AI summary?',
+    revertMessage:
+      'All manual changes will be removed. The original AI response will be restored. This action cannot be undone.',
+    discardTitle: 'Discard changes?',
+    discardMessage: 'Your unsaved changes will be lost.',
+    discardUnknown:
+      'The save outcome is still unknown. Closing discards the draft and the ability to retry this request. A save already accepted by the server remains in effect.',
+    discard: 'Discard',
+    editRecovery:
+      'The request outcome is still unknown. Check it or retry the same request. Your draft remains in this window.',
+    editorText: 'Editable summary',
+    codeText: 'Summary source text',
+    formatting: 'Summary formatting',
+    paragraph: 'Paragraph',
+    heading: 'Heading',
+    bold: 'Bold',
+    bulletList: 'Bullet list',
+    orderedList: 'Numbered list',
+    undo: 'Undo',
+    redo: 'Redo',
+    codeMode: 'As code',
+    visualMode: 'Visual',
+    literalHint: 'The original stays plain text until you apply formatting.',
+    documentInvalid:
+      'This formatting cannot be saved, or the summary is too large. Your changes remain in the editor. Simplify them or undo the last change.',
+    resultMissing:
+      'The saved summary no longer exists. Your draft remains in the editor.',
+    settings: 'AI settings',
+    deleteResult: 'Delete AI Summary',
+    showCurrent: 'Show current state',
+    deleteExpired:
+      'The deletion recovery window expired. You can show the current state without repeating the deletion.',
+    deleteConfirmTitle: 'Delete the saved AI Summary?',
+    deleteConfirmMessage:
+      'The saved summary will be deleted and excluded from new reports. Used quota is not refunded. No new generation will start.',
+    deleteRecovery:
+      'The deletion result is unknown. Check the request or retry the same request. No new deletion request is created automatically.',
+    resultChanged:
+      'The saved summary changed. Your draft remains in the editor. Check the current result before another action.',
+    settingsHint: 'Connection settings for AI features.',
+    disabled: 'AI Summary is disabled by the administrator',
+    source: 'AI connection',
+    server: 'Server settings',
+    personal: 'My settings',
+    provider: 'Provider',
+    model: 'Model',
+    modelStep: 'Model selection',
+    saveConnection: 'Save connection',
+    saveModel: 'Save model',
+    modelCatalog: 'Model list',
+    searchModels: 'Search models',
+    manualModel: 'Enter manually',
+    refreshModels: 'Refresh list',
+    noModels: 'No models found. You can enter an ID manually.',
+    modelHint:
+      'Save a model to use your personal connection for generation. You can enter its ID manually.',
+    saveConnectionFirst: 'Save the connection changes first.',
+    accountChangedKey:
+      'Account ID changed. The new account may require a different API key.',
+    endpointChangedKey:
+      'Endpoint changed. The new address may require a different API key.',
+    loadingModels: 'Loading models…',
+    catalogUnavailable:
+      'The model list is unavailable. Enter an ID manually or refresh the list.',
+    catalogRateLimited:
+      'The list cannot be refreshed yet. You can enter a model manually and try refreshing later.',
+    catalogPartial:
+      'Only some models are listed. You can also enter the required ID manually.',
+
+    endpoint: 'Endpoint',
+    account: 'Cloudflare Account ID',
+    authentication: 'Authentication',
+    keyAuth: 'API key',
+    noAuth: 'No key (if allowed by the server)',
+    key: 'API key',
+    keySaved: 'Key saved',
+    keyMissing: 'No key saved',
+    replaceKey: 'Replace key',
+    setKey: 'Set API key',
+    removeKey: 'Delete key',
+    deleteKeyTitle: 'Delete API key?',
+    deleteKeyMessage:
+      'The saved API key will be deleted immediately. Connection settings and unsaved changes will be kept. A connection that uses a key will need a new API key.',
+    keyRemoved: 'API key deleted',
+    keyInput: 'New API key',
+    connection: 'Connection',
+    direct: 'Direct',
+    global_proxy: 'Global proxy',
+    connectionHint: 'Direct connections are disabled by the server settings.',
+    saveSettings: 'Save AI settings',
+    resetDraft: 'Discard changes',
+    deleteOverride: 'Delete personal AI settings and key',
+    deleteSettingsTitle: 'Delete AI settings',
+    deleteSettingsMessage:
+      'Your personal AI integration settings and saved API key will be deleted. New requests will use the server route, if available, subject to its current quota. The connection mode will be kept.',
+    deleteHint:
+      'The connection mode is kept. New requests use the server route if available.',
+    savedSettings: 'AI settings saved',
+    conflict:
+      'AI settings changed in another tab. Review the current values and enter the key again.',
+    reloadSettings: 'Load current settings',
+    cryptoUnavailable: 'Key storage is unavailable. Contact the administrator.',
+    routeUnavailable:
+      'The route is not available yet. Check your settings and installation policy.',
+    create: 'Create AI Summary',
+    regenerate: 'Create again',
+    confirmTitle: 'Create AI Summary?',
+    confirm: 'Send data and create',
+    back: 'Back',
+    refresh: 'Refresh status',
+    noResult: 'There is no saved AI summary yet.',
+    queued: 'Queued',
+    pending: 'Generating',
+    complete: 'Ready',
+    stale: 'Outdated',
+    queueHint:
+      'The request is saved. You can cancel it before processing starts.',
+    pendingHint:
+      'The summary is being prepared. You can close this window. Cancellation is no longer available.',
+    freezeHint:
+      'After an AI Summary request is created, the board cannot be reopened until the request finishes or is cancelled.',
+    cancelJob: 'Cancel request',
+    deadline:
+      'If the request has not finished by {date}, it will be stopped. Create a new request to try again.',
+    nextAttempt: 'Next attempt',
+    generated: 'Generated',
+    resultHint: 'AI summary: review its conclusions.',
+    staleHint: 'Source data changed. This summary is excluded from exports.',
+    oldResult: 'Previous saved summary',
+    previousResult: 'Previous summary',
+    savedText: 'Saved summary text',
+    scrollMore: 'Scroll to read more',
+    jobFailed: 'Could not create AI Summary',
+    jobCancelled: 'Request cancelled',
+    jobExpired: 'Request expired',
+    jobStopped: 'Generation stopped',
+    failedRead: 'Could not refresh status. The last data may be outdated.',
+    unavailable:
+      'AI Summary is unavailable. Retry the request or check your settings.',
+    recipient: 'Service address',
+    upstreamUnknown: 'The configured service determines the final upstream.',
+    data: 'Data',
+    dataScope: 'Cards, groups, columns, vote counts and comment counts.',
+    privacy:
+      'Authorship, the participant list, comment text and created tasks are not sent. Card text itself may contain names or other personal data.',
+    disclosure:
+      'After you confirm the request, the retrospective data listed above will be sent to the specified service.',
+    systemQuota:
+      'Shared connection daily limit: {limit}. The quota applies across all your boards; the day follows the application time zone.',
+    personalQuota:
+      'Personal settings: the product daily quota does not apply. The service determines costs and limits.',
+    debugQuota:
+      'The daily quota is disabled for debugging. Provider limits still apply.',
+    noAuthCost:
+      'This route uses no API key. The configured service determines any costs and limits.',
+    cost: 'The request may use the service quota and the API key owner’s funds.',
+    nextAvailable: 'Next generation available',
+    applicationZone: 'Application time zone',
+    recovery:
+      'The request outcome is still unknown. No new request is created automatically.',
+    checkAgain: 'Check again',
+    retrySame: 'Retry the same request',
+    newRequest: 'New request with fresh confirmation',
+    previewExpired:
+      'The waiting time expired. Retry the request and confirm sending the data.',
+    exportIncluded: 'The report will include the current saved AI summary.',
+    exportStale: 'The outdated AI summary is excluded from the report.',
+    openOnlyClosed: 'New generation is available after the retro is finished.',
+    noop: 'Settings are unchanged',
+    configuring: 'Configure in profile',
+    working: 'Working…',
+    loading: 'Loading…',
+    tokenParameter: 'Model budget parameter',
+    cancelTooLate:
+      'Generation has already started. Cancellation is unavailable.',
+    quotaDenied: 'The shared AI service daily quota has been used.',
+    checkSettings: 'Check the provider settings and permitted route.',
+  },
+};
+
+export function aiErrorMessage(code, t) {
+  if (code === 'AI_DOCUMENT_INVALID') return t('app.aiSummary.documentInvalid');
+  if (code === 'AI_RESULT_NOT_FOUND') return t('app.aiSummary.resultMissing');
+  if (code === 'AI_MODEL_REQUIRED') return t('app.aiSummary.modelHint');
+  if (code === 'AI_RESULT_CHANGED') return t('app.aiSummary.resultChanged');
+  if (code === 'AI_GENERATION_ACTIVE') return t('app.aiSummary.freezeHint');
+  const key =
+    code === 'AI_DAILY_QUOTA_EXCEEDED'
+      ? 'quotaDenied'
+      : code === 'AI_ALREADY_STARTED'
+        ? 'cancelTooLate'
+        : code === 'AI_CONFIRMATION_CHANGED'
+          ? 'previewExpired'
+          : code === 'AI_DISABLED'
+            ? 'disabled'
+            : code === 'AI_CRYPTO_UNAVAILABLE'
+              ? 'cryptoUnavailable'
+              : code === 'AI_NOT_CLOSED'
+                ? 'openOnlyClosed'
+                : [
+                      'AI_ROUTE_UNAVAILABLE',
+                      'AI_ENDPOINT_FORBIDDEN',
+                      'AI_TRANSPORT_FORBIDDEN',
+                      'AI_CREDENTIAL_INVALID',
+                      'AI_MODEL_LIMIT',
+                    ].includes(code)
+                  ? 'checkSettings'
+                  : 'unavailable';
+  return t(`app.aiSummary.${key}`);
+}

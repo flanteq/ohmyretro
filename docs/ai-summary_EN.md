@@ -1,0 +1,250 @@
+# AI summaries
+
+[Русский](ai-summary_RU.md) | **English**
+
+An AI summary is an optional overview of a retrospective, requested by its
+owner from a selected AI provider. The feature is disabled by default.
+Administrators configure permitted connections and run a separate worker using
+the same OhMyRetro image. A local LLM or Redis is not required.
+
+## Who can use it
+
+Only the owner of a completed non-guest board can request a new summary.
+Moderators, participants, and observers with current board access can read a
+saved summary. A personal API key does not grant permission to generate a
+summary for someone else's board. Guest boards do not support AI summaries.
+
+The summary and its section headings use the predominant language of the card
+texts. The interface or installation language does not determine this choice.
+If the cards have no identifiable natural language, column names provide the
+fallback.
+
+Open AI Summary from a retrospective card's menu on My boards. An icon next to
+the access indicators shows its state: a summary icon with a small clock means
+waiting or processing, the plain icon means a saved result, and a warning with
+a red accent means an error. A tooltip explains the state; the icon itself does
+not open the dialog. Viewing from the list does not connect you to the board.
+Saved summaries remain available when an administrator disables new generations.
+
+## Choosing a model
+
+In a subjective comparison of 12 summaries of one Russian-language retrospective
+(2026-11-26), **GPT-6 Sol** and **GPT-6 Luna** produced the best results.
+For **Cloudflare Workers AI, we recommend Gemma 4 26B — 8.5/10**.
+This evaluates specific responses, not a universal model ranking.
+
+**Anthropic API** has not been tested against the live service; support has
+been verified with mock tests.
+
+## Settings and consent
+
+The profile's AI features tab contains separate AI settings. It is available
+to registered users when an administrator enables AI features. Use the server's
+provider or your own OpenAI-compatible, Anthropic, or Cloudflare Workers AI
+connection. Administrators determine permitted addresses and connection modes:
+direct or through the shared proxy. Personal proxy settings and disabling
+certificate validation are not supported.
+
+The server connection displays the service address without its internal path
+or the administrator's account identifier. Users supply their own personal
+endpoint. This display does not change the actual request destination.
+
+Cloudflare Workers AI supports text in `response` and the chat completion
+format, `choices[].message.content`, including identical text in both fields.
+Tool calls, empty responses, and explicitly truncated responses are not accepted
+as retrospective summaries.
+
+Personal API keys can be replaced or deleted. Stored values are never returned
+to the interface. Deleting a personal provider and its key preserves the
+selected connection mode. AI settings are saved separately from palettes
+and time zones.
+
+Setting up a personal connection has two steps:
+
+1. Specify the provider, address, and authorization, then save the connection.
+   OpenAI-compatible requires your service's base Endpoint. Anthropic offers a
+   standard address. Cloudflare requires an Account ID and constructs the URL
+   automatically. Keyless authorization is available for OpenAI-compatible.
+2. Search the model list or enter an identifier manually, then save the model.
+   The first model is not selected automatically. Personal generation remains
+   unavailable until a model is saved; the server provider is not substituted
+   automatically.
+
+After saving a personal connection, the application requests its model catalog
+using the saved authorization and permitted route. No cards or other meeting
+data are included, and no generation job is created. The main application
+container requests the catalog and needs access to the permitted service or
+shared proxy. The separate worker still generates summaries. Opening the
+profile alone does not query an external catalog. For an existing saved
+connection, explicitly opening model selection can load the list.
+
+A catalog may be unavailable or require additional key permissions. Failure to
+load it does not undo saved settings: a model identifier can be entered manually,
+even if absent from the list. Deleting a required key hides model selection
+until usable authorization is saved. Changing only the key preserves the saved
+model identifier. Changing the provider, Endpoint, or Account ID requires
+selecting the model again.
+
+In the Cloudflare catalog, `($$$)` marks a model requiring a paid Workers plan.
+The marker is informational: it does not check the account balance or change
+the selected model identifier. Cloudflare catalog requests select Text
+Generation models and exclude image generation and other model types.
+
+Administrators must allow the catalog's actual address in outbound connection
+rules. For OpenAI-compatible and Anthropic it is usually `<Endpoint>/models`;
+Cloudflare uses `/client/v4/accounts/<Account ID>/ai/models/search`.
+Allowing only `/ai/run` does not automatically allow the catalog. A policy
+rejection leaves manual input available; there is no proxy bypass or automatic
+expansion of permissions. Catalog methods are documented by
+[OpenAI](https://developers.openai.com/api/reference/resources/models/methods/list),
+[Anthropic](https://platform.claude.com/docs/en/api/models/list), and
+[Cloudflare](https://developers.cloudflare.com/api/resources/ai/subresources/models/methods/list/).
+
+Every new generation, including regeneration, shows the destination, provider,
+model, route, and quota/cost conditions. Data is sent only after explicit owner
+consent. Significant changes to settings or content may require fresh consent.
+
+The provider receives columns, cards, their positions and groups, and vote and
+comment counts. Authorship, the participant list, comment bodies, and action
+items are not added to the request. Card text itself may contain names and
+other personal information, even on anonymous boards. Check the content and
+selected destination before sending.
+
+## Waiting, cancellation, and errors
+
+A queued job can be cancelled until sending begins. After that, including while
+waiting for a retry, cancellation is unavailable. Closing the dialog does not
+cancel the job.
+
+Only one job may be active per board. While active, it prevents reopening the
+retrospective. Action items, access management, and board deletion remain
+available under their usual permissions. The wait expires after 24 hours and
+releases the board even when the worker is not running.
+
+Certain explicitly temporary errors allow up to three attempts in total.
+An ambiguous network outcome never triggers an automatic resend. If generation
+fails, the owner sees an error message. A previous successful result is kept;
+without one, the board remains without a summary.
+
+After a lost response, the application checks the state of the existing request.
+This check does not create a new generation. If an action's outcome is still
+unconfirmed, recover its state first. A new deliberate request still requires
+separate consent.
+
+## Quota and cost
+
+The server provider allows a configurable number of new generations per calendar
+day per owner across all their boards. The default is one; the administrator sets
+`ai.summary.quotas.systemDailyLimit` to an integer from 1 to 1000 in `config.yml`.
+The application time zone defines the day, including daylight saving transitions,
+not the device zone. Reservations and consumed generations count toward the limit.
+The interface shows when the next request becomes available.
+Internal retries of the same job do not consume another daily allowance.
+
+Changing the limit retains existing reservations and consumed quota. Raising it
+permits additional requests; lowering it blocks new requests until capacity is
+available. Accepted jobs continue under their original quota policy.
+
+Cancellation before sending releases the reservation. Once sending begins,
+the quota is consumed even if an error occurs; a failure may also occur before
+the provider actually receives the request. This limits new generations and
+does not promise one paid HTTP call or free processing.
+
+Personal providers, including local endpoints without a key, are not subject
+to this product-level daily limit. Provider limits, charges, and general server
+limits still apply. The application never switches provider or route
+automatically after a failure.
+
+## Freshness and reports
+
+One latest successful summary is stored. Changes to cards, columns, groups,
+or counts included in the request make it stale. Restoring exactly the original
+content restores freshness. Regeneration can also be requested without data
+changes, with fresh consent and the usual quota check.
+
+The previous text remains available during a new generation. Only successful
+completion replaces it; cancellation, failure, and expiry do not remove it.
+New summaries are requested in Markdown: headings, paragraphs, bulleted and
+numbered lists, and bold text. The interface, Markdown, and PDF preserve the
+same content, order, and structure; wrapping and pagination depend on the
+format. Summary headings stay inside the report's AI Summary section.
+
+HTML, images, active links, tables, and code blocks are not interpreted.
+Unsupported formatting is retained as literal text. Parser complexity limits
+also cause safe plain-text display. Viewing summaries does not load external
+resources.
+
+Summaries saved before Markdown support remain plain text even if they contain
+markup characters. For a formatted result, owners can request a new generation
+with the usual consent and quota check. Updating the application neither
+starts generation nor deletes saved summaries.
+
+AI suggestions do not create action items automatically and are not commitments
+accepted by the team.
+
+PDF and Markdown include only a saved, current summary, including during a new
+generation. Stale summaries are omitted. Export never starts generation and
+retains the usual participation and current-access requirements.
+
+State refreshes during active processing, on returning to the page, and on
+manual refresh. Instant AI summary state updates across every tab are not
+guaranteed.
+
+## Editing a summary
+
+The board owner can edit a saved summary when no generation job is active.
+Use the visual editor for headings, paragraphs, bold text, and lists, or switch
+to the source view to edit Markdown. Other users can read the saved changes
+under their existing access permissions. To turn a list entry into a heading,
+first convert it to a paragraph.
+
+Saving does not contact a provider or consume the daily generation quota.
+The edited version replaces the displayed text and, when current, the text in
+PDF and Markdown reports. A badge identifies a manually edited summary only
+in the summary dialog; reports do not include this notice.
+Editing does not make a stale summary current: changes to the board still
+require a new generation before the summary can appear in reports.
+
+The original AI response is retained. **Restore original** discards all manual
+changes after confirmation. A successful new generation replaces both the
+original and the edited version; a failed or cancelled generation keeps them.
+Concurrent changes from another tab require reloading the current summary
+before saving again.
+
+## Deleting a summary
+
+Owners can delete a saved AI summary after confirmation. It disappears from
+view and subsequent PDF/Markdown reports. Stale results can also be deleted
+in any meeting phase, even when new AI generations are disabled or the provider
+is no longer configured.
+
+Deletion is unavailable while a job is active. Cancel a queued job first or
+wait for processing to finish. Confirmation applies to a specific summary;
+if another tab changes it, fresh confirmation is required.
+
+Job history and consumed quota are retained. Deletion does not start generation
+or refund the consumed attempt. A new summary can be requested manually under
+the usual consent, access, and quota rules.
+
+## Worker diagnostics
+
+View the worker log through Docker Compose:
+
+```sh
+docker compose logs --tail=100 -f ai-worker
+```
+
+Processing logs JSON events `ai_attempt_started`, `ai_provider_response`, and
+`ai_attempt_finished`. Correlate a generation's stages by `jobId`. Logs contain
+fixed codes, duration, HTTP status when available, and response structure
+indicators. An accepted provider response is not yet a saved result: the
+summary is validated separately. Rejected structures record a reason without
+the response content.
+
+Card and summary text, keys, connection addresses, and raw provider messages
+are not logged. Polling an empty queue produces no entries. Do not enable
+HTTP request debug printing for diagnostics: it can expose keys and board data.
+
+[Connection settings and limits](configuration_EN.md#aisummary),
+[worker setup](deployment_EN.md#optional-ai-worker),
+[export rules](export_EN.md).

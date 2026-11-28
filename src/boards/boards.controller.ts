@@ -1,3 +1,4 @@
+import { assertLifecycleGeneration } from './trash/board-lifecycle';
 import { myBoardsQuery } from './my-boards-query';
 import { clientTimeZone } from '../auth/preferences.validation';
 import { pick, projectBoard, projectRefs } from './board-projections';
@@ -112,6 +113,13 @@ export class BoardsController {
     uuid(body.boardId, 'boardId');
     validateCommand(body);
     password(body.password, false);
+    const current = await this.boardsRepo.getBoardById(body.boardId);
+    if (!current)
+      throw new HttpException(
+        commandError(new Error('BOARD_NOT_FOUND'), body.commandId),
+        404,
+      );
+    assertLifecycleGeneration(current, body.expectedLifecycleGeneration);
     const board = await this.boardsRepo.getBoardPassword(body.boardId);
     if (!board?.password_hash)
       throw new ForbiddenException('BOARD_INVALID_PASSWORD');
@@ -251,7 +259,15 @@ export class BoardsController {
   }
   private meta(result: DurableSuccess) {
     return {
-      ...pick(result, ['ok', 'status', 'commandId', 'replayed', 'needsSync']),
+      ...pick(result, [
+        'ok',
+        'status',
+        'commandId',
+        'replayed',
+        'needsSync',
+        'lifecycle',
+        'lifecycleGeneration',
+      ]),
       result: {
         refs: projectRefs(result.result.refs),
         ...pick(result.result, ['resourceGone']),

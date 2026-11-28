@@ -1,4 +1,5 @@
 import { requestError } from './request-error';
+import { lifecyclePayload } from './board-lifecycle';
 
 let serverOffset = 0;
 export function boardUuid() {
@@ -24,13 +25,19 @@ function freeze(value) {
   }
   return value;
 }
-export function createBoardIntent(actorId, boardId, operation, payload = {}) {
+export function createBoardIntent(
+  actorId,
+  boardId,
+  operation,
+  payload = {},
+  lifecycleGeneration,
+) {
   const issuedAt = boardTime();
   return freeze({
     actorId,
     boardId,
     operation,
-    payload: copy(payload),
+    payload: copy(lifecyclePayload(payload, lifecycleGeneration)),
     issuedAt,
     commandId: `${issuedAt}:${boardUuid()}`,
   });

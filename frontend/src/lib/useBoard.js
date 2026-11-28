@@ -8,6 +8,14 @@ import {
 } from './presentation-state';
 import { reactive, ref, readonly, computed, watch, onBeforeUnmount } from 'vue';
 import { io } from 'socket.io-client';
+import { appPath } from './app-path';
+import { createBoardCueCounter, validBoardCue } from './board-cue';
+import {
+  createBoardLifecycle,
+  expectedLifecycle,
+  sameLifecycle,
+} from './board-lifecycle';
+import { cardEditDraft } from './card-edit-draft';
 import { useRouter } from 'vue-router';
 import {
   session,
@@ -64,6 +72,28 @@ export function useBoard(boardId) {
   const router = useRouter();
   const actorId = session.user?.id;
   const actorSession = captureSession();
+  const lifecycle = createBoardLifecycle();
+  const editDraft = (cardId) => cardEditDraft(actorId, boardId, cardId);
+  function preserveEditDraft() {
+    const edit = activeEdit.value;
+    if (!edit) return;
+    editDraft(edit.cardId).write(edit.text);
+    // Do not send a release/renew under a different incarnation or binding.
+    activeEdit.value = null;
+    editPaused.value = false;
+  }
+  function bootstrap(value) {
+    try {
+      if (lifecycle.observe(value)) {
+        terminal('BOARD_LIFECYCLE_STALE');
+        return false;
+      }
+      return true;
+    } catch {
+      admissionFailure({ code: 'PROTOCOL_MISMATCH' });
+      return false;
+    }
+  }
   const state = reactive({
     board: {},
     columns: [],
@@ -104,7 +134,30 @@ export function useBoard(boardId) {
     handPending = ref(false),
     reactionPending = ref(false),
     reactionUntil = ref(0),
-    reactions = ref([]);
+    reactions = ref([]),
+    cue = ref(null);
+  let cueTimer;
+  const seenCues = new Set();
+  function clearCue() {
+    clearTimeout(cueTimer);
+    cue.value = null;
+  }
+  const cueCounter = createBoardCueCounter(sendBoardCue);
+  const countTitleClick = () => {
+    if (ready.value && isCurrent() && !document.hidden) cueCounter.click();
+  };
+  watch(ready, (value) => {
+    if (!value) clearCue();
+  });
+  // Persist text as it changes: a hard reload need not run Vue's unmount hook.
+  // Recovery still requires an explicit beginEdit and a newly granted lease.
+  watch(
+    () => activeEdit.value && [activeEdit.value.cardId, activeEdit.value.text],
+    (draft) => {
+      if (draft) editDraft(draft[0]).write(draft[1]);
+    },
+    { flush: 'sync' },
+  );
   const visibleCard = (id) =>
     !ideasHidden(state.board) ||
     state.cards.some((card) => card.id === id && isMine(card, actorId));
@@ -181,11 +234,15 @@ export function useBoard(boardId) {
       return edited && (edited.parent || edited.id) === root;
     });
   }
-  function cancelEdit() {
+  function cancelEdit(discardDraft = true) {
     const edit = activeEdit.value;
     activeEdit.value = null;
     editPaused.value = false;
-    if (edit) cancelViewLease(edit);
+    if (edit) {
+      if (discardDraft !== false) editDraft(edit.cardId).clear();
+      else editDraft(edit.cardId).write(edit.text);
+      cancelViewLease(edit);
+    }
   }
   function cancelViewLease(edit) {
     if (socket?.connected)
@@ -194,6 +251,11 @@ export function useBoard(boardId) {
         joinRequestId,
         cardId: edit.cardId,
         editId: edit.editId,
+        ...expectedLifecycle(
+          Object.hasOwn(edit, 'lifecycleGeneration')
+            ? edit.lifecycleGeneration
+            : lifecycle.generation,
+        ),
       });
   }
   let socket,
@@ -577,6 +639,7 @@ export function useBoard(boardId) {
             return;
           }
           if (admissionFailure(response)) return;
+          if (response?.ok === true && !bootstrap(response)) return;
           observeBoardServerTime(response.serverTime);
           if (response.status === 'unknown' || response.retryable === true) {
             recoverRequest(entry);
@@ -728,7 +791,7 @@ export function useBoard(boardId) {
       return;
     resetReadRecovery();
     ready.value = false;
-    cancelEdit();
+    cancelEdit(false);
     cancelAll('AUTH_UNAUTHORIZED');
     uncertainRequests.clear();
     terminated = true;
@@ -747,7 +810,7 @@ export function useBoard(boardId) {
     if (code === 'SESSION_CHANGED') {
       resetReadRecovery();
       ready.value = false;
-      cancelEdit();
+      cancelEdit(false);
       cancelAll('COMMAND_CANCELLED');
       uncertainRequests.clear();
       clearSnapshot(false);
@@ -761,8 +824,9 @@ export function useBoard(boardId) {
     if (disposed || terminated) return;
     resetReadRecovery();
     setBoardNotice(actorId, boardId, code, state.board.name);
+    preserveEditDraft();
     ready.value = false;
-    cancelEdit();
+    cancelEdit(false);
     cancelAll(code);
     uncertainRequests.clear();
     terminated = true;
@@ -777,7 +841,11 @@ export function useBoard(boardId) {
   function admissionFailure(response) {
     const code = response?.code || response?.message;
     if (
-      ['BOARD_CONNECTION_REPLACED', 'BOARD_CONNECTION_EXPIRED'].includes(code)
+      [
+        'BOARD_CONNECTION_REPLACED',
+        'BOARD_CONNECTION_EXPIRED',
+        'BOARD_LIFECYCLE_STALE',
+      ].includes(code)
     ) {
       terminal(code);
       return true;
@@ -786,7 +854,8 @@ export function useBoard(boardId) {
       resetReadRecovery();
       admissionPaused = true;
       ready.value = false;
-      cancelEdit();
+      if (code === 'PROTOCOL_MISMATCH') preserveEditDraft();
+      cancelEdit(false);
       cancelAll(code);
       uncertainRequests.clear();
       clearSnapshot(false);
@@ -803,7 +872,7 @@ export function useBoard(boardId) {
     if (!isCurrent() || !socket?.connected) return;
     resetReadRecovery();
     clearSnapshot(false);
-    cancelEdit();
+    cancelEdit(false);
     if (activeRequest && !activeRequest.run) {
       if (activeRequest.durable) {
         activeRequest.awaitingRetry = true;
@@ -856,6 +925,7 @@ export function useBoard(boardId) {
         boardId,
         joinRequestId,
         requestId,
+        ...expectedLifecycle(lifecycle.generation),
         ...(initial
           ? {
               boardProtocol: 'anonymous-v3',
@@ -873,6 +943,7 @@ export function useBoard(boardId) {
         )
           return;
         if (!error && authFailure(response)) return;
+        if (!error && response?.ok === true && !bootstrap(response)) return;
         if (
           initial &&
           response?.ok === true &&
@@ -940,6 +1011,7 @@ export function useBoard(boardId) {
       clearSnapshot(false);
       return;
     }
+    if (!bootstrap(snapshot)) return;
     snapshot = anonymousSnapshot(snapshot);
     const accepted = acceptBoardSnapshot(stream, snapshot, pending.generation);
     if (!accepted.snapshot) return;
@@ -995,7 +1067,7 @@ export function useBoard(boardId) {
     ) {
       if (state.board.phase === 'discussion' || editPaused.value)
         editPaused.value = true;
-      else cancelEdit();
+      else cancelEdit(false);
     }
     releaseObservedPresentationRequest();
     document.title = `${state.board.name} · OhMyRetro`;
@@ -1073,6 +1145,7 @@ export function useBoard(boardId) {
           epoch: stream.cursor.epoch,
           revision: stream.cursor.revision,
         },
+        ...expectedLifecycle(lifecycle.generation),
       },
       (error, response) => {
         if (
@@ -1100,6 +1173,7 @@ export function useBoard(boardId) {
           return;
         }
         observeBoardServerTime(response.serverTime);
+        if (response?.ok === true && !bootstrap(response)) return;
         if (response.ok === false) {
           if (admissionFailure(response)) return;
           const code = response.code || response.message;
@@ -1238,11 +1312,17 @@ export function useBoard(boardId) {
       !state.presentation.sessionId
     )
       return Promise.resolve(boardCommandFailure('NETWORK_ERROR'));
-    const intent = createBoardIntent(actorId, boardId, event, {
-      epoch: stream.cursor.epoch,
-      sessionId: state.presentation.sessionId,
-      ...data,
-    });
+    const intent = createBoardIntent(
+      actorId,
+      boardId,
+      event,
+      {
+        epoch: stream.cursor.epoch,
+        sessionId: state.presentation.sessionId,
+        ...data,
+      },
+      lifecycle.generation,
+    );
     const connection = connectionGeneration,
       binding = joinRequestId;
     return new Promise((resolve) => {
@@ -1274,6 +1354,10 @@ export function useBoard(boardId) {
             return;
           }
           observeBoardServerTime(response.serverTime);
+          if (response?.ok === true && !bootstrap(response)) {
+            resolve(boardCommandFailure('BOARD_LIFECYCLE_STALE', 'cancelled'));
+            return;
+          }
           const outcome = response.ok
             ? { ...response, status: response.status || 'applied' }
             : {
@@ -1351,9 +1435,54 @@ export function useBoard(boardId) {
       reactionPending.value = false;
     }
   }
+  function sendBoardCue() {
+    if (!isCurrent() || !ready.value || !socket?.connected || !stream.cursor)
+      return;
+    const connection = connectionGeneration,
+      binding = joinRequestId,
+      epoch = stream.cursor.epoch;
+    const intent = createBoardIntent(
+      actorId,
+      boardId,
+      'board:cue',
+      { epoch },
+      lifecycle.generation,
+    );
+    const payload = {
+      ...intent.payload,
+      boardId,
+      joinRequestId: binding,
+      requestId: boardUuid(),
+      commandId: intent.commandId,
+      issuedAt: intent.issuedAt,
+    };
+    const captured = () =>
+      isCurrent() &&
+      ready.value &&
+      socket?.connected &&
+      connection === connectionGeneration &&
+      binding === joinRequestId &&
+      stream.cursor?.epoch === epoch &&
+      !document.hidden;
+    const send = (retry) => {
+      if (!captured()) return;
+      socket.timeout(2500).emit('board:cue', payload, (error, response) => {
+        if (!captured()) return;
+        if (error) {
+          if (!retry) send(true);
+          return;
+        }
+        if (authFailure(response) || admissionFailure(response)) return;
+        // This is transient. Neither an ACK nor an error starts an animation,
+        // refreshes the board, or recreates a missed signal.
+      });
+    };
+    send(false);
+  }
   function connect() {
     if (socket || !isCurrent()) return;
     socket = io({
+      path: appPath('/socket.io'),
       autoConnect: false,
       withCredentials: true,
       auth: { sessionId: actorSession.sessionId },
@@ -1467,6 +1596,21 @@ export function useBoard(boardId) {
         clearTimeout(reactionCleanup);
         pruneReactions();
       }
+      if (frame.event === 'event:board:cue') {
+        const value = frame.payload,
+          now = boardTime();
+        if (
+          !ready.value ||
+          document.hidden ||
+          !validBoardCue(value, lifecycle.generation, now) ||
+          seenCues.has(value.eventId)
+        )
+          return;
+        seenCues.add(value.eventId);
+        clearCue();
+        cue.value = { ...value };
+        cueTimer = setTimeout(clearCue, Math.max(0, value.expiresAt - now));
+      }
       if (frame.event === 'event:card:grab') {
         releaseGrabbed(frame.payload);
         grabbed.add(frame.payload);
@@ -1512,7 +1656,8 @@ export function useBoard(boardId) {
     const previous = uncertainRequests.get(key);
     const intent = run
       ? null
-      : previous?.intent || createBoardIntent(actorId, boardId, event, data);
+      : previous?.intent ||
+        createBoardIntent(actorId, boardId, event, data, lifecycle.generation);
     let resolve;
     const promise = new Promise((done) => {
       resolve = done;
@@ -1542,6 +1687,11 @@ export function useBoard(boardId) {
     return enqueueRequest(null, {}, callback);
   }
   function command(event, data = {}) {
+    if (
+      Object.hasOwn(data, 'expectedLifecycleGeneration') &&
+      !sameLifecycle(data.expectedLifecycleGeneration, lifecycle.generation)
+    )
+      return Promise.resolve(boardCommandFailure('BOARD_LIFECYCLE_STALE'));
     return request(event, data);
   }
   async function beginEdit(card) {
@@ -1570,9 +1720,11 @@ export function useBoard(boardId) {
     editPaused.value = false;
     activeEdit.value = {
       ...response.edit,
+      lifecycleGeneration: lifecycle.generation,
       text:
-        state.cards.find((current) => current.id === card.id)?.text ||
-        card.text,
+        editDraft(card.id).read() ??
+        (state.cards.find((current) => current.id === card.id)?.text ||
+          card.text),
     };
     return true;
   }
@@ -1602,12 +1754,15 @@ export function useBoard(boardId) {
         cardId: edit.cardId,
         editId: edit.editId,
         text: edit.text,
+        ...expectedLifecycle(edit.lifecycleGeneration),
       });
       if (
         boardCommandApplied(saved) &&
         activeEdit.value?.editId === edit.editId
-      )
+      ) {
+        editDraft(edit.cardId).clear();
         activeEdit.value = null;
+      }
       return saved;
     } finally {
       savingEdit.value = false;
@@ -1625,7 +1780,7 @@ export function useBoard(boardId) {
     () => activeEdit.value && !editUsable.value,
     (lost) => {
       if (!lost || editPaused.value) return;
-      cancelEdit();
+      cancelEdit(false);
       if (!savingEdit.value) notify(t('app.editInterrupted'), true);
     },
   );
@@ -1647,6 +1802,7 @@ export function useBoard(boardId) {
             joinRequestId: binding,
             cardId: edit.cardId,
             editId: id,
+            ...expectedLifecycle(edit.lifecycleGeneration),
           },
           (error, response) => {
             waiting = false;
@@ -1660,6 +1816,7 @@ export function useBoard(boardId) {
             if (!error && (authFailure(response) || admissionFailure(response)))
               return;
             if (!editUsable.value) return;
+            if (!error && response?.ok === true && !bootstrap(response)) return;
             if (error) {
               requestSnapshot();
               return;
@@ -1669,7 +1826,7 @@ export function useBoard(boardId) {
               return;
             }
             if (!response?.ok) {
-              cancelEdit();
+              cancelEdit(false);
               notify(t('app.editInterrupted'), true);
             }
           },
@@ -1680,7 +1837,12 @@ export function useBoard(boardId) {
   );
   function presence(event, cardId) {
     if (ready.value && socket?.connected)
-      socket.emit(event, { boardId, joinRequestId, cardId });
+      socket.emit(event, {
+        boardId,
+        joinRequestId,
+        cardId,
+        ...expectedLifecycle(lifecycle.generation),
+      });
   }
   function retry() {
     if (!isCurrent()) return;
@@ -1729,6 +1891,7 @@ export function useBoard(boardId) {
     else socket?.connect();
   }
   const foreground = () => {
+    if (document.visibilityState === 'hidden') clearCue();
     if (
       typeof document === 'undefined' ||
       document.visibilityState !== 'hidden'
@@ -1762,10 +1925,12 @@ export function useBoard(boardId) {
     },
   );
   onBeforeUnmount(() => {
+    cueCounter.dispose();
+    clearCue();
     stopCalendar();
     resetReadRecovery();
     disposed = true;
-    cancelEdit();
+    cancelEdit(false);
     cancelAll();
     uncertainRequests.clear();
     clearSnapshot(false);
@@ -1807,6 +1972,8 @@ export function useBoard(boardId) {
     reactionPending,
     reactionUntil,
     reactions,
+    cue,
+    countTitleClick,
     setPresentationHand,
     lowerPresentationHand,
     sendPresentationReaction,
@@ -1823,5 +1990,9 @@ export function useBoard(boardId) {
     presence,
     retry,
     isCurrent,
+    bootstrap,
+    get lifecycleGeneration() {
+      return lifecycle.generation;
+    },
   };
 }

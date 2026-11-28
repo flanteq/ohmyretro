@@ -1,3 +1,7 @@
+import {
+  assertLifecycleGeneration,
+  lifecycleGeneration,
+} from '../trash/board-lifecycle';
 import { Injectable } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import * as bcrypt from 'bcrypt';
@@ -43,6 +47,7 @@ export class SeriesService {
       const leader = r.role === 'owner' || r.role === 'moderator';
       return {
         boardId: id,
+        lifecycleGeneration: lifecycleGeneration(r.board!),
         phase: r.board!.phase,
         isGuest: r.board!.is_guest,
         series: r.series,
@@ -80,6 +85,7 @@ export class SeriesService {
     this.assertRead(row);
     return {
       series: row.series,
+      lifecycleGeneration: row.lifecycleGeneration ?? '0',
       items: row.items,
       pagination: { total: row.total, pages: row.pages, page: row.page },
     };
@@ -124,6 +130,7 @@ export class SeriesService {
           ),
           board: {
             id: r.source_board_id,
+            lifecycleGeneration: r.board_lifecycle_generation ?? '0',
             name: r.board_name,
             phase: r.board_phase,
             createdAt: r.board_created_at,
@@ -170,6 +177,15 @@ export class SeriesService {
             input,
             fingerprint,
           );
+          if (!parent && replay) {
+            await this.sessions.final(db, user);
+            return { replayed: true, childId: undefined, revision: undefined };
+          }
+          if (parent)
+            assertLifecycleGeneration(
+              parent.board,
+              input.expectedLifecycleGeneration,
+            );
           if (replay) {
             await this.sessions.final(db, user);
             return {
@@ -219,15 +235,10 @@ export class SeriesService {
               seriesId,
             ]);
           }
-          if (slot.childId)
-            await db.query(
-              'UPDATE retro_series_nodes SET superseded=true WHERE id=$1',
-              [slot.childId],
-            );
           const childId = randomUUID();
           await db.query(
             'INSERT INTO retro_series_nodes(id,series_id,previous_node_id) VALUES($1,$2,$3)',
-            [childId, seriesId, parentId],
+            [childId, seriesId, slot.tailId],
           );
           const hash =
             input.board.access.mode === 'protected'
@@ -297,13 +308,18 @@ export class SeriesService {
         }
         return result;
       });
-      const child = await this.sessions.read(user, (db) =>
-        this.repo.disclosure(db, user.sub, parentId, outcome.childId),
-      );
+      const child = outcome.childId
+        ? await this.sessions.read(user, (db) =>
+            this.repo.disclosure(db, user.sub, parentId, outcome.childId),
+          )
+        : null;
       return {
         ok: true as const,
         status: 'applied' as const,
         commandId: input.commandId,
+        ...(child
+          ? { lifecycleGeneration: input.expectedLifecycleGeneration ?? '0' }
+          : {}),
         replayed: outcome.replayed,
         result: child
           ? {

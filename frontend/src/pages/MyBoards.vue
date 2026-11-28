@@ -8,8 +8,10 @@ import {
   watch,
   nextTick,
   useId,
+  shallowRef,
 } from 'vue';
 import { api, createBoardApiScope, cancelledRequest } from '../lib/api';
+import { boardGeneration, sameLifecycle } from '../lib/board-lifecycle';
 import { boardCommandApplied, boardCommandError } from '../lib/board-command';
 import {
   session,
@@ -55,6 +57,16 @@ import { createBoardDeletion } from '../lib/board-delete';
 import ChoiceDropdown from '../components/ChoiceDropdown.vue';
 import BoardActionItemsDialog from '../components/BoardActionItemsDialog.vue';
 import { actionItemSummaryCounts } from '../lib/action-items';
+import {
+  createAiSummaryResource,
+  aiActive,
+  validAiMetadata,
+  newerAiMetadata,
+  aiCommandStorage,
+  AI_DELETE_OPERATION,
+} from '../lib/ai-summary';
+import AiSummaryDialog from '../components/AiSummaryDialog.vue';
+import BoardTrashDialog from '../components/BoardTrashDialog.vue';
 const groups = ref([]),
   loading = ref(true),
   loaded = ref(false),
@@ -65,6 +77,8 @@ const actionItemsBoard = ref(null),
   actionItemsSeries = ref(null),
   continuingBoard = ref(null),
   historyBoard = ref(null);
+const trashOpen = ref(false),
+  trashTotal = ref(null);
 const filtersOpen = ref(false),
   filtersButton = ref(null),
   filtersId = useId(),
@@ -76,6 +90,12 @@ const search = reactive(emptyBoardSearch()),
   seriesOptions = ref([]);
 let searchTimer;
 const validDates = computed(() => validBoardSearchDates(search));
+const summaryFiltersEnabled = computed(
+  () => session.config?.features?.aiSummary?.enabled === true,
+);
+watch(summaryFiltersEnabled, (enabled) => {
+  if (!enabled) search.aiSummary = '';
+});
 const calendarLabel = (key) =>
   t(`app.series.${key}`).replace('{timeZone}', displayTimeZone.value || '');
 const hasFilters = computed(
@@ -134,6 +154,7 @@ watch(
     search.phase,
     search.series,
     search.role,
+    search.aiSummary,
     actionItemsFilter.value,
     sortOrder.value,
   ],
@@ -155,7 +176,20 @@ const actionItemFilters = computed(() => [
   { value: 'any', label: t('app.series.actionsAny') },
   { value: 'open', label: t('app.series.actionsOpen') },
 ]);
+const aiSummaryFilters = computed(() => [
+  { value: '', label: t('app.series.actionsAll') },
+  { value: 'any', label: t('app.series.aiSummaryAny') },
+  { value: 'none', label: t('app.series.aiSummaryNone') },
+]);
 const activeFilterChips = computed(() => [
+  ...(search.aiSummary
+    ? [
+        {
+          key: 'aiSummary',
+          label: `${t('app.aiSummary.title')}: ${aiSummaryFilters.value.find((option) => option.value === search.aiSummary)?.label}`,
+        },
+      ]
+    : []),
   ...(search.q.trim()
     ? [{ key: 'q', label: `${t('app.series.search')}: ${search.q.trim()}` }]
     : []),
@@ -273,10 +307,257 @@ onMounted(() => {
 });
 onBeforeUnmount(() => window.removeEventListener('resize', measureTitles));
 const actorSession = captureSession();
+const aiViewer = shallowRef(null),
+  aiBoard = ref(null);
+const aiBoardCurrent = computed(
+  () =>
+    groups.value
+      .flatMap((group) => group.boards)
+      .find((board) => board.id === aiBoard.value?.id) || aiBoard.value,
+);
+let aiPoll;
+function aiTileStatus(board) {
+  const metadata = board.aiSummary;
+  if (!validAiMetadata(metadata)) return null;
+  let state = metadata.status,
+    warning = false,
+    message;
+  if (aiActive(metadata)) message = t(`app.aiSummary.${state}`);
+  else if (board.role === 'owner' && metadata.ownerNotice) {
+    state = metadata.ownerOutcome || 'failed';
+    warning = state !== 'cancelled';
+    message = t(
+      `app.aiSummary.${
+        state === 'cancelled'
+          ? 'jobCancelled'
+          : state === 'expired'
+            ? 'jobExpired'
+            : state === 'stopped'
+              ? 'jobStopped'
+              : 'jobFailed'
+      }`,
+    );
+    if (metadata.savedResultState)
+      message += ` · ${t('app.aiSummary.oldResult')}: ${t(`app.aiSummary.${metadata.savedResultState}`)}`;
+  } else if (state) {
+    message = t(`app.aiSummary.${state}`);
+    if (state === 'stale') message += `. ${t('app.aiSummary.staleHint')}`;
+  } else return null;
+  return {
+    state,
+    indicator: warning
+      ? 'warning'
+      : ['queued', 'pending', 'stale'].includes(state)
+        ? 'clock'
+        : null,
+    warning,
+    label: `${t('app.aiSummary.title')}: ${message}`,
+  };
+}
+function aiCanOpen(board) {
+  return (
+    validAiMetadata(board.aiSummary) &&
+    Boolean(
+      board.aiSummary.status ||
+      board.aiSummary.ownerNotice ||
+      (board.role === 'owner' &&
+        !board.isGuest &&
+        session.user?.type !== 'guest' &&
+        aiCommandStorage(actorId, board.id).read()?.operation ===
+          AI_DELETE_OPERATION) ||
+      (board.role === 'owner' &&
+        board.phase === 'closed' &&
+        !board.isGuest &&
+        session.user?.type !== 'guest' &&
+        session.config?.features?.aiSummary?.enabled),
+    )
+  );
+}
+let aiFocusOrigin,
+  aiFocusBoardId,
+  aiFocusReturn,
+  aiFocusFrame,
+  aiFocusIntent = 0;
+function cancelAiFocusReturn() {
+  ++aiFocusIntent;
+  if (aiFocusFrame) cancelAnimationFrame(aiFocusFrame);
+  aiFocusFrame = aiFocusReturn = null;
+  document.removeEventListener('focusin', aiFocusMoved);
+}
+function aiFocusMoved(event) {
+  if (event.target !== document.body) cancelAiFocusReturn();
+}
+function restoreAiFocus() {
+  if (!aiFocusReturn || aiFocusFrame) return;
+  const intent = aiFocusIntent;
+  aiFocusFrame = requestAnimationFrame(() => {
+    aiFocusFrame = null;
+    if (intent !== aiFocusIntent || !aiFocusReturn) return;
+    if (
+      !isCurrent() ||
+      aiBoard.value ||
+      document.activeElement !== document.body
+    ) {
+      cancelAiFocusReturn();
+      return;
+    }
+    if (loading.value) return;
+    const { origin, boardId } = aiFocusReturn;
+    const title = document.querySelector(`[data-board-title="${boardId}"]`);
+    const actions = document.querySelector(
+      `[data-board-actions="${boardId}"] > button`,
+    );
+    const target =
+      origin.isConnected && !origin.disabled
+        ? origin
+        : actions && !actions.disabled
+          ? actions
+          : title;
+    if (target) {
+      target.focus({ preventScroll: true });
+      cancelAiFocusReturn();
+    } else if (!loading.value) cancelAiFocusReturn();
+  });
+}
+watch(
+  loading,
+  (value) => {
+    if (!value) nextTick(restoreAiFocus);
+  },
+  { flush: 'post' },
+);
+function closeAi(restoreFocus = true) {
+  const origin = aiFocusOrigin,
+    boardId = aiFocusBoardId;
+  cancelAiFocusReturn();
+  aiViewer.value?.dispose();
+  aiViewer.value = null;
+  aiBoard.value = null;
+  aiFocusOrigin = aiFocusBoardId = null;
+  if (restoreFocus && origin && isCurrent()) {
+    aiFocusReturn = { origin, boardId };
+    document.addEventListener('focusin', aiFocusMoved);
+    nextTick(restoreAiFocus);
+  }
+}
+function openAi(board, trigger = document.activeElement) {
+  closeAi(false);
+  aiFocusOrigin = trigger !== document.body ? trigger : null;
+  aiFocusBoardId = board.id;
+  aiFocusOrigin?.focus({ preventScroll: true });
+  aiBoard.value = board;
+  aiViewer.value = createAiSummaryResource({
+    boardId: board.id,
+    isCurrent: () => isCurrent() && aiBoard.value?.id === board.id,
+    role: () => aiBoardCurrent.value?.role,
+    onDenied: () => {
+      closeAi();
+      load();
+    },
+    onChange: (snapshot) => {
+      const row = groups.value
+        .flatMap((group) => group.boards)
+        .find((row) => row.id === board.id);
+      if (
+        row &&
+        !sameLifecycle(boardGeneration(row), boardGeneration(snapshot))
+      ) {
+        load(undefined, undefined, true);
+        return;
+      }
+      if (row)
+        row.aiSummary = newerAiMetadata(row.aiSummary, {
+          protocol: snapshot.protocol,
+          revision: snapshot.revision,
+          status: snapshot.status,
+          savedResultState: snapshot.savedResult?.state || null,
+          generatedAt: snapshot.savedResult?.generatedAt || null,
+          ...(row.role === 'owner'
+            ? {
+                ownerNotice: Boolean(snapshot.lastJobOutcome),
+                ownerOutcome: snapshot.lastJobOutcome?.outcome || null,
+              }
+            : {}),
+        });
+    },
+  });
+}
+function scheduleAiPage() {
+  if (
+    !isCurrent() ||
+    document.visibilityState === 'hidden' ||
+    navigator.onLine === false ||
+    !groups.value.some((group) =>
+      group.boards.some((board) => aiActive(board.aiSummary)),
+    )
+  ) {
+    clearTimeout(aiPoll);
+    aiPoll = null;
+    return;
+  }
+  if (!aiPoll)
+    aiPoll = setTimeout(() => {
+      aiPoll = null;
+      if (document.visibilityState === 'hidden' || navigator.onLine === false) {
+        scheduleAiPage();
+        return;
+      }
+      if (!loading.value) load(undefined, undefined, true);
+      else scheduleAiPage();
+    }, 8000);
+}
 let disposed = false;
 const isCurrent = () => !disposed && isSessionCurrent(actorSession);
+const trashAvailable = computed(
+  () => isCurrent() && session.user?.type !== 'guest' && trashTotal.value > 0,
+);
+let trashSequence = 0;
+async function refreshTrashAvailability() {
+  if (!isCurrent() || session.user?.type === 'guest' || trashOpen.value) return;
+  const sequence = ++trashSequence;
+  try {
+    const result = await api('/api/boards/trash?page=1', {
+      cache: 'no-store',
+      isCurrent,
+    });
+    if (!isCurrent() || sequence !== trashSequence) return;
+    const total = result?.pagination?.total;
+    trashTotal.value = Number.isSafeInteger(total) && total >= 0 ? total : null;
+  } catch {
+    if (isCurrent() && sequence === trashSequence) trashTotal.value = null;
+  }
+}
+function trashAvailability(total) {
+  if (!isCurrent()) return;
+  ++trashSequence;
+  trashTotal.value = total;
+}
+function openTrash() {
+  ++trashSequence;
+  trashOpen.value = true;
+}
+async function closeTrash() {
+  trashOpen.value = false;
+  await nextTick();
+  if (isCurrent() && document.activeElement === document.body)
+    document
+      .querySelector('.board-trash-entry, .myboards-refresh')
+      ?.focus({ preventScroll: true });
+}
+function trashChanged() {
+  trashAvailability(null);
+  actionItemsChanged();
+}
+function refreshBoards() {
+  refreshTrashAvailability();
+  return load();
+}
 const mutate = createBoardApiScope(actorId, isCurrent);
-const deleteBoard = createBoardDeletion({ mutate, isCurrent });
+const deleteBoard = createBoardDeletion({
+  mutate,
+  isCurrent,
+  isGuest: () => session.user?.type === 'guest',
+});
 async function requestBoards(path) {
   refreshDeviceTimeZone();
   const context = displayContextEpoch.value,
@@ -353,6 +634,11 @@ watch(
       groups.value = [];
       mutate.dispose();
       actionItemsBoard.value = null;
+      trashOpen.value = false;
+      trashTotal.value = null;
+      ++trashSequence;
+      closeAi();
+      clearTimeout(aiPoll);
     }
   },
   { flush: 'sync' },
@@ -361,17 +647,59 @@ onBeforeUnmount(() => capacity.dispose());
 onBeforeUnmount(() => mutate.dispose());
 onBeforeUnmount(() => {
   disposed = true;
+  closeAi();
+  clearTimeout(aiPoll);
 });
-async function load(group, page) {
+async function load(group, page, quiet = false) {
   if (group) pages[group] = page;
   const sequence = ++loadSequence,
     epoch = accessEpoch;
-  loading.value = true;
+  if (!quiet) loading.value = true;
   failed.value = false;
   try {
     const result = await capacity.read(boardsPath());
     if (isCurrent() && sequence === loadSequence && epoch === accessEpoch) {
-      groups.value = result.columns;
+      const previous = new Map(
+        groups.value.flatMap((column) =>
+          column.boards.map((board) => [board.id, board]),
+        ),
+      );
+      groups.value = result.columns.map((column) => ({
+        ...column,
+        boards: column.boards.map((board) => {
+          const metadata = newerAiMetadata(
+            sameLifecycle(
+              boardGeneration(previous.get(board.id)),
+              boardGeneration(board),
+            )
+              ? previous.get(board.id)?.aiSummary
+              : null,
+            board.aiSummary,
+          );
+          if (metadata && board.role !== 'owner') {
+            const { ownerNotice, ownerOutcome, ...safe } = metadata;
+            return { ...board, aiSummary: safe };
+          }
+          return { ...board, ...(metadata ? { aiSummary: metadata } : {}) };
+        }),
+      }));
+      if (aiBoard.value) {
+        const row = groups.value
+          .flatMap((column) => column.boards)
+          .find((row) => row.id === aiBoard.value.id);
+        if (
+          row &&
+          !sameLifecycle(boardGeneration(aiBoard.value), boardGeneration(row))
+        )
+          closeAi();
+      }
+      if (
+        aiBoard.value &&
+        !groups.value.some((column) =>
+          column.boards.some((board) => board.id === aiBoard.value.id),
+        )
+      )
+        closeAi();
       seriesOptions.value = result.seriesOptions || [];
       loaded.value = true;
       for (const column of result.columns)
@@ -380,13 +708,20 @@ async function load(group, page) {
     }
   } catch (error) {
     if (!isCurrent() || sequence !== loadSequence) return;
-    failed.value = !groups.value.length;
-    report(error);
+    if (!quiet) {
+      failed.value = !groups.value.length;
+      report(error);
+    }
   } finally {
-    if (isCurrent() && sequence === loadSequence) loading.value = false;
+    if (isCurrent() && sequence === loadSequence) {
+      if (!quiet) loading.value = false;
+      scheduleAiPage();
+    }
   }
 }
 async function action(board, kind) {
+  const generation = boardGeneration(board);
+  if (kind === 'reopen' && aiActive(board.aiSummary)) return;
   if (kind === 'delete') {
     if (actionId.value) return;
     actionId.value = board.id;
@@ -394,7 +729,10 @@ async function action(board, kind) {
       const outcome = await deleteBoard(board.id);
       if (outcome && !boardCommandApplied(outcome))
         report(boardCommandError(outcome));
-      if (outcome && isCurrent()) await load();
+      if (outcome && isCurrent()) {
+        refreshTrashAvailability();
+        await load();
+      }
     } catch (error) {
       report(error);
     } finally {
@@ -432,6 +770,7 @@ async function action(board, kind) {
         boardId: board.id,
         operation: `board:${kind}`,
         method: kind === 'delete' ? 'DELETE' : 'POST',
+        lifecycleGeneration: generation,
       },
     );
     if (!boardCommandApplied(outcome)) {
@@ -447,11 +786,19 @@ async function action(board, kind) {
 }
 onMounted(() => {
   document.title = `${t('app.boards')} · OhMyRetro`;
-  load();
+  refreshBoards();
 });
 function foreground() {
-  if (isCurrent() && document.visibilityState !== 'hidden') load();
+  clearTimeout(aiPoll);
+  aiPoll = null;
+  if (
+    isCurrent() &&
+    document.visibilityState !== 'hidden' &&
+    navigator.onLine !== false
+  )
+    refreshBoards();
 }
+watch(groups, scheduleAiPage, { deep: true });
 onCalendarChange(() => {
   loadSequence++;
   capacity.invalidateReads();
@@ -471,10 +818,12 @@ watch(
 );
 window.addEventListener('focus', foreground);
 window.addEventListener('online', foreground);
+window.addEventListener('offline', foreground);
 document.addEventListener('visibilitychange', foreground);
 onBeforeUnmount(() => {
   window.removeEventListener('focus', foreground);
   window.removeEventListener('online', foreground);
+  window.removeEventListener('offline', foreground);
   document.removeEventListener('visibilitychange', foreground);
 });
 </script>
@@ -529,7 +878,7 @@ onBeforeUnmount(() => {
           class="button secondary myboards-refresh"
           :disabled="loading"
           :aria-label="t('ui.buttons.refreshBoards')"
-          @click="load()"
+          @click="refreshBoards"
         >
           <Icon name="refresh" :size="16" /><span>{{
             t('app.capacity.refresh')
@@ -618,6 +967,18 @@ onBeforeUnmount(() => {
                   icon="checklist"
                   :label="t('app.series.actions')"
                   :options="actionItemFilters"
+                />
+              </div>
+              <div
+                v-if="summaryFiltersEnabled"
+                class="form-field myboards-ai-summary-filter"
+              >
+                <ChoiceDropdown
+                  v-model="search.aiSummary"
+                  show-label
+                  icon="sparkles"
+                  :label="t('app.aiSummary.title')"
+                  :options="aiSummaryFilters"
                 />
               </div>
               <div class="form-field">
@@ -737,6 +1098,31 @@ onBeforeUnmount(() => {
                   >
                 </span>
                 <span class="tile-status-icons">
+                  <span
+                    v-if="aiTileStatus(board)"
+                    class="tile-ai-status"
+                    :class="{
+                      'tile-ai-warning': aiTileStatus(board).warning,
+                      'tile-ai-pending': aiActive(board.aiSummary),
+                    }"
+                    :data-ai-board="board.id"
+                    :data-ai-state="aiTileStatus(board).state"
+                    role="img"
+                    :aria-label="aiTileStatus(board).label"
+                    :title="aiTileStatus(board).label"
+                  >
+                    <Icon class="tile-ai-symbol" name="sparkles" :size="20" />
+                    <Icon
+                      v-if="aiTileStatus(board).indicator"
+                      class="tile-ai-indicator"
+                      :class="{
+                        'tile-ai-stale-clock':
+                          aiTileStatus(board).state === 'stale',
+                      }"
+                      :name="aiTileStatus(board).indicator"
+                      :size="12"
+                    />
+                  </span>
                   <span
                     v-if="board.anonymous"
                     class="tile-anonymous-flag"
@@ -860,7 +1246,8 @@ onBeforeUnmount(() => {
                 v-if="
                   board.phase === 'closed' ||
                   board.role === 'owner' ||
-                  board.continuation?.canContinue
+                  board.continuation?.canContinue ||
+                  aiCanOpen(board)
                 "
                 class="tile-actions"
               >
@@ -877,17 +1264,35 @@ onBeforeUnmount(() => {
                 />
                 <MyBoardsActionsMenu
                   v-if="
-                    board.role === 'owner' || board.continuation?.canContinue
+                    board.role === 'owner' ||
+                    board.continuation?.canContinue ||
+                    aiCanOpen(board)
                   "
                   :board-id="board.id"
+                  :data-board-actions="board.id"
                   :is-current="isCurrent"
                   :disabled="loading"
                   :continuation-eligible="
                     board.continuation?.canContinue && !board.isGuest
                   "
-                  :has-other-actions="board.role === 'owner'"
+                  :has-other-actions="
+                    board.role === 'owner' || aiCanOpen(board)
+                  "
                 >
                   <template #default="{ close, canContinue }">
+                    <button
+                      v-if="aiCanOpen(board)"
+                      type="button"
+                      role="menuitem"
+                      @click="
+                        close(true);
+                        openAi(board);
+                      "
+                    >
+                      <Icon name="sparkles" :size="16" />{{
+                        t('app.aiSummary.title')
+                      }}
+                    </button>
                     <button
                       v-if="canContinue"
                       type="button"
@@ -897,13 +1302,23 @@ onBeforeUnmount(() => {
                         continuingBoard = board.id;
                       "
                     >
-                      {{ t('app.series.continue') }}
+                      <Icon name="series-continue" :size="16" />{{
+                        t('app.series.continue')
+                      }}
                     </button>
                     <button
                       v-if="board.role === 'owner'"
                       type="button"
                       role="menuitem"
-                      :disabled="actionId === board.id"
+                      :disabled="
+                        actionId === board.id ||
+                        (board.phase === 'closed' && aiActive(board.aiSummary))
+                      "
+                      :title="
+                        board.phase === 'closed' && aiActive(board.aiSummary)
+                          ? t('app.aiSummary.freezeHint')
+                          : undefined
+                      "
                       @click="
                         close(true);
                         action(
@@ -912,10 +1327,18 @@ onBeforeUnmount(() => {
                         );
                       "
                     >
+                      <Icon
+                        :name="
+                          board.phase === 'closed'
+                            ? 'board-reopen'
+                            : 'board-finish'
+                        "
+                        :size="16"
+                      />
                       {{
                         board.phase === 'closed'
                           ? t('app.reopen')
-                          : t('app.close')
+                          : t('app.finish')
                       }}</button
                     ><button
                       type="button"
@@ -986,7 +1409,19 @@ onBeforeUnmount(() => {
           </form>
         </nav>
       </section></template
-    ><CreateBoard
+    >
+    <div v-if="trashAvailable" class="board-trash-entry-footer">
+      <button class="text-button board-trash-entry" @click="openTrash">
+        <Icon name="delete" :size="16" />{{ t('app.trash.title') }}
+      </button>
+    </div>
+    <BoardTrashDialog
+      v-if="trashOpen && session.user?.type !== 'guest'"
+      @close="closeTrash"
+      @changed="trashChanged"
+      @availability="trashAvailability"
+    />
+    <CreateBoard
       v-if="creating"
       :capacity="capacity.state"
       @refresh-capacity="refreshCapacity"
@@ -1011,6 +1446,15 @@ onBeforeUnmount(() => {
         continuingBoard = null;
         load();
       "
+    />
+    <AiSummaryDialog
+      v-if="aiViewer && aiBoardCurrent"
+      :key="aiBoardCurrent.id"
+      :resource="aiViewer"
+      :board-name="aiBoardCurrent.name"
+      :role="aiBoardCurrent.role"
+      :phase="aiBoardCurrent.phase"
+      @close="closeAi"
     />
     <SeriesHistoryDialog
       v-if="historyBoard"

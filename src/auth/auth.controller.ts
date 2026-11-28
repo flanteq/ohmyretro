@@ -24,6 +24,8 @@ import { SecuritySettings } from './security.settings';
 import { publicUser } from './auth.helper';
 import { avatarVersionUrl } from './avatar.util';
 import { OAuthGuard } from './oauth.guard';
+import { safeAuthRedirect } from './oauth-state.store';
+import { appPath } from '../config/app-path';
 
 @Injectable()
 export class ValidatedLdapGuard extends AuthGuard('ldap') {
@@ -87,7 +89,11 @@ export class AuthController {
     );
     const user = {
       ...result.user,
-      avatarUrl: avatarVersionUrl(result.user.sub, result.user.avatarVersion),
+      avatarUrl: avatarVersionUrl(
+        result.user.sub,
+        result.user.avatarVersion,
+        this.settings.config.app.basePath,
+      ),
     };
     return { user: publicUser(user), sessionId: result.sessionId };
   }
@@ -127,9 +133,19 @@ export class AuthController {
   private async callback(req: IdentityRequest<OAuthIdentity>, res: Response) {
     try {
       this.finish(await this.authService.loginOAuth(req.user), res);
-      return res.redirect(req.oauthRedirect || '/myboards');
+      return res.redirect(
+        appPath(
+          this.settings.config.app.basePath,
+          safeAuthRedirect(req.oauthRedirect),
+        ),
+      );
     } catch {
-      return res.redirect('/?authError=AUTH_OAUTH_FAILED');
+      return res.redirect(
+        appPath(
+          this.settings.config.app.basePath,
+          '/?authError=AUTH_OAUTH_FAILED',
+        ),
+      );
     }
   }
   @Post('logout')

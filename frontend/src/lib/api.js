@@ -9,6 +9,8 @@ import {
 } from './board-command';
 import { requestError, requestErrorCode } from './request-error';
 import { clientTimeZoneHeaders } from './display-time';
+import { appPath } from './app-path';
+import { lifecycleGeneration } from './board-lifecycle';
 
 let sessionHooks;
 export function setApiSessionHooks(hooks) {
@@ -45,7 +47,7 @@ async function fetchResponse(
   assertCurrent(context);
   let response;
   try {
-    response = await fetch(path, {
+    response = await fetch(appPath(path), {
       credentials: 'same-origin',
       ...options,
       ...(body !== undefined
@@ -182,11 +184,14 @@ export async function boardApi(
     intent,
     autoAttempts = 0,
     isCurrent = () => true,
+    validateReply,
+    lifecycleGeneration,
     ...options
   },
 ) {
   const captured =
-    intent || createBoardIntent(actorId, boardId, operation, body);
+    intent ||
+    createBoardIntent(actorId, boardId, operation, body, lifecycleGeneration);
   let manualRemaining = intent && autoAttempts >= 2 ? 1 : 0;
   let outcome = boardCommandFailure(
     'COMMIT_UNKNOWN',
@@ -232,7 +237,8 @@ export async function boardApi(
           captured.commandId,
         );
       outcome =
-        payload.commandId !== captured.commandId
+        payload.commandId !== captured.commandId ||
+        (validateReply && !validateReply(payload))
           ? boardCommandFailure(
               'PROTOCOL_MISMATCH',
               'unknown',
@@ -296,17 +302,26 @@ export function createBoardApiScope(actorId, isCurrent) {
   let disposed = false;
   const current = () => !disposed && isCurrent();
   const mutate = async (path, options) => {
+    const requestCurrent = () =>
+      current() && (!options.isCurrent || options.isCurrent());
+    const business = { ...(options.body || {}) };
+    const generation = lifecycleGeneration(
+      Object.hasOwn(business, 'expectedLifecycleGeneration')
+        ? business.expectedLifecycleGeneration
+        : options.lifecycleGeneration,
+    );
+    delete business.expectedLifecycleGeneration;
     const key = commandIdentity(
-      [options.boardId ?? null, options.operation, path],
-      options.body || {},
+      [options.boardId ?? null, options.operation, path, generation ?? '0'],
+      business,
     );
     const outcome = await boardApi(path, {
       ...options,
       actorId,
       ...pending.get(key),
-      isCurrent: current,
+      isCurrent: requestCurrent,
     });
-    if (!current())
+    if (!requestCurrent())
       return boardCommandFailure('COMMAND_CANCELLED', 'cancelled');
     if (outcome.status === 'unknown' || outcome.code === 'COMMAND_EXPIRED')
       pending.set(key, {

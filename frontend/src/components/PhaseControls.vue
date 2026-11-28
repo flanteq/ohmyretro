@@ -143,7 +143,7 @@ onBeforeUnmount(() =>
         "
         :title="
           nextPhase === 'closed' && !can('board:state:close')
-            ? t('app.finishOwnerOnly')
+            ? t('app.finishFacilitatorOnly')
             : undefined
         "
         @click="choose(nextPhase)"

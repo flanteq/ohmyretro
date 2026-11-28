@@ -44,6 +44,7 @@ describe('R14 full file configuration', () => {
       expect(config.auth.jwtSecret).toBe('synthetic-canary-never-print');
       expect(config.app.displayTimeZone).toBe('UTC');
       expect(config.boards).toEqual({
+        trashRetentionDays: 14,
         maxConcurrent: 30,
         maxConnectionsPerBoard: 50,
       });
@@ -54,6 +55,17 @@ describe('R14 full file configuration', () => {
       if (previous === undefined) delete process.env.JWT_SECRET;
       else process.env.JWT_SECRET = previous;
     }
+  });
+  it('defaults trash retention only when absent and bounds explicit days', () => {
+    expect(validateConfig(valid()).boards.trashRetentionDays).toBe(14);
+    expect(
+      validateConfig({ ...valid(), boards: { trashRetentionDays: 7 } }).boards
+        .trashRetentionDays,
+    ).toBe(7);
+    for (const value of [null, '', '14', false, 0, -1, 1.5, 3651])
+      expect(() =>
+        validateConfig({ ...valid(), boards: { trashRetentionDays: value } }),
+      ).toThrow('boards.trashRetentionDays');
   });
   it.each([
     'version: 1\nversion: 1',

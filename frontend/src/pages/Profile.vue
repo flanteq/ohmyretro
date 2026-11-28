@@ -1,5 +1,5 @@
 <script setup>
-import { ref, computed, watch, nextTick, onBeforeUnmount } from 'vue';
+import { ref, computed, watch, nextTick, onBeforeUnmount, useId } from 'vue';
 import { api } from '../lib/api';
 import {
   session,
@@ -11,8 +11,8 @@ import {
   savePreferences,
   reloadPreferences,
 } from '../lib/session';
-import { t } from '../lib/i18n';
-import LanguageMenu from '../components/LanguageMenu.vue';
+import { t, locale } from '../lib/i18n';
+import LanguageFlag from '../components/LanguageFlag.vue';
 import Avatar from '../components/Avatar.vue';
 import Icon from '../components/Icon.vue';
 import Modal from '../components/Modal.vue';
@@ -22,6 +22,49 @@ import { preferences } from '../lib/preferences';
 import { PALETTE_PRESETS } from '../lib/palettes';
 import { applicationTimeZone, readDeviceTimeZone } from '../lib/display-time';
 import { requestErrorCode } from '../lib/request-error';
+import AiSummarySettings from '../components/AiSummarySettings.vue';
+const activeTab = ref('personalization'),
+  personalizationTab = ref(null),
+  aiTab = ref(null);
+const tabsId = useId();
+const languageOptions = [
+  { value: 'ru', label: 'Русский' },
+  { value: 'en', label: 'English' },
+];
+const aiAvailable = computed(
+  () =>
+    session.user?.type !== 'guest' &&
+    session.config?.features?.aiSummary?.enabled === true,
+);
+function selectTab(tab, focus = false) {
+  activeTab.value =
+    tab === 'ai' && aiAvailable.value ? 'ai' : 'personalization';
+  if (focus)
+    nextTick(() =>
+      (activeTab.value === 'ai'
+        ? aiTab.value
+        : personalizationTab.value
+      )?.focus(),
+    );
+}
+function navigateTabs(event) {
+  if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
+  event.preventDefault();
+  selectTab(
+    event.key === 'Home'
+      ? 'personalization'
+      : event.key === 'End'
+        ? 'ai'
+        : activeTab.value === 'ai'
+          ? 'personalization'
+          : 'ai',
+    true,
+  );
+}
+watch(aiAvailable, (available) => {
+  if (!available && activeTab.value === 'ai')
+    selectTab('personalization', true);
+});
 const cropping = ref(false),
   canvas = ref(null),
   scale = ref(1),
@@ -283,92 +326,160 @@ async function remove() {
           <span class="muted">{{ session.user.type }}</span>
         </div>
       </div>
-      <template v-if="session.user.type !== 'guest'"
-        ><h3>{{ t('ui.labels.avatar') }}</h3>
-        <p class="muted">{{ t('app.avatarHint') }}</p>
-        <div class="input-row">
-          <input
-            ref="fileInput"
-            type="file"
-            accept="image/png,image/jpeg"
-            class="visually-hidden"
-            :aria-label="t('app.upload')"
-            @change="select"
-          /><button
-            class="button secondary"
-            :disabled="busy"
-            @click="fileInput.click()"
-          >
-            <Icon name="image" />{{ t('app.upload') }}</button
-          ><button
-            v-if="session.user.avatarUrl"
-            class="text-button danger-text"
-            :disabled="busy"
-            @click="remove"
-          >
-            {{ t('app.removeAvatar') }}
-          </button>
-        </div></template
+      <div
+        class="profile-tabs"
+        role="tablist"
+        :aria-label="t('app.profileTabs.label')"
+        @keydown="navigateTabs"
       >
-      <div class="profile-language">
-        <span>{{ t('app.language') }}</span
-        ><LanguageMenu />
+        <button
+          :id="`${tabsId}-personalization-tab`"
+          ref="personalizationTab"
+          type="button"
+          role="tab"
+          :aria-selected="activeTab === 'personalization'"
+          :aria-controls="`${tabsId}-personalization-panel`"
+          :tabindex="activeTab === 'personalization' ? 0 : -1"
+          @click="selectTab('personalization')"
+        >
+          {{ t('app.profileTabs.personalization') }}
+        </button>
+        <button
+          v-if="aiAvailable"
+          :id="`${tabsId}-ai-tab`"
+          ref="aiTab"
+          type="button"
+          role="tab"
+          :aria-selected="activeTab === 'ai'"
+          :aria-controls="`${tabsId}-ai-panel`"
+          :tabindex="activeTab === 'ai' ? 0 : -1"
+          @click="selectTab('ai')"
+        >
+          {{ t('app.profileTabs.aiFeatures') }}
+        </button>
       </div>
-      <form
-        class="profile-preferences"
-        @submit.prevent="savePersonalPreferences"
+      <div
+        :id="`${tabsId}-personalization-panel`"
+        class="profile-tab-panel profile-personalization"
+        role="tabpanel"
+        :aria-labelledby="`${tabsId}-personalization-tab`"
+        :hidden="activeTab !== 'personalization'"
       >
-        <h3>{{ t('app.preferences.title') }}</h3>
-        <p class="muted">{{ t('app.preferences.hint') }}</p>
-        <div class="profile-preference-field">
-          <span>{{ t('app.preferences.palette') }}</span>
-          <ChoiceDropdown
-            v-model="palette"
-            :label="t('app.preferences.palette')"
-            :options="paletteOptions"
-            :disabled="preferencesBusy"
+        <div
+          v-if="session.user.type !== 'guest'"
+          class="profile-preference-field profile-avatar"
+        >
+          <span>{{ t('ui.labels.avatar') }}</span>
+          <div class="profile-avatar-controls">
+            <div class="input-row">
+              <input
+                ref="fileInput"
+                type="file"
+                accept="image/png,image/jpeg"
+                class="visually-hidden"
+                :aria-label="t('app.upload')"
+                @change="select"
+              /><button
+                class="button secondary"
+                :disabled="busy"
+                @click="fileInput.click()"
+              >
+                <Icon name="image" />{{ t('app.upload') }}</button
+              ><button
+                v-if="session.user.avatarUrl"
+                class="text-button danger-text"
+                :disabled="busy"
+                @click="remove"
+              >
+                {{ t('app.removeAvatar') }}
+              </button>
+            </div>
+            <p class="hint">{{ t('app.avatarHint') }}</p>
+          </div>
+        </div>
+        <div class="profile-preference-field profile-language">
+          <span>{{ t('app.language') }}</span
+          ><ChoiceDropdown
+            v-model="locale"
+            :label="t('app.language')"
+            :options="languageOptions"
           >
             <template #selection="{ option }"
-              ><PaletteSwatch v-if="option" :value="option.value"
+              ><LanguageFlag v-if="option" :code="option.value"
             /></template>
             <template #option="{ option }"
-              ><PaletteSwatch :value="option.value" /><span>{{
+              ><LanguageFlag :code="option.value" /><span>{{
                 option.label
               }}</span></template
             >
           </ChoiceDropdown>
         </div>
-        <div class="profile-preference-field">
-          <span>{{ t('app.preferences.timeZone') }}</span>
-          <ChoiceDropdown
-            v-model="timeZone"
-            :label="t('app.preferences.timeZone')"
-            :options="zoneOptions"
-            :disabled="preferencesBusy"
-            searchable
-            :search-label="t('app.preferences.searchZone')"
-            :search-placeholder="t('app.preferences.searchZonePlaceholder')"
-            :empty-label="t('app.preferences.noZones')"
-          />
-        </div>
-        <p
-          v-if="preferencesConflict"
-          role="status"
-          class="profile-preferences-notice"
+        <form
+          class="profile-preferences"
+          @submit.prevent="savePersonalPreferences"
         >
-          {{ t('app.preferences.conflict') }}
-        </p>
-        <p v-if="preferencesFailed" role="status" class="danger-text">
-          {{ t('app.preferences.failed') }}
-        </p>
-        <button
-          class="button primary"
-          type="submit"
-          :disabled="preferencesBusy || !preferencesChanged"
-        >
-          {{ preferencesBusy ? t('app.saving') : t('app.save') }}
-        </button>
-      </form>
+          <h3>{{ t('app.preferences.title') }}</h3>
+          <p class="muted">{{ t('app.preferences.hint') }}</p>
+          <div class="profile-preference-field">
+            <span>{{ t('app.preferences.palette') }}</span>
+            <ChoiceDropdown
+              v-model="palette"
+              :label="t('app.preferences.palette')"
+              :options="paletteOptions"
+              :disabled="preferencesBusy"
+            >
+              <template #selection="{ option }"
+                ><PaletteSwatch v-if="option" :value="option.value"
+              /></template>
+              <template #option="{ option }"
+                ><PaletteSwatch :value="option.value" /><span>{{
+                  option.label
+                }}</span></template
+              >
+            </ChoiceDropdown>
+          </div>
+          <div class="profile-preference-field">
+            <span>{{ t('app.preferences.timeZone') }}</span>
+            <ChoiceDropdown
+              v-model="timeZone"
+              :label="t('app.preferences.timeZone')"
+              :options="zoneOptions"
+              :disabled="preferencesBusy"
+              searchable
+              :search-label="t('app.preferences.searchZone')"
+              :search-placeholder="t('app.preferences.searchZonePlaceholder')"
+              :empty-label="t('app.preferences.noZones')"
+            />
+          </div>
+          <p
+            v-if="preferencesConflict"
+            role="status"
+            class="profile-preferences-notice"
+          >
+            {{ t('app.preferences.conflict') }}
+          </p>
+          <p v-if="preferencesFailed" role="status" class="danger-text">
+            {{ t('app.preferences.failed') }}
+          </p>
+          <button
+            class="button primary"
+            type="submit"
+            :disabled="preferencesBusy || !preferencesChanged"
+          >
+            {{ preferencesBusy ? t('app.saving') : t('app.save') }}
+          </button>
+        </form>
+      </div>
+      <div
+        v-if="aiAvailable"
+        :id="`${tabsId}-ai-panel`"
+        class="profile-tab-panel"
+        role="tabpanel"
+        :aria-labelledby="`${tabsId}-ai-tab`"
+        :hidden="activeTab !== 'ai'"
+      >
+        <AiSummarySettings />
+      </div>
     </section>
     <Modal v-if="cropping" :title="t('app.avatarCrop')" @close="cleanup"
       ><div class="crop-preview">

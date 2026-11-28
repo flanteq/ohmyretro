@@ -2,6 +2,7 @@ import { ExportService, ExportBusyError } from './export.service';
 import { ExportRepository } from './export.repository';
 import { disposition, exportOptions, BoardReport } from './export.types';
 import { renderMarkdown, reportParticipantLine } from './report-render';
+import { presentSummary } from '../../ai-summary/document';
 import { stub } from '../../../test/test-types';
 import { ExportController } from './export.controller';
 import { EventEmitter } from 'node:events';
@@ -70,6 +71,60 @@ function literalText(value: string) {
     .replace(/&#9;/g, '\t')
     .replace(/ {2}\n/g, '\n');
 }
+describe('structured AI summary Markdown reports', () => {
+  function withSummary(text: string, version = 'limited-markdown-v1') {
+    return {
+      ...report,
+      title: 'Synthetic retro',
+      columns: [],
+      aiSummary: {
+        ...presentSummary(text, version),
+        generatedAt: '2026-11-27T09:00:00.000Z',
+      },
+    };
+  }
+  it('nests model headings under the AI section and preserves lists and strong runs', () => {
+    const value = markdown(
+      withSummary(
+        '## Итоги\n\nТекст **важно**.\n\n- Первый пункт\n- Второй пункт\n\n### Шаги\n\n1. Проверить\n2. Обсудить',
+      ),
+    );
+    expect(value).toContain('## ИИ-сводка');
+    expect(value).toContain('### Итоги');
+    expect(value).toContain('#### Шаги');
+    expect(value).toContain('**важно**');
+    expect(value).toMatch(/^- Первый пункт/m);
+    expect(value).toMatch(/^2\. Обсудить/m);
+    expect(value).not.toContain('\\#\\# Итоги');
+  });
+  it.each(['text-sections-v1', 'future-unknown-format'])(
+    'retains the literal legacy/unknown source for %s',
+    (version) => {
+      const value = markdown(withSummary('## Literal\n\n**stars**', version));
+      expect(value).toContain('\\#\\# Literal');
+      expect(value).toContain('\\*\\*stars\\*\\*');
+    },
+  );
+  it('keeps unsupported active syntax literal rather than embedding resources', () => {
+    const value = markdown(
+      withSummary(
+        '## Safe\n\n<script>bad()</script>\n\n![image](https://example.invalid/image.png)\n\n[label](javascript:bad())',
+      ),
+    );
+    expect(value).toContain('### Safe');
+    expect(value).not.toMatch(/^<script>/m);
+    expect(value).not.toContain('![image](');
+    expect(value).not.toContain('[label](javascript:');
+    expect(value).toContain('example.invalid');
+  });
+  it('retains a legal ordered marker when the displayed ordinal reaches ten digits', () => {
+    const value = markdown(withSummary('999999999. First\n999999999. Second'));
+    expect(value).toMatch(/^999999999\. First/m);
+    expect(value).toMatch(/^999999999\. Second/m);
+    expect(value).not.toMatch(/^1000000000\./m);
+  });
+});
+
 describe('R6 safe complete report contracts', () => {
   it.each(['ru', 'en'] as const)(
     'renders readable UTC minutes and report-generation labels in %s',
@@ -91,6 +146,36 @@ describe('R6 safe complete report contracts', () => {
       expect(text).not.toContain('Снимок:');
       expect(text).not.toContain('Captured:');
       expect(text).not.toContain('06:50:05');
+    },
+  );
+  it.each(['ru', 'en'] as const)(
+    'renders saved AI text literally before columns in %s without changing roster/authors',
+    (locale) => {
+      const hostile =
+        '<img src=x onerror=x> [link](javascript:x) **bold**\n```\n&amp;';
+      const value = {
+        ...report,
+        aiSummary: { text: hostile, generatedAt: '2026-11-26T01:02:03.000Z' },
+      };
+      const text = renderMarkdown(value, {
+        ...markdownOptions,
+        locale,
+        includeAuthors: false,
+      }).toString('utf8');
+      const summaryHeading = locale === 'ru' ? '## ИИ-сводка' : '## AI Summary';
+      expect(text).toContain(summaryHeading);
+      expect(text).toContain(
+        locale === 'ru'
+          ? 'Сводка создана: 2026-11-26 01:02 UTC'
+          : 'Summary generated: 2026-11-26 01:02 UTC',
+      );
+      expect(text.indexOf(summaryHeading)).toBeLessThan(
+        text.indexOf('## Пустая'),
+      );
+      expect(literalText(text)).toContain(hostile);
+      expect(text).toContain(String.raw`\<img`);
+      expect(text).not.toContain('Автор карточки');
+      expect(text).toContain('Анна, Борис');
     },
   );
   it('always renders saved participants with authors OFF and a conservative legacy hint', () => {
@@ -190,6 +275,22 @@ describe('R6 safe complete report contracts', () => {
       { format: 'pdf', includeAuthors: 'false' },
       { format: 'pdf', locale: 'fr' },
       { format: 'pdf', anonymous: false },
+    ])
+      expect(() => exportOptions(value)).toThrow('VALIDATION_ERROR');
+  });
+  it('preserves an explicit lifecycle token while keeping export a strict read request', () => {
+    expect(
+      exportOptions({ format: 'markdown', expectedLifecycleGeneration: '2' }),
+    ).toMatchObject({ expectedLifecycleGeneration: '2' });
+    expect(exportOptions({ format: 'pdf' })).not.toHaveProperty(
+      'expectedLifecycleGeneration',
+    );
+    for (const value of [
+      { format: 'pdf', expectedLifecycleGeneration: 2 },
+      { format: 'pdf', expectedLifecycleGeneration: '02' },
+      { format: 'pdf', expectedLifecycleGeneration: '9223372036854775808' },
+      { format: 'pdf', lifecycleGeneration: '2' },
+      { format: 'pdf', commandId: 'not-an-export-command' },
     ])
       expect(() => exportOptions(value)).toThrow('VALIDATION_ERROR');
   });

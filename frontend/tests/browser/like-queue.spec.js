@@ -225,7 +225,7 @@ test('confirmed close waits for the pending like ACK and existing reopen still w
   await page.waitForTimeout(150);
   expect(http).toEqual([]);
   gate.release();
-  await expect(page.locator('.phase-label')).toHaveText('Ретро завершено');
+  await expect(page.locator('.phase-label')).toHaveText('Завершено');
   expect(http).toHaveLength(1);
   expect(http[0].time).toBeGreaterThanOrEqual(gate.releasedAt);
   await page

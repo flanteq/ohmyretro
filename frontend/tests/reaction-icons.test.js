@@ -8,6 +8,7 @@ import {
   ThumbsUp,
   Projector,
   StickyNote,
+  Sparkles,
 } from '@lucide/vue';
 import Icon from '../src/components/Icon.vue';
 import { REACTION_KEYS } from '../src/lib/presentation-state';
@@ -52,6 +53,7 @@ describe('reaction SVG icons', () => {
     ['hand', Hand],
     ['presentation', Projector],
     ['cards', StickyNote],
+    ['sparkles', Sparkles],
   ])('keeps the existing %s SVG unchanged', async (name, component) => {
     expect(await renderIcon(name, 17)).toBe(
       await renderToString(

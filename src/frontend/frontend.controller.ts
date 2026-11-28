@@ -4,6 +4,7 @@ import { SessionService } from '../auth/session.service';
 import {
   Controller,
   Get,
+  Header,
   Param,
   Req,
   Res,
@@ -14,6 +15,7 @@ import {
 import type { Request, Response } from 'express';
 import { join } from 'path';
 import { BoardsService } from '../boards/boards.service';
+import { sendShell } from './shell';
 import {
   GLOBAL_POLICY,
   BOARD_POLICY,
@@ -32,8 +34,12 @@ export class FrontendController {
   @Get('api/ui')
   config() {
     return {
+      basePath: this.appConfig.app.basePath,
       displayTimeZone: this.appConfig.app.displayTimeZone,
       serverTime: Date.now(),
+      features: {
+        aiSummary: { enabled: this.appConfig.ai?.summary.enabled ?? false },
+      },
       providers: {
         google: this.appConfig.auth.google.enabled,
         github: this.appConfig.auth.github.enabled,
@@ -49,6 +55,7 @@ export class FrontendController {
   }
 
   @Get('api/boards/:id/view')
+  @Header('Cache-Control', 'private, no-store')
   async board(
     @Param('id', new ParseUUIDPipe()) id: string,
     @Req() req: Request,
@@ -59,8 +66,22 @@ export class FrontendController {
       const board = await this.boardsService.getBoardById(id, client);
       if (!board) throw new NotFoundException('BOARD_NOT_FOUND');
       const role = await this.boardsService.roleGet(id, auth.user!.sub, client);
-      if (!role) return { board: { id, name: board.name }, needsAccess: true };
-      return { board, role, needsAccess: false };
+      if (!role)
+        return {
+          board: {
+            id,
+            name: board.name,
+            lifecycleGeneration: board.lifecycleGeneration,
+          },
+          lifecycleGeneration: board.lifecycleGeneration,
+          needsAccess: true,
+        };
+      return {
+        board,
+        role,
+        lifecycleGeneration: board.lifecycleGeneration,
+        needsAccess: false,
+      };
     });
   }
 
@@ -71,7 +92,6 @@ export class FrontendController {
 
   @Get(['/', '/myboards', '/my-action-items', '/profile', '/board/:id'])
   shell(@Res() res: Response) {
-    res.setHeader('Cache-Control', 'no-cache');
-    return res.sendFile(join(process.cwd(), 'client-dist', 'index.html'));
+    return sendShell(res, this.appConfig.app.basePath);
   }
 }

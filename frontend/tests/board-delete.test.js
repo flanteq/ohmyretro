@@ -4,7 +4,9 @@ vi.mock('../src/lib/i18n', () => ({
   t: (key) =>
     key === 'app.actionItems.deleteMessage'
       ? 'total {total}, open {open}'
-      : key,
+      : key === 'app.trash.deleteMessage'
+        ? 'total {total}, retention deadline'
+        : key,
 }));
 import { createBoardDeletion } from '../src/lib/board-delete';
 let request, mutate, confirm;
@@ -20,6 +22,28 @@ const preview = (revision, total) => ({
 });
 const applied = { ok: true, status: 'applied' };
 describe('board deletion confirmation', () => {
+  it('explains trash for a registered owner while keeping guest deletion physical', async () => {
+    request.mockResolvedValue(preview('1', 0));
+    mutate.mockResolvedValue(applied);
+    let guest = false;
+    const remove = createBoardDeletion({
+      request,
+      mutate,
+      confirm,
+      isCurrent: () => true,
+      isGuest: () => guest,
+    });
+    await remove('ordinary');
+    expect(confirm.mock.calls[0][0]).toBe('app.trash.deleteTitle');
+    expect(confirm.mock.calls[0][1].message).toBe(
+      'total 0, retention deadline',
+    );
+    expect(confirm.mock.calls[0][1].confirmLabel).toBe('app.trash.move');
+    guest = true;
+    await remove('guest');
+    expect(confirm.mock.calls[1][0]).toBe('app.confirmDelete');
+    expect(confirm.mock.calls[1][1].message).toBe('total 0, open 0');
+  });
   it('reconfirms fresh counts after a concurrent mutation rather than silently deleting', async () => {
     request
       .mockResolvedValueOnce(preview('9007199254740993', 1))

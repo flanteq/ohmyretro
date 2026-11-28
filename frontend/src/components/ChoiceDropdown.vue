@@ -3,6 +3,7 @@ import { computed, ref, nextTick } from 'vue';
 import Dropdown from './Dropdown.vue';
 import Icon from './Icon.vue';
 const model = defineModel({ type: String, default: '' });
+const emit = defineEmits(['open']);
 const props = defineProps({
   label: { type: String, required: true },
   options: { type: Array, required: true },
@@ -73,7 +74,10 @@ function choose(option) {
     :disabled="disabled"
     :initial-focus="searchable ? '[data-choice-search]' : undefined"
     preserve-focus
-    @open="query = ''"
+    @open="
+      query = '';
+      emit('open');
+    "
   >
     <template #trigger
       ><Icon v-if="icon" :name="icon" :size="15" /><slot
@@ -125,5 +129,9 @@ function choose(option) {
         ><span>{{ option.label }}</span></slot
       ><Icon v-if="model === option.value" name="check" :size="15" />
     </button>
+    <slot
+      name="actions"
+      :close="(restoreFocus) => dropdown.close(restoreFocus)"
+    />
   </Dropdown>
 </template>

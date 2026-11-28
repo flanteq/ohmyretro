@@ -3,6 +3,7 @@ import type { Pool, PoolClient } from 'pg';
 import type { AuthUser } from './auth.context';
 import { SessionService } from './session.service';
 import { avatarStore, AvatarStore, avatarVersionUrl } from './avatar.util';
+import { APP_CONFIG, type AppConfig } from '../config/app-config';
 
 type Metadata = {
   id: string;
@@ -16,6 +17,7 @@ export class AvatarMetadataService implements OnModuleInit {
     @Inject('PG_POOL') private readonly pool: Pool,
     private readonly sessions: SessionService,
     @Optional() private readonly store: AvatarStore = avatarStore,
+    @Optional() @Inject(APP_CONFIG) private readonly config?: AppConfig,
   ) {}
   onModuleInit() {
     return this.assertInitialized();
@@ -43,7 +45,11 @@ export class AvatarMetadataService implements OnModuleInit {
       // Only reached after a confirmed COMMIT. Cleanup failures leave harmless
       // orphans for the explicit maintenance pass; never undo committed metadata.
       await this.cleanup(user.sub).catch(() => {});
-      return avatarVersionUrl(user.sub, version);
+      return avatarVersionUrl(
+        user.sub,
+        version,
+        this.config?.app.basePath ?? '',
+      );
     });
   }
 

@@ -357,7 +357,7 @@ describe('action item boundaries', () => {
 describe('due date policies', () => {
   it('explicit dev policy still permits past dates without disabling format checks', async () => {
     vi.resetModules();
-    vi.doMock('../../src/action-items/development-policy.ts', () => ({
+    vi.doMock('../../src/development/flags.ts', () => ({
       DEV_ALLOW_PAST_ACTION_ITEM_DUE_DATES: true,
     }));
     try {
@@ -380,13 +380,13 @@ describe('due date policies', () => {
         ),
       ).toBe('invalidDate');
     } finally {
-      vi.doUnmock('../../src/action-items/development-policy.ts');
+      vi.doUnmock('../../src/development/flags.ts');
       vi.resetModules();
     }
   });
   it('retains the original overdue date but blocks new past dates when the shared flag is false', async () => {
     vi.resetModules();
-    vi.doMock('../../src/action-items/development-policy.ts', () => ({
+    vi.doMock('../../src/development/flags.ts', () => ({
       DEV_ALLOW_PAST_ACTION_ITEM_DUE_DATES: false,
     }));
     try {
@@ -424,7 +424,7 @@ describe('due date policies', () => {
         ),
       ).toBe('');
     } finally {
-      vi.doUnmock('../../src/action-items/development-policy.ts');
+      vi.doUnmock('../../src/development/flags.ts');
       vi.resetModules();
     }
   });

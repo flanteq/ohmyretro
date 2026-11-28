@@ -287,7 +287,7 @@ test('phase split button follows the flow and offers only alternative transition
     .getByRole('dialog')
     .getByRole('button', { name: 'Завершить ретро', exact: true })
     .click();
-  await expect(page.locator('.phase-label')).toHaveText('Ретро завершено');
+  await expect(page.locator('.phase-label')).toHaveText('Завершено');
   await expect(controls).toHaveCount(0);
   await page
     .getByRole('button', { name: 'Открыть снова', exact: true })
@@ -357,7 +357,7 @@ test('voting keeps other like buttons stable and comments work through active ph
   expect((await boardPost(page, `/api/boards/${boardId}/close`)).ok()).toBe(
     true,
   );
-  await expect(page.locator('.phase-label')).toHaveText('Ретро завершено');
+  await expect(page.locator('.phase-label')).toHaveText('Завершено');
   await expect(page.locator('.comment-form')).toHaveCount(0);
   await expect(page.locator('.votes-pill')).toHaveCount(0);
   await expect(card.getByText('Clarification while voting')).toBeVisible();

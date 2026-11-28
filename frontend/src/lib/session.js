@@ -2,6 +2,7 @@ import { reactive } from 'vue';
 import { api, setApiSessionHooks } from './api';
 import { t } from './i18n';
 import { requestErrorCode } from './request-error';
+import { appPath, logicalPath } from './app-path';
 import {
   prepareDisplayTime,
   commitDisplayTime,
@@ -67,15 +68,14 @@ function navigateSession(returnTo) {
   session.generation++;
   loadSequence++;
   resetPreferences();
+  const pathname = logicalPath(window.location.pathname);
   const redirect = safeRedirect(
     returnTo ??
-      (window.location.pathname === '/'
+      (pathname === '/'
         ? new URLSearchParams(window.location.search).get('redirect')
-        : window.location.pathname +
-          window.location.search +
-          window.location.hash),
+        : pathname && pathname + window.location.search + window.location.hash),
   );
-  window.location.assign(`/?redirect=${encodeURIComponent(redirect)}`);
+  window.location.assign(appPath(`/?redirect=${encodeURIComponent(redirect)}`));
 }
 export function endSession(event = {}, captured = captureSession()) {
   if (!sameSession(captured)) return;

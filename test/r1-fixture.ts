@@ -126,6 +126,10 @@ export async function r1Fixture(upgrade = true) {
       '016_board_anonymity.sql',
       '018_user_preferences.sql',
       '019_add_palette_presets.sql',
+      '020_ai_summary_queue.sql',
+      ...(upgrade ? ['021_board_trash.sql'] : []),
+      '022_ai_summary_configurable_quota.sql',
+      '023_ai_summary_manual_edits.sql',
     ])
       await pool.query(
         readFileSync(join(__dirname, '../migrations', name), 'utf8'),

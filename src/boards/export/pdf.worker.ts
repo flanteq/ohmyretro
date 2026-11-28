@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import PDFDocument from 'pdfkit';
 import type { BoardReport, ExportOptions, ReportCard } from './export.types';
 import { EXPORT_LIMITS } from './export.types';
+import { renderSummaryPdf } from './summary-pdf';
 import {
   formatReportDate,
   reportLabels,
@@ -77,6 +78,19 @@ if (parentPort) {
     if (report.participantsMayBeIncomplete)
       text(labels.participantsMayBeIncomplete);
     doc.moveDown();
+    if (report.aiSummary) {
+      text(labels.aiSummary, true, 0, 16);
+      text(
+        `${labels.aiGenerated}: ${formatReportDate(report.aiSummary.generatedAt, timeZone)}`,
+      );
+      if (
+        report.aiSummary.contentFormat === 'markdown' &&
+        report.aiSummary.document?.version === 'summary-document-v1'
+      )
+        renderSummaryPdf(doc, report.aiSummary.document);
+      else text(report.aiSummary.text);
+      doc.moveDown();
+    }
     const card = (item: ReportCard, number: string, child = false) => {
       const indent = child ? 18 : 0;
       text(`${child ? labels.child : labels.card} ${number}`, true, indent, 12);

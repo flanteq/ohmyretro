@@ -29,7 +29,7 @@ export class TimerRepository {
       `
       WITH active_board AS (
         SELECT id FROM boards
-        WHERE id = $1 AND phase IN ('brainstorm', 'voting', 'discussion')
+        WHERE id = $1 AND trashed_at IS NULL AND phase IN ('brainstorm', 'voting', 'discussion')
         FOR UPDATE
       )
       INSERT INTO board_timer (board_id, duration_minutes, is_running, started_at)

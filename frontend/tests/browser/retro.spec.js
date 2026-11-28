@@ -359,7 +359,7 @@ test('grouping and moving cards with menus, then closing without exposing a pass
   expect(response.ok()).toBe(true);
   expect((await response.json()).board).not.toHaveProperty('password_hash');
   await expect(page.locator('.board-heading .phase-label')).toHaveText(
-    'Ретро завершено',
+    'Завершено',
   );
 });
 

@@ -41,15 +41,17 @@ describe('R3 immutable commands and atomic view stream', () => {
     ).not.toHaveProperty('capacityScope');
   });
   it('binds timestamp to ID, rejects expired unseen intent and clock skew', () => {
-    const command = intent();
+    const now = Date.now(),
+      command = intent(now);
     validateCommand(command);
     expect(() =>
       validateCommand({ ...command, issuedAt: command.issuedAt + 1 }),
     ).toThrow('PROTOCOL_MISMATCH');
-    expect(() => validateUnseen(intent(Date.now() - 600001))).toThrow(
+    expect(() => validateUnseen(intent(now - 600001), now)).toThrow(
       'COMMAND_EXPIRED',
     );
-    expect(() => validateUnseen(intent(Date.now() + 120001))).toThrow(
+    expect(() => validateUnseen(intent(now + 120000), now)).not.toThrow();
+    expect(() => validateUnseen(intent(now + 120001), now)).toThrow(
       'COMMAND_CLOCK_SKEW',
     );
   });

@@ -174,7 +174,7 @@ test('timer resets for both participants, persists after reload and gently warns
     expect((await boardPost(page, `/api/boards/${boardId}/close`)).ok()).toBe(
       true,
     );
-    await expect(page.locator('.phase-label')).toHaveText('Ретро завершено');
+    await expect(page.locator('.phase-label')).toHaveText('Завершено');
     expect((await boardPost(page, `/api/boards/${boardId}/reopen`)).ok()).toBe(
       true,
     );

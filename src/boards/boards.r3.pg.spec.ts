@@ -6,13 +6,775 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { runMigrations } from '../../scripts/migrate.cjs';
 import type { AuthUserExtended } from '../auth/auth.context';
+import { SessionService } from '../auth/session.service';
+import { testRates } from '../../test/auth-fixture';
+import { BoardsGateway } from './boards.gateway';
+import { BoardCoordinator } from './board-coordinator';
 import {
   gatewayInternals,
   FixtureBoard,
   FixtureSocket,
+  stub,
 } from '../../test/test-types';
 import { randomUUID } from 'node:crypto';
-import { r3Describe, r3Fixture, commandIntent } from '../../test/r3-fixture';
+import {
+  r3Describe,
+  r3Fixture,
+  commandIntent,
+  gate,
+} from '../../test/r3-fixture';
+
+r3Describe('R16b-1 closed content PostgreSQL', () => {
+  let f: Awaited<ReturnType<typeof r3Fixture>>;
+  let owner: AuthUserExtended, board: FixtureBoard, socket: FixtureSocket;
+  const peers: { gateway: BoardsGateway; sessions: SessionService }[] = [];
+  const body = <T extends Record<string, unknown>>(
+    data: T,
+    actor = socket,
+  ) => ({
+    ...commandIntent(),
+    boardId: board.id,
+    joinRequestId: actor.data.boardBinding!.joinRequestId,
+    ...data,
+  });
+  const close = () =>
+    f.gateway.httpPhase(
+      board.id,
+      owner,
+      'closed',
+      'board:state:close',
+      commandIntent(),
+    );
+  const snapshot = async () =>
+    (
+      await f.observer.query<{ value: unknown }>(
+        `SELECT jsonb_build_object(
+          'board',(SELECT to_jsonb(b) FROM boards b WHERE b.id=$1),
+          'cards',(SELECT jsonb_agg(to_jsonb(c) ORDER BY c.id) FROM column_cards c JOIN board_columns col ON col.id=c.column_id WHERE col.board_id=$1),
+          'likes',(SELECT jsonb_agg(to_jsonb(l) ORDER BY l.card_id,l.author_id) FROM card_likes l JOIN column_cards c ON c.id=l.card_id JOIN board_columns col ON col.id=c.column_id WHERE col.board_id=$1),
+          'comments',(SELECT jsonb_agg(to_jsonb(com) ORDER BY com.id) FROM card_comments com JOIN column_cards c ON c.id=com.card_id JOIN board_columns col ON col.id=c.column_id WHERE col.board_id=$1),
+          'receipts',(SELECT count(*) FROM board_command_receipts WHERE board_id=$1)
+        ) AS value`,
+        [board.id],
+      )
+    ).rows[0].value;
+  async function family() {
+    const parent = await f.cards.createCard(owner, board.columns[0], 'parent');
+    const child = await f.cards.createCard(owner, board.columns[0], 'child');
+    const target = await f.cards.createCard(owner, board.columns[0], 'target');
+    expect(
+      await f.gateway.handleGroupCard(
+        body({
+          cardId: child.id,
+          toCard: parent.id,
+          fromColumn: board.columns[0],
+          toColumn: board.columns[0],
+        }),
+        socket,
+      ),
+    ).toMatchObject({ ok: true });
+    return { parent, child, target };
+  }
+  function peer() {
+    const sessions = new SessionService(f.pool, f.settings);
+    const gateway = new BoardsGateway(
+      f.service,
+      f.cards,
+      f.comments,
+      f.timers,
+      f.boards,
+      f.permission,
+      stub({}),
+      sessions,
+      f.settings,
+      testRates(),
+      new BoardCoordinator(f.settings),
+      undefined,
+      f.actionItems,
+    );
+    peers.push({ gateway, sessions });
+    return gateway;
+  }
+  async function waitBlockedBy(pid: number) {
+    const deadline = Date.now() + 5000;
+    while (
+      !(
+        await f.observer.query(
+          'SELECT 1 FROM pg_stat_activity WHERE $1=ANY(pg_blocking_pids(pid))',
+          [pid],
+        )
+      ).rowCount
+    ) {
+      if (Date.now() > deadline)
+        throw new Error('Expected a SQL board-lock wait');
+      await new Promise<void>((resolve) => setImmediate(resolve));
+    }
+  }
+  beforeAll(async () => {
+    f = await r3Fixture();
+  }, 30000);
+  beforeEach(async () => {
+    await f.pool.query(
+      'DELETE FROM board_command_receipts; DELETE FROM boards',
+    );
+    await f.pool.query('DELETE FROM auth_sessions; DELETE FROM users');
+    owner = await f.user('google');
+    board = await f.board(owner);
+    socket = f.socket(owner, board.id);
+    f.events.length = 0;
+  });
+  afterEach(() => {
+    jest.restoreAllMocks();
+    for (const p of peers.splice(0)) {
+      p.gateway.onModuleDestroy();
+      p.sessions.onModuleDestroy();
+    }
+    f?.coordinator.edits.destroy();
+  });
+  afterAll(async () => {
+    await f?.close();
+  });
+
+  it.each(['owner', 'moderator', 'participant', 'readonly'] as const)(
+    'checks manual close for %s, preserves owner-only reopen and idempotent events',
+    async (role) => {
+      const actor = role === 'owner' ? owner : await f.user('google');
+      if (role !== 'owner')
+        await f.boards.roleSet(board.id, actor.sub, role, 'public');
+      const before = await snapshot();
+      const input = commandIntent();
+      const closing = () =>
+        f.gateway.httpPhase(
+          board.id,
+          actor,
+          'closed',
+          'board:state:close',
+          input,
+        );
+      const result = await closing();
+      if (role === 'participant' || role === 'readonly') {
+        expect(result).toMatchObject({
+          ok: false,
+          code: 'BOARD_CLOSE_FORBIDDEN',
+        });
+        expect(await snapshot()).toEqual(before);
+        expect(f.events).toEqual([]);
+        return;
+      }
+      expect(result).toMatchObject({
+        ok: true,
+        status: 'applied',
+        replayed: false,
+      });
+      expect((await f.boards.getBoardById(board.id))!.phase).toBe('closed');
+      expect(f.events.map((event) => event.event)).toEqual([
+        'board:event',
+        'state:board:phase',
+        'state:timer',
+      ]);
+      const closed = await snapshot();
+      f.events.length = 0;
+      expect(await closing()).toMatchObject({ ok: true, replayed: true });
+      expect(await snapshot()).toEqual(closed);
+      expect(f.events).toEqual([]);
+      const reopened = await f.gateway.httpPhase(
+        board.id,
+        actor,
+        'created',
+        'board:state:reopen',
+        commandIntent(),
+      );
+      if (role === 'moderator') {
+        expect(reopened).toMatchObject({
+          ok: false,
+          code: 'BOARD_REOPEN_FORBIDDEN',
+        });
+        expect(await snapshot()).toEqual(closed);
+        expect(f.events).toEqual([]);
+      } else expect(reopened).toMatchObject({ ok: true, status: 'applied' });
+    },
+  );
+
+  it.each(['moderator', 'participant'] as const)(
+    'uses the committed %s role after manual close waits for the board SQL lock',
+    async (nextRole) => {
+      const actor = await f.user('google');
+      await f.boards.roleSet(
+        board.id,
+        actor.sub,
+        nextRole === 'moderator' ? 'participant' : 'moderator',
+        'public',
+      );
+      const blocker = await f.pool.connect();
+      let closing: ReturnType<BoardsGateway['httpPhase']> | undefined;
+      try {
+        await blocker.query('BEGIN');
+        await blocker.query('SELECT id FROM boards WHERE id=$1 FOR UPDATE', [
+          board.id,
+        ]);
+        await f.boards.roleSet(
+          board.id,
+          actor.sub,
+          nextRole,
+          'public',
+          blocker,
+        );
+        const pid = (
+          await blocker.query<{ pid: number }>('SELECT pg_backend_pid() AS pid')
+        ).rows[0].pid;
+        closing = f.gateway.httpPhase(
+          board.id,
+          actor,
+          'closed',
+          'board:state:close',
+          commandIntent(),
+        );
+        await waitBlockedBy(pid);
+        await blocker.query('COMMIT');
+      } finally {
+        await blocker.query('ROLLBACK');
+        blocker.release();
+      }
+      const before = await snapshot();
+      const result = await closing;
+      if (nextRole === 'moderator') {
+        expect(result).toMatchObject({ ok: true, status: 'applied' });
+        expect((await f.boards.getBoardById(board.id))!.phase).toBe('closed');
+      } else {
+        expect(result).toMatchObject({
+          ok: false,
+          code: 'BOARD_CLOSE_FORBIDDEN',
+        });
+        expect(await snapshot()).toEqual(before);
+        expect((await f.boards.getBoardById(board.id))!.phase).toBe(
+          'brainstorm',
+        );
+        expect(f.events).toEqual([]);
+      }
+    },
+  );
+
+  it('commits a moderator close before an independently waiting role revocation', async () => {
+    const actor = await f.user('google');
+    await f.boards.roleSet(board.id, actor.sub, 'moderator', 'public');
+    const entered = gate(),
+      proceed = gate();
+    let pid = 0;
+    const original = f.boards.changePhase.bind(
+      f.boards,
+    ) as typeof f.boards.changePhase;
+    jest.spyOn(f.boards, 'changePhase').mockImplementation(async (...args) => {
+      pid = (
+        await args[3]!.query<{ pid: number }>('SELECT pg_backend_pid() AS pid')
+      ).rows[0].pid;
+      entered.release();
+      await proceed.wait;
+      return original(...args);
+    });
+    const closing = f.gateway.httpPhase(
+      board.id,
+      actor,
+      'closed',
+      'board:state:close',
+      commandIntent(),
+    );
+    await entered.wait;
+    const revoking = f.boards.roleSet(
+      board.id,
+      actor.sub,
+      'participant',
+      'public',
+    );
+    try {
+      await waitBlockedBy(pid);
+    } finally {
+      proceed.release();
+    }
+    expect(await closing).toMatchObject({ ok: true, status: 'applied' });
+    await revoking;
+    const before = await snapshot();
+    f.events.length = 0;
+    expect(
+      await f.gateway.httpPhase(
+        board.id,
+        actor,
+        'closed',
+        'board:state:close',
+        commandIntent(),
+      ),
+    ).toMatchObject({ ok: false, code: 'BOARD_CLOSE_FORBIDDEN' });
+    expect(await snapshot()).toEqual(before);
+    expect(f.events).toEqual([]);
+  });
+
+  it('rolls back a failing moderator close without a receipt, revision or event', async () => {
+    const actor = await f.user('google');
+    await f.boards.roleSet(board.id, actor.sub, 'moderator', 'public');
+    const before = await snapshot();
+    const original = f.boards.changePhase.bind(
+      f.boards,
+    ) as typeof f.boards.changePhase;
+    const failure = jest
+      .spyOn(f.boards, 'changePhase')
+      .mockImplementation(async (...args) => {
+        await original(...args);
+        throw new Error('PHASE_INVALID_TRANSITION');
+      });
+    const input = commandIntent();
+    expect(
+      await f.gateway.httpPhase(
+        board.id,
+        actor,
+        'closed',
+        'board:state:close',
+        input,
+      ),
+    ).toMatchObject({ ok: false, code: 'PHASE_INVALID_TRANSITION' });
+    expect(await snapshot()).toEqual(before);
+    expect(f.events).toEqual([]);
+    failure.mockRestore();
+    expect(
+      await f.gateway.httpPhase(
+        board.id,
+        actor,
+        'closed',
+        'board:state:close',
+        input,
+      ),
+    ).toMatchObject({ ok: true, status: 'applied', replayed: false });
+  });
+
+  it.each(['owner', 'moderator', 'participant', 'readonly'] as const)(
+    'rejects closed content commands for %s without content/receipt/revision/events',
+    async (role) => {
+      const { parent, child, target } = await family();
+      const actor = role === 'owner' ? owner : await f.user('google');
+      if (role !== 'owner')
+        await f.boards.roleSet(board.id, actor.sub, role, 'public');
+      const client = role === 'owner' ? socket : f.socket(actor, board.id);
+      const comment = await f.comments.createComment(
+        actor,
+        target.id,
+        'existing',
+      );
+      expect(await close()).toMatchObject({ ok: true });
+      const before = await snapshot();
+      f.events.length = 0;
+      const input = <T extends Record<string, unknown>>(data: T) =>
+        body(data, client);
+      const commands = [
+        () =>
+          f.gateway.handleNewCard(
+            input({ columnId: board.columns[0], text: 'new' }),
+            client,
+          ),
+        () => f.gateway.handleEditStart(input({ cardId: target.id }), client),
+        () =>
+          f.gateway.handleEditSave(
+            input({ cardId: target.id, editId: randomUUID(), text: 'changed' }),
+            client,
+          ),
+        () =>
+          f.gateway.handleEditHeartbeat(
+            input({ cardId: target.id, editId: randomUUID() }),
+            client,
+          ),
+        () => f.gateway.handleDeleteCard(input({ cardId: parent.id }), client),
+        () =>
+          f.gateway.handleToggleLike(
+            input({ cardId: target.id, liked: true }),
+            client,
+          ),
+        () =>
+          f.gateway.handleMoveCard(
+            input({
+              cardId: parent.id,
+              fromColumn: board.columns[0],
+              toColumn: board.columns[1],
+            }),
+            client,
+          ),
+        () =>
+          f.gateway.handleMoveCard(
+            input({
+              cardId: child.id,
+              fromColumn: board.columns[0],
+              toColumn: board.columns[0],
+            }),
+            client,
+          ),
+        () =>
+          f.gateway.handleGroupCard(
+            input({
+              cardId: parent.id,
+              toCard: target.id,
+              fromColumn: board.columns[0],
+              toColumn: board.columns[0],
+            }),
+            client,
+          ),
+        () =>
+          f.gateway.addComment(
+            input({ cardId: target.id, text: 'new comment' }),
+            client,
+          ),
+        () =>
+          f.gateway.handleDeleteCardComment(
+            input({ cardId: target.id, commentId: comment.id }),
+            client,
+          ),
+        () => f.gateway.handleGrabCard(input({ cardId: target.id }), client),
+      ];
+      for (const command of commands)
+        expect(await command()).toMatchObject({
+          ok: false,
+          code: 'ACTION_NOT_ALLOWED_IN_PHASE',
+        });
+      expect(await snapshot()).toEqual(before);
+      expect(f.events).toEqual([]);
+    },
+  );
+
+  it.each(['move', 'group', 'ungroup'] as const)(
+    'rechecks closed after the HTTP closer in an independent coordinator holds the SQL lock: %s',
+    async (operation) => {
+      const { parent, child, target } = await family();
+      const closer = peer();
+      const entered = gate(),
+        proceed = gate();
+      let pid = 0;
+      const original = f.boards.changePhase.bind(
+        f.boards,
+      ) as typeof f.boards.changePhase;
+      jest
+        .spyOn(f.boards, 'changePhase')
+        .mockImplementation(async (...args) => {
+          pid = (
+            await args[3]!.query<{ pid: number }>(
+              'SELECT pg_backend_pid() AS pid',
+            )
+          ).rows[0].pid;
+          entered.release();
+          await proceed.wait;
+          return original(...args);
+        });
+      const closing = closer.httpPhase(
+        board.id,
+        owner,
+        'closed',
+        'board:state:close',
+        commandIntent(),
+      );
+      await entered.wait;
+      const writing =
+        operation === 'group'
+          ? f.gateway.handleGroupCard(
+              body({
+                cardId: parent.id,
+                toCard: target.id,
+                fromColumn: board.columns[0],
+                toColumn: board.columns[0],
+              }),
+              socket,
+            )
+          : f.gateway.handleMoveCard(
+              body({
+                cardId: operation === 'ungroup' ? child.id : parent.id,
+                fromColumn: board.columns[0],
+                toColumn:
+                  operation === 'ungroup' ? board.columns[0] : board.columns[1],
+              }),
+              socket,
+            );
+      try {
+        await waitBlockedBy(pid);
+      } finally {
+        proceed.release();
+      }
+      expect(await closing).toMatchObject({ ok: true });
+      const closed = await snapshot();
+      f.events.length = 0;
+      expect(await writing).toMatchObject({
+        ok: false,
+        code: 'ACTION_NOT_ALLOWED_IN_PHASE',
+      });
+      expect(await snapshot()).toEqual(closed);
+      expect(
+        f.events.filter((event) =>
+          ['event:card:move', 'event:card:group'].includes(event.event),
+        ),
+      ).toEqual([]);
+    },
+  );
+
+  it('commits a permitted move before the independently waiting HTTP close, then refuses a new move', async () => {
+    const { parent } = await family();
+    const closer = peer();
+    const entered = gate(),
+      proceed = gate();
+    let pid = 0;
+    const original = f.cards.moveCard.bind(f.cards) as typeof f.cards.moveCard;
+    jest.spyOn(f.cards, 'moveCard').mockImplementation(async (...args) => {
+      pid = (
+        await args[3]!.query<{ pid: number }>('SELECT pg_backend_pid() AS pid')
+      ).rows[0].pid;
+      entered.release();
+      await proceed.wait;
+      return original(...args);
+    });
+    const input = body({
+      cardId: parent.id,
+      fromColumn: board.columns[0],
+      toColumn: board.columns[1],
+    });
+    const writing = f.gateway.handleMoveCard(input, socket);
+    await entered.wait;
+    const closing = closer.httpPhase(
+      board.id,
+      owner,
+      'closed',
+      'board:state:close',
+      commandIntent(),
+    );
+    try {
+      await waitBlockedBy(pid);
+    } finally {
+      proceed.release();
+    }
+    expect(await writing).toMatchObject({ ok: true, replayed: false });
+    expect(f.events.some((event) => event.event === 'event:card:move')).toBe(
+      true,
+    );
+    expect(await closing).toMatchObject({ ok: true });
+    expect((await f.cards.getCardById(board.id, parent.id)).column).toBe(
+      board.columns[1],
+    );
+    const before = await snapshot();
+    f.events.length = 0;
+    expect(await f.gateway.handleMoveCard(input, socket)).toMatchObject({
+      ok: true,
+      replayed: true,
+    });
+    expect(
+      await f.gateway.handleMoveCard({ ...input, ...commandIntent() }, socket),
+    ).toMatchObject({ ok: false, code: 'ACTION_NOT_ALLOWED_IN_PHASE' });
+    expect(await snapshot()).toEqual(before);
+    expect(f.events).toEqual([]);
+  });
+
+  it.each(['own', 'foreign'] as const)(
+    'invalidates a moderator %s edit on close and never renews or saves the stale editId',
+    async (ownership) => {
+      const moderator = await f.user('google');
+      await f.boards.roleSet(board.id, moderator.sub, 'moderator', 'public');
+      const client = f.socket(moderator, board.id);
+      const card = await f.cards.createCard(
+        ownership === 'own' ? moderator : owner,
+        board.columns[0],
+        'draft',
+      );
+      const started = await f.gateway.handleEditStart(
+        body({ cardId: card.id }, client),
+        client,
+      );
+      if (!started.ok || !started.edit)
+        throw new Error('Expected an edit lease');
+      const editId = started.edit.editId;
+      expect(f.coordinator.edits.own(board.id, client.id)).toEqual({
+        cardId: card.id,
+        editId,
+      });
+      expect(await close()).toMatchObject({ ok: true });
+      expect(f.coordinator.edits.snapshot(board.id)).toEqual([]);
+      const renew = jest.spyOn(f.coordinator.edits, 'renew');
+      const before = await snapshot();
+      f.events.length = 0;
+      for (const second of [client, f.socket(moderator, board.id)]) {
+        expect(
+          await f.gateway.handleEditHeartbeat(
+            body({ cardId: card.id, editId }, second),
+            second,
+          ),
+        ).toMatchObject({ ok: false, code: 'ACTION_NOT_ALLOWED_IN_PHASE' });
+        expect(
+          await f.gateway.handleEditSave(
+            body({ cardId: card.id, editId, text: 'stale' }, second),
+            second,
+          ),
+        ).toMatchObject({ ok: false, code: 'ACTION_NOT_ALLOWED_IN_PHASE' });
+      }
+      expect(renew).not.toHaveBeenCalled();
+      expect(await snapshot()).toEqual(before);
+      expect(f.events).toEqual([]);
+      expect(
+        await f.gateway.handleEditCancel(
+          body({ cardId: card.id, editId }, client),
+          client,
+        ),
+      ).toMatchObject({ ok: true });
+      expect(
+        await f.gateway.httpPhase(
+          board.id,
+          owner,
+          'brainstorm',
+          'board:state:reopen',
+          commandIntent(),
+        ),
+      ).toMatchObject({ ok: true });
+      expect(
+        await f.gateway.handleEditSave(
+          body({ cardId: card.id, editId, text: 'stale' }, client),
+          client,
+        ),
+      ).toMatchObject({ ok: false, code: 'CARD_EDIT_EXPIRED' });
+      const fresh = await f.gateway.handleEditStart(
+        body({ cardId: card.id }, client),
+        client,
+      );
+      expect(fresh).toMatchObject({ ok: true });
+      if (!fresh.ok || !fresh.edit) throw new Error('Expected a fresh edit');
+      expect(fresh.edit.editId).not.toBe(editId);
+      expect(
+        await f.gateway.handleEditSave(
+          body(
+            {
+              cardId: card.id,
+              editId: fresh.edit.editId,
+              text: 'saved after reopen',
+            },
+            client,
+          ),
+          client,
+        ),
+      ).toMatchObject({ ok: true });
+    },
+  );
+
+  it('permits a late release after close without durable changes, but refuses closed grabs and cross-board releases', async () => {
+    const card = await f.cards.createCard(owner, board.columns[0], 'drag');
+    expect(
+      await f.gateway.handleGrabCard(body({ cardId: card.id }), socket),
+    ).toMatchObject({ ok: true });
+    expect(await close()).toMatchObject({ ok: true });
+    const before = await snapshot();
+    f.events.length = 0;
+    expect(
+      await f.gateway.handleReleaseCard(body({ cardId: card.id }), socket),
+    ).toMatchObject({ ok: true });
+    expect(await snapshot()).toEqual(before);
+    expect(f.events).toEqual([
+      expect.objectContaining({
+        event: 'board:signal',
+        payload: expect.objectContaining({
+          event: 'event:card:release',
+          payload: card.id,
+        }) as unknown,
+      }),
+    ]);
+    expect(
+      await f.gateway.handleGrabCard(body({ cardId: card.id }), socket),
+    ).toMatchObject({ ok: false, code: 'ACTION_NOT_ALLOWED_IN_PHASE' });
+    const other = await f.board(owner);
+    const foreign = await f.cards.createCard(
+      owner,
+      other.columns[0],
+      'foreign',
+    );
+    expect(
+      await f.gateway.handleReleaseCard(body({ cardId: foreign.id }), socket),
+    ).toMatchObject({ ok: false, code: 'CARD_NOT_FOUND' });
+  });
+
+  it('still rejects a late release after protected-board access is revoked', async () => {
+    board = await f.board(owner, 'brainstorm', 'isolated test password');
+    socket = f.socket(owner, board.id);
+    const moderator = await f.user('google');
+    await f.boards.roleSet(board.id, moderator.sub, 'moderator', 'protected');
+    const client = f.socket(moderator, board.id);
+    const card = await f.cards.createCard(owner, board.columns[0], 'drag');
+    expect(
+      await f.gateway.handleGrabCard(body({ cardId: card.id }, client), client),
+    ).toMatchObject({ ok: true });
+    expect(await close()).toMatchObject({ ok: true });
+    await f.pool.query(
+      'DELETE FROM board_members WHERE board_id=$1 AND user_id=$2',
+      [board.id, moderator.sub],
+    );
+    f.events.length = 0;
+    expect(
+      await f.gateway.handleReleaseCard(
+        body({ cardId: card.id }, client),
+        client,
+      ),
+    ).toMatchObject({ ok: false, code: 'ACCESS_DENIED' });
+    expect(f.events).toEqual([]);
+  });
+
+  it('preserves open-phase placement permissions for release', async () => {
+    const readonly = await f.user('google');
+    await f.boards.roleSet(board.id, readonly.sub, 'readonly', 'public');
+    const client = f.socket(readonly, board.id);
+    const card = await f.cards.createCard(owner, board.columns[0], 'drag');
+    const before = await snapshot();
+    f.events.length = 0;
+    expect(
+      await f.gateway.handleReleaseCard(
+        body({ cardId: card.id }, client),
+        client,
+      ),
+    ).toMatchObject({ ok: false, code: 'CARD_MOVE_FORBIDDEN' });
+    expect(await snapshot()).toEqual(before);
+    expect(f.events).toEqual([]);
+  });
+
+  it('refuses content changes after the existing timer writer closes discussion', async () => {
+    const { parent } = await family();
+    await f.boards.changePhase(board.id, 'discussion');
+    expect(
+      await f.gateway.startTimer(body({ minutes: 1 }), socket),
+    ).toMatchObject({ ok: true });
+    await f.pool.query(
+      "UPDATE board_timer SET started_at=clock_timestamp()-interval '2 minutes' WHERE board_id=$1",
+      [board.id],
+    );
+    await f.gateway.advanceTimers();
+    expect((await f.boards.getBoardById(board.id))!.phase).toBe('closed');
+    const before = await snapshot();
+    f.events.length = 0;
+    expect(
+      await f.gateway.handleMoveCard(
+        body({
+          cardId: parent.id,
+          fromColumn: board.columns[0],
+          toColumn: board.columns[1],
+        }),
+        socket,
+      ),
+    ).toMatchObject({ ok: false, code: 'ACTION_NOT_ALLOWED_IN_PHASE' });
+    expect(await snapshot()).toEqual(before);
+    expect(f.events).toEqual([]);
+  });
+
+  it('keeps closed action-item writes, role management and board deletion authorized', async () => {
+    expect(await close()).toMatchObject({ ok: true });
+    const created = await f.gateway.handleActionItemCreate(
+      body({ title: 'Task', description: 'Continue after close' }),
+      socket,
+    );
+    expect(created).toMatchObject({ ok: true });
+    const member = await f.user('google');
+    expect(
+      await f.gateway.handleUserToggleModerator(
+        body({ userId: member.sub, role: 'moderator' }),
+        socket,
+      ),
+    ).toMatchObject({ ok: true });
+    expect(
+      await f.gateway.httpDelete(board.id, owner, commandIntent()),
+    ).toMatchObject({ ok: false, code: 'BOARD_DELETE_CONFIRMATION_REQUIRED' });
+    expect((await f.boards.getBoardById(board.id))!.phase).toBe('closed');
+  });
+});
 
 r3Describe('R3 durable commands, repair and activity on PostgreSQL', () => {
   let f: Awaited<ReturnType<typeof r3Fixture>>;
@@ -832,6 +1594,27 @@ r3Describe('R3 durable commands, repair and activity on PostgreSQL', () => {
       ).rows[0].last_activity_at,
     ).toEqual(before);
   });
+  async function closeUpgradeDatabase(db: Pool, name: string) {
+    if (!/^retro_r3_test_(?:upgrade_|palette_upgrade_)[a-f0-9]{32}$/.test(name))
+      throw new Error('Unexpected historical fixture database');
+    await db.end();
+    // pg-pool can finish its drain before the backend observes TCP shutdown.
+    // Wait for this exact temporary target; never terminate closing clients.
+    const deadline = Date.now() + 5000;
+    while (
+      (
+        await f.observer.query(
+          'SELECT 1 FROM pg_stat_activity WHERE datname=$1',
+          [name],
+        )
+      ).rowCount
+    ) {
+      if (Date.now() >= deadline)
+        throw new Error('Historical fixture did not drain');
+      await new Promise<void>((resolve) => setTimeout(resolve, 10));
+    }
+    await f.pool.query(`DROP DATABASE ${name}`);
+  }
   it('upgrades a populated tracked 001–015 installation through 019 preserving UTC instants, authorship, immutable defaults, sparse preferences, fresh schema and repeat ledger', async () => {
     let preferencesSchema:
       | {
@@ -947,8 +1730,18 @@ r3Describe('R3 durable commands, repair and activity on PostgreSQL', () => {
           ? { cards: [], comments: [], likes: [] }
           : await authorRows(true);
         const before = fresh ? null : await snapshot(true);
+        // This historical test targets 019, independent of later additive DDL.
+        for (const file of (await fs.readdir(migrations)).filter(
+          (file) =>
+            /^\d{3}_.*\.sql$/.test(file) && Number(file.slice(0, 3)) <= 19,
+        ))
+          await fs.copyFile(
+            path.join(migrations, file),
+            path.join(directory, file),
+          );
         await runMigrations({
           config: testConfig({ database: databaseFromUrl(url.href) }),
+          directory,
         });
         const after = await snapshot(false);
         if (before) {
@@ -1072,6 +1865,7 @@ r3Describe('R3 durable commands, repair and activity on PostgreSQL', () => {
         });
         await runMigrations({
           config: testConfig({ database: databaseFromUrl(url.href) }),
+          directory,
         });
         expect(
           (
@@ -1099,10 +1893,7 @@ r3Describe('R3 durable commands, repair and activity on PostgreSQL', () => {
           ).rows[0].anonymous,
         ).toBe(true);
       } finally {
-        await db.end();
-        await f.pool.query<Record<string, unknown>>(
-          `DROP DATABASE ${name} WITH (FORCE)`,
-        );
+        await closeUpgradeDatabase(db, name);
         await fs.rm(directory, { recursive: true, force: true });
       }
     }
@@ -1172,7 +1963,12 @@ r3Describe('R3 durable commands, repair and activity on PostgreSQL', () => {
         ]),
       ).rejects.toThrow('user_preferences_palette_check');
       expect(await rows()).toEqual(before);
-      await runMigrations({ config });
+      // Keep the 018→019 upgrade boundary explicit as new migrations land.
+      await fs.copyFile(
+        path.join(migrations, '019_add_palette_presets.sql'),
+        path.join(directory, '019_add_palette_presets.sql'),
+      );
+      await runMigrations({ config, directory });
       expect(await rows()).toEqual(before);
       const ledger19 = await ledger();
       expect(ledger19).toHaveLength(19);
@@ -1205,14 +2001,11 @@ r3Describe('R3 durable commands, repair and activity on PostgreSQL', () => {
         ]),
       ).rejects.toThrow('user_preferences_palette_check');
       expect(await rows()).toEqual(allSix);
-      await runMigrations({ config });
+      await runMigrations({ config, directory });
       expect(await rows()).toEqual(allSix);
       expect(await ledger()).toEqual(ledger19);
     } finally {
-      await db.end();
-      await f.pool.query<Record<string, unknown>>(
-        `DROP DATABASE ${name} WITH (FORCE)`,
-      );
+      await closeUpgradeDatabase(db, name);
       await fs.rm(directory, { recursive: true, force: true });
     }
   }, 30000);

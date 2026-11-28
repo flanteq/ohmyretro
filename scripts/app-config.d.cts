@@ -1,3 +1,4 @@
+import type { AiSummaryConfig } from './ai-summary-config.cjs';
 export type TlsConfig = Readonly<{
   rejectUnauthorized: boolean;
   caFile?: string;
@@ -21,6 +22,7 @@ export type AppConfig = Readonly<{
   version: 1;
   app: Readonly<{
     publicOrigins: readonly string[];
+    basePath: string;
     trustedProxyCidrs: readonly string[];
     allowInsecureLocalhost: boolean;
     displayTimeZone: string;
@@ -40,7 +42,12 @@ export type AppConfig = Readonly<{
       tls: TlsConfig;
     }>;
   }>;
-  boards: Readonly<{ maxConcurrent: number; maxConnectionsPerBoard: number }>;
+  boards: Readonly<{
+    maxConcurrent: number;
+    maxConnectionsPerBoard: number;
+    trashRetentionDays: number;
+  }>;
+  ai?: Readonly<{ summary: AiSummaryConfig }>;
 }>;
 export const DEFAULT_CONFIG_PATH: string;
 export function loadConfig(path?: string): AppConfig;

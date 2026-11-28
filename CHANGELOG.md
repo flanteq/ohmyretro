@@ -1,669 +1,760 @@
 # Changelog
 
+[Русский](CHANGELOG_RU.md) | **English**
+
 ## [unreleased]
+
+## [0.12.0] — 2026-11-28
+
+### Added
+
+- Optional AI summaries, disabled by default: owner-confirmed generation from
+  cards, groups, columns, vote counts and comment counts. Authorship, the
+  participant roster, comment text and action items are not sent. Summaries
+  follow the cards’ language and use limited Markdown headings, flat lists and
+  bold text; internal object IDs are excluded from the requested output.
+
+- OpenAI-compatible, Anthropic and Cloudflare Workers AI providers in a separate
+  worker, with protected personal connection settings or the server route.
+  Transport bounds request size and duration, validates addresses and TLS,
+  supports global HTTP/HTTPS CONNECT and SOCKS5 proxies, and does not silently
+  bypass a proxy or follow redirects. Cloudflare response formats are validated,
+  including duplicate response fields; conflicting contents are rejected.
+
+- Personal connections are saved before model selection. A searchable model
+  catalog supports manual entry when unavailable; Cloudflare lists Text
+  Generation models by name and marks paid-plan models with `($$$)`. Setting,
+  replacing and confirmed immediate deletion of API keys are separate actions;
+  changing Account ID or Endpoint requires replacing the saved key. Catalog
+  requests do not generate summaries or consume the daily quota. Server
+  connection details do not disclose internal paths or the administrator’s
+  account ID.
+
+- A PostgreSQL job queue with atomic per-owner daily reservations across all
+  boards. `ai.summary.quotas.systemDailyLimit` defaults to 1 for the shared
+  provider; personal connections are exempt. Cancellation before sending
+  releases a reservation, while retries retain the original charge. Jobs have
+  bounded retries and expiration independent of worker health; ambiguous
+  delivery does not trigger an automatic resend. A pending job blocks reopening
+  without blocking action items or access management, and a previous successful
+  result remains until successful replacement.
+
+- AI summary management from MyBoards: data-transfer confirmation, automatic job
+  status updates, cancellation and regeneration. Compact status icons
+  distinguish pending, ready and failed requests; an additional Any/Yes/No
+  filter includes any saved summary, even stale ones, in counts and pagination.
+  The viewer has a bounded scroll area, provider/model/date metadata and a
+  warning when board changes exclude a stale result from exports. PDF and
+  Markdown include only the saved current summary and never call a provider.
+
+- Owners can edit a saved summary in a limited visual editor or Markdown source
+  view without another generation or quota charge. The edited version is used in
+  the viewer and current PDF/Markdown reports, with a manual-edit badge only in
+  the dialog. Restoring the original requires confirmation; saving checks active
+  jobs and concurrent edits.
+
+- Owners can delete a saved AI summary after confirmation when no job is active.
+  It disappears from the viewer and new reports; job history and consumed quota
+  are retained. Worker container logs record attempt stages and safe response
+  diagnostics without card text, summaries or secrets.
+
+- Trash for ordinary boards: owner-only restoration and permanent deletion,
+  configurable retention of 14 days by default, and a paginated list with
+  restoration deadlines and confirmations. Its link appears directly below the
+  board list on the left only when Trash is nonempty. Deleted boards and their
+  action items are unavailable in normal lists and reads; restoration preserves
+  data, permissions and series chronology without reusing old connections or
+  commands. Guest boards are deleted without Trash.
+
+- `app.basePath` supports hosting under a reverse proxy path such as `/retro`
+  without a separate image build. The interface, API, Socket.IO, avatars and
+  exports use the same prefix.
+
+- Public guides in English and Russian use `_EN` and `_RU` filenames with
+  matching links and language navigation; the root English README and changelog
+  keep unsuffixed names.
+
+- GNU AGPLv3 licensing (`AGPL-3.0-only`), including LICENSE and
+  package/container metadata.
+
+### Changed
+
+- The action item dialog opened from MyBoards has one shared refresh button for
+  the current retrospective and unfinished items from earlier meetings.
+
+- Profile settings are grouped into Personalization and AI-features; the AI tab
+  appears only when AI is enabled. Avatar controls and the language selector
+  align with palette and time zone settings, and profile language selection
+  shows both flag and name.
+
+- A distinct OhMyRetro brand mark uses two speech bubbles and a simplified 16 px
+  favicon for both themes. Icebreakers, empty columns and AI summaries have
+  separate icons; series continuation and reopening actions also have distinct
+  icons.
+
+- Icebreakers contain 81 questions with matching Russian and English wording and
+  stable codes.
+
+- The final phase is labeled “Completed”; the board completion action uses
+  “Finish” and a finish flag. The report menu is labeled “Export”, and board
+  context menu actions consistently use icons.
+
+- Moderators can finish retrospectives manually as well as by timer; only owners
+  can reopen them. Completed boards are read-only for cards and columns,
+  including moving and grouping. Action items, access management and board
+  deletion retain their existing permissions.
+
+### Fixed
+
+- The next-retrospective button remains visible during background refreshes
+  after phase changes; navigation and access checks stay bound to the current
+  board.
+
+- The board management sidebar opens and closes smoothly in the standard board
+  view.
+
+- Origin, session and rate-limit checks handle API path case consistently with
+  the router, closing the `/API/` bypass. Requests containing a full URL instead
+  of a normal path are rejected before handling.
+
+### For developers
+
+- Removed unused server-rendered localization middleware and helper methods,
+  including the duplicate root-module translation service registration. Shared
+  dictionaries and icebreaker selection remain in use.
+
+- Source-level development overrides are centralized in
+  `src/development/flags.ts`: the action item due-date lower bound and the
+  shared AI provider’s daily quota. They cannot be controlled through env, YAML
+  or the interface; a job retains its chosen quota policy when workers restart.
 
 ## [0.11.1] — 2026-11-25
 
-### Добавлено
+### Added
 
-- Личные палитры в профиле с хранением в учётной записи: «Тёплый лён», «Синий фарфор»,
-  «Серебро и шафран», «Розовое дерево», мягкие зелёная «Шалфей» и сиреневая
-  «Лаванда». Основные цвета показаны прямо в списке выбора. Компоновка и
-  отдельный переключатель светлого/тёмного режима сохраняются.
-- Персональная часовая зона: автоматическая зона устройства по умолчанию,
-  зона приложения или явный выбор в профиле. Даты интерфейса, календарный поиск
-  и PDF/Markdown используют личную зону; общий день просрочки остаётся в зоне
-  приложения. Настройки изолированы между пользователями и защищены от
-  перезаписи устаревшим сохранением с другого устройства.
-- Быстрый поиск часовой зоны внутри списка выбора; автоматический режим
-  обозначен как «Авто».
+- Personal profile palettes stored in the account: “Warm Linen”, “Blue
+  Porcelain”, “Silver and Saffron”, “Rosewood”, soft green “Sage” and lilac
+  “Lavender”. Main colors appear in the selector; the layout and separate
+  light/dark switch are preserved.
 
-### Исправлено
+- Personal time zone: device-following “Auto” by default, the application zone
+  or an explicit searchable selection. Interface dates, calendar search and
+  PDF/Markdown use the personal zone; the shared overdue day remains in the
+  application zone. Settings are user-isolated and protected from stale saves
+  from another device.
 
-- При назначении или изменении срока задачи сервер и календарь отклоняют дату
-  раньше сегодняшнего дня в зоне приложения. Старая просроченная дата не мешает
-  редактированию других полей и смене статуса. Внутренний dev-обход отключён
-  по умолчанию и недоступен через настройки приложения.
+### Fixed
+
+- When setting or changing an action item due date, the server and calendar
+  reject dates before today in the application zone. An unchanged overdue date
+  still permits editing other fields and status; the source-only development
+  bypass is unavailable through application settings.
 
 ## [0.11.0] — 2026-11-25
 
-### Добавлено
+### Added
 
-- Единая файловая конфигурация YAML: read-only каталог `/config`, строгая проверка
-  перед миграциями и запуском, отдельные настройки БД, авторизации и лимитов.
-  Для LDAP и PostgreSQL TLS доступны CA-файлы из `certs/`; настройки и сертификаты
-  применяются новым запуском без пересборки образа.
-- Глобальная часовая зона для дат интерфейса и протоколов, календарного поиска
-  досок и единого дня определения просрочки задач. Хранение времени остаётся UTC.
-- Локальный поиск по тексту видимых карточек и стопок: кнопка рядом с сортировкой,
-  всплывающий список и переход к совпадению без фильтрации доски. Поиск сохраняет
-  редактор и черновик, учитывает Blind mode и анонимность; комментарии и авторы
-  в поиск не входят.
-- При выборе результата поиска остальные карточки временно приглушаются;
-  нажатие возвращает обычный вид доски. Прокрутка учитывает края карточек
-  и нижние слои стопок.
-- В шапке PDF- и Markdown-протоколов перечислены сохранённые участники ретро,
-  включая владельца и модераторов; список не зависит от анонимности и настройки
-  подписей авторов. Старые основания участия сопровождаются пометкой о возможной
-  неполноте состава.
+- Unified YAML configuration in a read-only `/config` directory, with strict
+  validation before migrations and startup and separate database, authentication
+  and limit settings. LDAP and PostgreSQL TLS support CA files from `certs/`,
+  and PostgreSQL validates `database.host` against certificate SANs for DNS
+  names and IP addresses. Settings and certificates take effect on restart
+  without rebuilding the image.
 
-### Исправлено
+- Application-wide time zone for interface and report dates, calendar board
+  search and the shared overdue day; absolute timestamps remain stored in UTC.
 
-- Повторные сборки и локальные запуски NestJS больше не теряют `dist/main.js`
-  из-за сохранённого инкрементального кэша компилятора.
-- Проверка PostgreSQL TLS использует настроенный `database.host` и для DNS,
-  и для IP-адреса; несовпадение с SAN сертификата отклоняется.
-- Высота ссылок действий задачи согласована с полем статуса на десктопе.
-- Даты в PDF и Markdown отображаются в читаемом формате `YYYY-MM-DD HH:mm`
-  с указанием часовой зоны;
-  подпись «Снимок» заменена на «Протокол сформирован».
-- Абсолютные даты хранятся и передаются однозначно в UTC независимо от часовой
-  зоны PostgreSQL и контейнеров. Согласованы даты отчётов, списков досок и серий,
-  календарные границы поиска и проверка гостевых сроков. Сроки задач остаются
-  календарными датами.
-- Смена вопросов для разогрева подтверждается без ложной ошибки о результате
-  действия; при действительно потерянном ответе проверка состояния сохраняется.
-- В «Моих досках» бейдж роли согласован с бейджем фазы по обводке и контрасту
-  текста; у подсветки счётчика задач добавлены боковые отступы.
+- Local text search across visible cards and stacks: a button beside sorting, a
+  popover list and navigation to a match without filtering the board. Selecting
+  a result dims other cards until a click restores the view; scrolling includes
+  card edges and stack layers. Search preserves editors and drafts and respects
+  Blind mode and anonymity; comments and authors are not searched.
+
+- PDF and Markdown headers list recorded participants, including owners and
+  moderators, independently of anonymity and author-label options. Older
+  participation records carry a note that the roster may be incomplete.
+
+### Changed
+
+- Report dates use `YYYY-MM-DD HH:mm` with the time zone; “Snapshot” is labeled
+  “Report generated”.
+
+### Fixed
+
+- Repeated builds and local NestJS runs retain `dist/main.js` despite
+  incremental compiler caching.
+
+- Action item action links match status field height on desktop. MyBoards role
+  and phase badges share border and text contrast, and action item counter
+  highlights have horizontal padding.
+
+- Absolute dates are stored and transmitted unambiguously in UTC regardless of
+  PostgreSQL or container zones, including reports, board and series dates,
+  calendar search boundaries and guest expiry. Action item due dates remain
+  calendar dates.
+
+- Refreshing icebreakers is acknowledged without a false action-result error;
+  lost replies still trigger state verification.
 
 ## [0.10.0] — 2026-11-24
 
-### Добавлено
+### Added
 
-- Release workflow GitHub Actions: проверки перед сборкой и публикацией
-  образа для `linux/amd64` в GHCR по тегу версии; push в основную ветку
-  публикацию не запускает. Добавлены версионируемые конфигурация браузерных
-  проверок и полный runner проверок миграций.
-- Командные инструкции и дизайн-инструкции доступны в репозитории;
-  локальные настройки установки остаются во внутренней документации.
-- Анонимные доски: неизменяемая настройка при создании, серверное обезличивание
-  карточек, комментариев и статуса редактора для всех ролей. Сохраняются права
-  на собственные карточки, модерирование, блокировки и черновики.
-  Голоса отображаются счётчиком и собственным выбором без списка пользователей.
-- При продолжении серии настройка анонимности подставляется из предыдущей
-  доски с возможностью изменить её до создания новой. Анонимность исходных
-  встреч сохраняется при просмотре задач и экспорте отчётов.
-- В анонимной презентации быстрые реакции передаются без автора;
-  очередь поднятых рук и явно назначенные ответственные задач остаются видимыми.
+- GitHub Actions release workflow: checks before building and publishing a
+  `linux/amd64` image to GHCR for a version tag; pushes to the main branch do
+  not publish. Includes version-controlled browser-check configuration and a
+  complete migration check runner.
 
-### Исправлено
+- Repository team and design instructions; installation-specific context remains
+  in private documentation.
 
-- При отзыве права редактировать чужую карточку клавиатурный фокус возвращается
-  к этой карточке после закрытия редактора; собственная разрешённая правка
-  сохраняет фокус и черновик.
-- Метки анонимности, фазы и защиты в «Моих досках» не скрывают название серии
-  на узких экранах; соседние карточки сохраняют одинаковое выравнивание.
-- Названия серий в «Моих досках» размещены под названием доски и выровнены влево;
-  лишний отступ над названием убран. Анонимность
-  обозначается контурной маской рядом с замком; оба значка размером 20×20 px.
-  В анонимных карточках отображается только подпись «Вы» или «Анонимно»
-  без аватара и связи с профилем.
-- Убраны лишние разделители меню экспорта, когда опция авторов недоступна.
-- Отображаемая роль «Только просмотр» переименована в «Наблюдатель» / “Observer”;
-  права и внутреннее значение роли сохранены.
-- Пояснения в управлении ретро перенесены к значкам подсказок у заголовков;
-  доступны при наведении, с клавиатуры и по нажатию. Сортировка и фильтры
-  используют разные иконки.
-- Однострочные поля и элементы выбора приведены к общей компактной высоте;
-  кнопки таймера и лимита голосов совпадают с полями по высоте и остаются
-  квадратными. В презентации правые панели закрываются их верхними кнопками
-  без дополнительных кнопок закрытия внутри панелей.
-- В управлении ретро унифицированы интервалы у разделителей и заголовков;
-  убраны суммирующиеся отступы между подписью таймера и полем ввода.
-- Кнопка участников в презентации показывает общий состав, как в обычном режиме;
-  поднятые руки отмечены внутри списка участников.
-- Список участников презентации упрощён: поднятая рука отмечена иконкой;
-  попросившие слово идут первыми в порядке поднятия рук, без нумерации
-  и заголовков групп. Пустая очередь скрыта, разделитель виден только между
-  непустыми списками.
-- В презентации сохраняется строка возврата, названия и фазы доски.
-  На узких экранах название режима располагается над показываемой карточкой,
-  сохраняя высоту строки управления и боковых панелей при смене режима.
-- Карточки «Моих досок» стали компактнее: роль перенесена в верхний бейдж,
-  метаданные размещены в одну строку. Бейджи фазы и роли одинаковой высоты.
-  На десктопе соседние карточки выровнены; длинное название ограничено
-  двумя строками и полностью доступно в подсказке при наведении или фокусе.
-  На мобильном высота определяется содержимым, названия видны полностью.
+- Anonymous boards with an immutable creation setting and server-side
+  anonymization of cards, comments and editor status for every role. Own-card
+  permissions, moderation, locks and drafts are preserved. Cards show “You” or
+  “Anonymous” without a profile avatar; votes expose counts and the current
+  user’s selection, not voter identities. Export author controls are unavailable
+  for anonymous boards.
+
+- Series continuation prepopulates anonymity from the previous board, with a
+  choice before creation. Source-board anonymity also applies to action item
+  source cards and reports; presentation reactions have no sender identity,
+  while raised hands and explicitly assigned action item owners remain visible.
+
+### Changed
+
+- MyBoards cards use compact, equal-height phase and role badges and one
+  metadata row. The series name is left-aligned below the board name; mask and
+  lock icons are 20×20 px. Desktop cards align and limit names to two lines with
+  full-name tooltips on hover or focus; mobile cards follow content height and
+  show complete names.
+
+- The displayed readonly role is named “Observer”; permissions and its internal
+  value are unchanged.
+
+- Retrospective control explanations use tooltip icons available on hover, focus
+  and click. Dividers and heading spacing are consistent; inputs and selectors
+  share a compact height with square timer and vote-limit buttons. Sorting and
+  filters have distinct icons, and presentation side panels close through their
+  top buttons.
+
+- Presentation retains the back link, board name and phase row, with the mode
+  title above the card on narrow screens. The participants button counts the
+  full roster; raised hands appear first in queue order with an icon, without
+  numbering or group headings. The divider appears only between nonempty groups,
+  preserving shared control-row and side-panel heights.
+
+### Fixed
+
+- Revoking permission to edit another person’s card returns keyboard focus to
+  that card after closing the editor; an allowed own-card edit retains focus and
+  its draft.
 
 ## [0.9.0] — 2026-11-23
 
-### Добавлено
+### Added
 
-- Blind mode для идей и итогов голосования: визуальное скрытие с обычной полной
-  синхронизацией данных, без гарантий конфиденциальности или анонимности.
-  Два независимых режима хранятся в БД; ведущие могут раскрывать данные вручную.
-  Повторное включение доступно в любой фазе: скрытие идей — без карточек,
-  скрытие итогов — без голосов. Удаление последней карточки или снятие
-  последнего голоса возвращает эту возможность. Возврат в подготовку сохраняет оба
-  режима; визуальное скрытие действует и там.
-  При продвижении к голосованию скрытие идей сбрасывается, при продвижении
-  к обсуждению или закрытию сбрасываются оба режима. Возврат от голосования
-  к сбору идей не раскрывает голоса. При создании доски и продолжении серии
-  общий переключатель, по умолчанию выключенный, заранее включает оба режима.
-  Переключатели оформлены в цветах темы.
+- Blind mode for ideas and votes: two independent database-backed visual-hiding
+  modes with normal data synchronization, without confidentiality or anonymity
+  guarantees. Facilitators can reveal data manually; hiding can be enabled in
+  any phase only while the relevant cards or votes do not exist. Deleting the
+  last card or removing the last vote restores that option. Returning to
+  preparation preserves and applies both modes; advancing to voting reveals
+  ideas, advancing to discussion or closing reveals both, and returning from
+  voting to idea collection does not reveal votes.
 
-### Исправлено
+- A themed switch, off by default, enables both modes when creating a board or
+  continuing a series. A phase-adjacent badge and a single screen-bounded
+  tooltip explain active hiding; shared control hints describe automatic
+  revealing and re-hiding conditions. Phase transitions are smooth, and
+  revealing ideas keeps an own-card editor visible by expanding its stack.
 
-- Плавный сброс переключателей Blind mode при смене фазы; фоновая проверка
-  продолжения серии больше не сдвигает элементы управления ретро. Статус
-  скрытия отображается отдельным бейджем рядом с фазой, с пояснением при
-  наведении и фокусе, без скачков высоты шапки на мобильных экранах. Подсказки
-  в управлении Blind mode объединены: общее пояснение описывает автоматическое
-  раскрытие после соответствующих фаз и условия повторного скрытия.
-  Устранено дублирование нативной и пользовательской подсказок бейджа;
-  единая подсказка привязана к бейджу и остаётся в границах экрана.
-- При раскрытии идей сохраняется видимость редактора собственной вложенной
-  карточки: содержащая его стопка раскрывается автоматически.
-- Удалена дублирующая favicon из `static`; используется единый клиентский ресурс.
+### Fixed
+
+- Background series continuation checks do not shift retrospective controls.
+
+- A single client favicon is used instead of the duplicate asset in `static`.
 
 ## [0.8.0] — 2026-11-23
 
-### Добавлено
+### Added
 
-- Презентация карточки или стопки в обсуждении: ведущий вручную запускает
-  показ из меню, все участники синхронно видят увеличенную карточку по центру.
-  Стопка раскрыта, комментарии родителя раскрыты автоматически. Комментарии
-  дочерних карточек можно открыть у себя только для чтения. У ведущих доступно
-  завершение показа с возвратом каждого участника к прежнему виду доски.
-- Серверная защита показываемой семьи от удаления, переноса и перегруппировки,
-  включая косвенные изменения. При обрыве последнего ведущего предусмотрено
-  15 секунд на переподключение; смена фазы и подтверждённая потеря полномочий
-  прекращают показ. Перезапуск не восстанавливает прежнюю презентацию.
-- Пульт ведущего в презентации: ручное переключение карточек без завершения
-  показа, поиск по тексту стопки, группировка по колонкам, локальная сортировка
-  и общие отметки уже показанных карточек. Таймер фазы виден всем;
-  обычные настройки доступны ведущим без выхода из показа.
-- Быстрые реакции с ограничением частоты и очередь поднятых рук, доступные
-  в том числе наблюдателям. Руки сохраняются при смене карточки; ведущий
-  может снять чужую руку. Всё временное состояние презентации хранится
-  только в памяти приложения и не восстанавливается после его перезапуска.
+- Synchronized presentation of a manually selected card or stack during
+  discussion, with an enlarged centered card capped at 75% of screen height.
+  Stacks and parent comments open automatically; child comments are individually
+  readable without new replies. Long content scrolls above a fixed comment form,
+  other users’ messages preserve the reading position, and a local button opens
+  new comments. Ending presentation returns users to their previous board view.
 
-### Изменено
+- The facilitator’s Presentation panel supports manual card switching, stack
+  text search, grouping by column, local sorting and shared shown-card markers,
+  with the end-presentation action above search. The phase timer remains
+  visible; the card list opens automatically on promotion to moderator.
+  Participants and role management are on the left; cards and normal settings
+  share a smoothly switching right-hand area without moving the presented card.
 
-- Заголовки боковых панелей выровнены; панель презентации и её кнопка
-  используют общую иконку проектора.
-- В презентации возвращено стандартное управление ролями участников;
-  кнопки панелей расположены как на обычной доске и подсвечивают открытый сайдбар.
-- Панель ведущего называется «Презентация»: завершение показа находится над
-  поиском карточек, повтор текста выбранной карточки убран.
-- Действие «Поднять руку» переименовано в «Попросить слово»; видимый отсчёт
-  паузы между реакциями убран, само ограничение частоты сохранено.
-- Переключатель эффектов реакций показывает своё состояние и действие.
-  Интенсивность анимации увеличена до 12 частиц на реакцию с общим пределом 60;
-  при уменьшении анимаций сохраняется статичный вариант.
-- Набор быстрых реакций расширен: нравится, не нравится, сердце, злость,
-  праздник, аплодисменты и размышление. Все варианты используют векторные иконки;
-  аплодисменты и размышление получили соответствующее смыслу оформление.
-- Высота карточки в презентации ограничена 75% экрана; длинная карточка,
-  её стопка и комментарии прокручиваются над закреплённой формой ввода.
-  Чужие сообщения не сдвигают чтение истории; к новым комментариям можно
-  перейти локальной кнопкой.
-- В презентации участники и очередь желающих выступить собраны слева;
-  карточки и настройки используют одну правую область с плавной сменой
-  панелей. При замене панелей показываемая карточка остаётся на месте.
-- Редактирование карточек запрещено во всей фазе обсуждения. Незавершённый
-  ввод может остаться в текущем редакторе только для чтения; он не продлевает
-  блокировку и не отправляется автоматически при возвращении прав.
-- Открытые вкладки прежнего клиента получают понятное предложение обновить
-  страницу перед подключением по новому протоколу; учётная запись сохраняется.
+- Quick reactions for all participants, including observers: like, dislike,
+  heart, anger, celebration, applause and thinking, using vector icons.
+  Rate-limited animations spread across the workspace above the comment form,
+  with 12 particles per reaction and a total cap of 60. The effects toggle shows
+  its state; reduced motion uses static reactions that do not cover input.
 
-### Исправлено
+- A “Request a turn” queue available to observers, retained when switching
+  cards; facilitators can lower another person’s hand. Presentation, reactions
+  and hands are runtime-only and do not resume after an application restart.
 
-- Иконка аплодисментов сделана заметнее; кнопки быстрых реакций увеличены,
-  а вылетающие реакции стали примерно на 30% крупнее.
-- Ширина показываемой карточки сохраняется после обновления страницы
-  при том же размере окна и открытых панелях.
-- На узкой карточке просмотр связанных задач со счётчиком доступен через меню
-  «⋯», освобождая место рядом с кнопкой стопки; на широкой карточке сохранена
-  отдельная кнопка задач. При нехватке места для длинных счётчиков кнопки
-  переносятся, сохраняя доступ ко всем действиям. Стрелка раскрытия стопки
-  видна и в узком, и в мобильном виде.
-- Отправка комментария в презентации больше не приглушает доступные элементы
-  пульта и управления; блокировка команд и индикация недоступных действий сохранены.
-- Боковые панели занимают всю доступную высоту до общей нижней границы;
-  реакции расположены под центральной рабочей областью. Нижняя подсказка
-  о перетаскивании убрана, освободив место для колонок во всех фазах.
-- Меню выбора фазы размещается в доступной области сайдбара и не прокручивает
-  его скачком при получении фокуса. Реакции проходят поверх формы комментария,
-  сохраняя возможность ввода и нажатия кнопок.
-- Реакции в презентации распределены по ширине рабочей области; заголовок
-  режима расположен над карточкой без повторяющейся подсказки и имени колонки.
-  Назначение модератором во время показа автоматически открывает список карточек.
-- Закрытое меню фаз больше не перехватывает Escape: клавиша закрывает
-  родительскую панель управления. У открытого меню Escape закрывает только
-  само меню и возвращает фокус его кнопке.
-- Подтверждение завершения ретро открывается из управления презентацией,
-  даже если до её запуска был открыт другой диалог подтверждения.
-- При уменьшении анимаций статичные реакции показываются в нижней панели
-  и не перекрывают форму комментария.
+- Server guards protect the presented family from deletion, moving and
+  regrouping, including indirect changes. The last facilitator has 15 seconds to
+  reconnect; phase changes or confirmed loss of authority end presentation.
+  Controls retain keyboard focus, Escape handling and destructive-action
+  confirmations.
+
+### Changed
+
+- Card editing is prohibited throughout discussion. Unfinished text may remain
+  read-only in the current editor without renewing a lease or sending
+  automatically when permissions return.
+
+- Narrow cards expose linked action items and their count in the “⋯” menu beside
+  the visible stack expansion control; wide cards retain a separate action item
+  button. Long counts can wrap controls without losing access. Side panels share
+  the available height, and columns have more room without the bottom
+  drag-and-drop hint.
+
+- Tabs using the previous client protocol receive a clear refresh prompt before
+  connecting, preserving the account.
+
+### Fixed
+
+- The phase menu fits the sidebar without jump-scrolling on focus. Escape closes
+  an open menu and returns focus to its button; when the menu is closed, Escape
+  closes the control panel.
 
 ## [0.7.0] — 2026-11-20
 
-### Добавлено
+### Added
 
-- Именованные серии негостевых ретроспектив: продолжение завершённой встречи,
-  наследование владельца и модераторов, история доступных досок.
-- Отдельный блок незавершённых задач всех предыдущих встреч серии
-  в окне «Задачи», без копирования обязательств и расширения доступа.
-- Поиск «Моих досок» по названию, фильтры по дате создания, фазе и серии
-  совместно с существующими фильтрами задач и пагинацией.
+- Named series for nonguest retrospectives: “Continue series” creates the next
+  meeting with the owner and moderators inherited and an optional new password,
+  like normal board creation. If a continuation exists, MyBoards hides creation
+  and the board links to the next permitted meeting. History uses a dated
+  timeline with the current meeting marked, the series name as the dialog title
+  and refresh below the list.
 
-### Изменено
+- Deleting an intermediate meeting preserves the live series chain and deletes
+  that board’s action items. A new branch is available only after the whole
+  previous live branch is deleted; continuation checks complete before the board
+  menu opens.
 
-- Слоганы на странице входа и личных страницах переведены на русский;
-  английские варианты сохранены. У «Моих досок» и «Моих задач» унифицированы
-  структура шапки и положение заголовка на десктопе и мобильных экранах.
-- Страница «Мои задачи» разделена на просроченные и остальные назначенные
-  обязательства с независимой пагинацией. Статусный фильтр и сортировка относятся
-  только к разделу «Задачи», по умолчанию показывающему незавершённые.
-  Просроченные всегда доступны отдельно и отмечены красной границей слева;
-  название ретро перенесено в общую строку, раскрытие унифицировано с доской.
-  Шапки колонок выделены заливкой темы; убраны повторный разделитель,
-  счётчики разделов и лишняя подсказка о фильтрах.
-  Фильтры одинаковой ширины, подписи выровнены слева по образцу «Моих досок».
-  Красный маркер просрочки также отображается в диалоге задач у текущих
-  и унаследованных задач, включая раскрытое содержимое.
-  Исправлена высота маркера у последней задачи текущего ретро.
-- Срок задачи выбирается общим календарём приложения, как и диапазон дат
-  в MyBoards. Для текущего тестирования временно разрешены прошедшие сроки;
-  проверка формата, прав и конфликтов изменений сохранена.
-- В окне задач незавершённые обязательства сгруппированы по исходным ретро.
-  Во всём окне раскрыта одна задача, включая текущие и прошлые встречи.
-  Раскрытые строки не повторяют статус, ответственного и срок;
-  связанная карточка показана отдельным подписанным блоком.
-  Кнопки создания и обновления стоят рядом с заголовками разделов; лишний
-  общий счётчик убран. Шапка таблицы и заголовки прошлых встреч оформлены
-  приглушённой заливкой со скруглениями; заголовки встреч имеют отступ от рамки
-  и показывают только название.
-- В русской локализации Action Items называются «Задачи»: навигация, формы,
-  фильтры, уведомления и отчёты используют единый термин; английская версия
-  сохраняет Action item / Action items. Контракты и сущности не изменены.
-- На мобильной доске задачи и серия собраны в контекстном меню, а экспорт
-  доступен отдельной кнопкой со своими настройками;
-  сортировка и управление ведущих остаются явно доступными. Десктопная панель
-  сохраняет прежнюю компоновку.
-- Действие создания следующей встречи называется «Продолжить серию».
-  При существующем продолжении MyBoards скрывает этот пункт, а на доске
-  доступен переход к следующей разрешённой встрече серии.
-- В продолжении серии пароль необязателен, как при обычном создании доски:
-  пустое поле создаёт доску без пароля, заполненное задаёт новый пароль.
-- Одна кнопка обновления рядом с «Новая доска» обновляет список MyBoards
-  и сведения о свободных местах, сохраняя выбранные страницы.
-- Доски владельца и участника объединены в один список с общей пагинацией
-  по 12 досок с переходом на любую страницу. На карточке видна текущая роль
-  пользователя; добавлен фильтр по ролям владельца, модератора, участника
-  и наблюдателя. Сортировка по дате создания доступна в обоих направлениях.
-- MyBoards показывает компактную строку свободных слотов и общие условия поиска.
-  Состояние и фаза объединены в один фильтр; дополнительные условия раскрываются
-  над списком, выбранные фильтры можно снять по отдельности. На мобильных экранах
-  фильтры доступны по кнопке. Кнопка задач со счётчиком сохранена на карточках.
-- В карточках MyBoards роль отмечена иконкой; метаданные занимают одинаковые
-  места: зарегистрированные участники, карточки, короткая дата по UTC и задачи.
-  Для доски без собственных задач место счётчика сохраняется без пустой кнопки.
-- Названия фильтров MyBoards перенесены внутрь кнопок вместе с иконками;
-  поиск по названию использует placeholder с сохранением доступного имени поля.
-  Названия выделены жирным, выбранные значения — обычным текстом. Фильтры
-  «Роль» и «Фаза» начинаются с «Любая»; фаза выбирается из полного списка
-  без отдельного пункта «Открытые».
-- Диапазон дат создания досок выбирается одним календарём в стиле приложения,
-  с поддержкой клавиатуры, светлой и тёмной тем и русской/английской локализации.
-  Календарь ограничен 2000–2199 годами; даты фильтра по-прежнему считаются по UTC.
-  Всплывающий календарь не сдвигает список досок и подстраивается под экран.
-  Подсказка расположена под календарём; «Сбросить», «Отмена» и «Применить»
-  собраны в один ряд без отдельной кнопки очистки конца диапазона.
-- История серии оформлена вертикальной линией с датами, состояниями встреч
-  и отметкой текущей ретроспективы. Название серии вынесено в заголовок окна,
-  обновление данных — в нижнюю часть списка.
-- Удаление промежуточной встречи сохраняет живое продолжение серии.
-  Задачи удалённой доски удаляются вместе с ней; новая ветка возможна
-  только после удаления всей прежней живой ветви.
+- The action item dialog groups unfinished commitments from all earlier
+  accessible meetings by their source board, without copying items or granting
+  access. Current and inherited tasks share one smooth accordion with only one
+  expanded item and unsaved-input protection. Status, assignee and due date stay
+  in the row; source-card text appears in a labeled block. Section actions,
+  theme-filled table headings and inset source-meeting headings provide a
+  consistent layout.
 
-### Исправлено
+- MyBoards search by name and filters by role, phase, series and creation-date
+  range, alongside existing action item filters. Filter names and icons appear
+  inside the controls with accessible field names; Role and Phase default to
+  Any, and phases have no separate Open option. Additional filters expand above
+  the list, selected criteria can be cleared individually and mobile filters
+  open with a button.
 
-- Поле поиска MyBoards выровнено по высоте с кнопками фильтров, включая
-  мобильную вёрстку.
-- Линия истории серии проходит через центры маркеров; маркеры выровнены
-  по датам встреч.
-- Контекстное меню доски в MyBoards открывается после проверки продолжения
-  серии, без изменения высоты из-за промежуточной надписи загрузки.
-- Унаследованная задача снова раскрывается после переключения на другую
-  строку; повторные переключения в обе стороны сохраняют анимацию.
-- Переключение между текущими и унаследованными задачами плавно закрывает
-  прежнюю перед открытием новой, с сохранением защиты несохранённого ввода.
-- Текст связанной карточки выровнен с её заголовком; убран лишний нижний отступ
-  текущих задач: по обе стороны разделителя задан одинаковый промежуток 16 px.
-  Добавлен промежуток между заголовком календаря и выбором даты.
-- Унаследованные задачи раскрываются одним уровнем без повторного заголовка
-  и лишних разделителей; индикатор и плавное сворачивание согласованы со списком.
-- Меню экспорта в «Моих досках» восстанавливает работу после обновления списка
-  и возврата на вкладку. PDF и Markdown снова доступны без перезагрузки страницы;
-  устаревшие запросы отменяются, проверки сессии и прав сохраняются.
+- A shared themed calendar for action item due dates and a single popover
+  calendar for board creation-date ranges, with keyboard navigation, both
+  themes, Russian/English localization and years 2000–2199. The range uses UTC,
+  does not shift the board list and provides Reset, Cancel and Apply actions
+  with an instruction below the calendar.
+
+### Changed
+
+- My action items separates overdue tasks, always available with their own
+  pagination, from the Tasks section, which defaults to unfinished items and has
+  its own status filter, sorting and pagination. Rows show the retrospective
+  name and expand like the board dialog; overdue dates and the full-height red
+  left marker remain visible in rows and expanded details. Filters use matching
+  widths and left-aligned labels.
+
+- Owner and participant boards share one MyBoards list with 12 items per page,
+  navigation to any page and creation-date sorting in both directions. Cards
+  show the current role and consistently positioned participant count, card
+  count, short UTC date and action item counter; counter space is retained when
+  no tasks exist. Search and filter controls share a height; a compact capacity
+  row and one refresh button preserve selected pages.
+
+- Mobile boards group action items and series actions in the context menu while
+  keeping export, sorting and facilitator controls directly accessible. The
+  desktop toolbar keeps its existing arrangement.
+
+- Russian Action Items terminology is unified as “Задачи” across navigation,
+  forms, filters, notifications and reports; English retains Action item /
+  Action items. Login and personal-page slogans are localized, and MyBoards and
+  My action items share header structure and title positioning on desktop and
+  mobile.
+
+### Fixed
+
+- MyBoards export menus remain available after idle time, refreshing the list
+  and returning to the tab, without a page reload. Stale requests are canceled
+  while session and permission checks remain enforced.
 
 ## [0.6.0] — 2026-11-18
 
-### Добавлено
+### Added
 
-- Ручное удаление Action Items ведущими с подтверждением и автоматическая
-  очистка решений после семи непрерывных дней в статусе «Отменено».
-- Action Items на негостевых досках: создание из карточки или вручную,
-  ответственный, календарный срок и статусы. Решения сохраняются после завершения
-  встречи и после удаления исходной карточки; исходные идеи не преобразуются.
-- Маркеры связанных решений на карточках, список и редактор поверх доски.
-- Страница «Мои action items», маркеры и фильтры любых/незавершённых решений
-  на странице «Мои доски».
-- Отдельный раздел Action Items в полных PDF и Markdown-отчётах.
-- Диалог решений из MyBoards без подключения к доске: просмотр, редактирование
-  ведущими и смена статуса по действующим правам; создание остаётся на доске.
-- Фильтры и сортировка «Моих action items»: просроченные, незавершённые,
-  дата ретроспективы и срок выполнения. При просмотре доступен текст источника.
+- Action Items on nonguest boards: creation manually or from a card, assignees,
+  calendar due dates and statuses. They survive meeting completion and removal
+  of the source card without converting the original idea. New calendar dates
+  are today in UTC or later, and unchanged overdue dates can remain when other
+  fields are edited.
 
-### Изменено
+- Board action item list and editor with aligned status, assignee and due-date
+  columns, shared Dropdown controls and a smooth, collapsible accordion that
+  retains expansion during status updates. Cards show a linked-item marker
+  beside the menu, and source text is available in task details. Unfinished
+  overdue dates use bold accent text and remain on one line.
 
-- На странице «Мои доски» в каждой группе отображается по восемь досок;
-  количество страниц и переходы учитывают новый размер страницы.
-- При объединении карточек уникальные голоса всей итоговой группы переносятся
-  на родительскую карточку, а дубликаты освобождают личный лимит. Голоса детей
-  очищаются; при разъединении голоса остаются у прежнего родителя.
-- Владелец и модераторы могут переносить, объединять и разъединять карточки
-  во всех фазах. Обычный участник управляет только своими исходными карточками
-  в сборе идей; автор родительской карточки может перемещать всю стопку.
-- Счётчики решений показывают «готово / всего» без отменённых решений;
-  фильтр незавершённых сохраняется.
-- Новый срок решения можно назначить на сегодня по UTC или будущую дату.
-  Прежний просроченный срок можно оставить при правке других полей.
-- Единый факт участия для списка досок и экспорта: новым обычным участникам
-  достаточно присутствовать в сборе идей, голосовании или обсуждении; посещение
-  только подготовки или закрытой доски не учитывается. Ведущие получают
-  подтверждение по назначению; оно сохраняется после понижения роли.
-- Явные роли и подтверждённое участие объединены в одной связи пользователя
-  с доской. История участия не предоставляет доступ к защищённой доске;
-  ранее зафиксированные допуски сохраняются при обновлении.
-- Удаление доски с Action Items требует явного подтверждения их количества.
-  Изменение доски после показа диалога требует нового подтверждения.
-- Markdown-отчёт теперь состоит из разделов по колонкам, как PDF: карточки,
-  дочерние карточки и выделенные комментарии сохраняют порядок и полный текст.
-  Обычная пунктуация не заменяется HTML-сущностями; длинные абзацы переносятся
-  по словам, чтобы отчёт было удобно читать и без Markdown-просмотрщика.
+- My action items page with status/overdue filters and sorting by retrospective
+  date or due date. MyBoards cards have a compact done/total counter excluding
+  canceled items and filters for any or unfinished action items. The dialog
+  opens without joining the board and supports viewing, facilitator editing and
+  permitted status changes; creation remains on the board. Access-denied items
+  cannot reappear from a delayed response, and Dropdown forms preserve Escape
+  handling and focus return.
 
-### Исправлено
+- Facilitators can delete action items after confirmation; canceled items are
+  automatically cleaned after seven continuous days in that status. Board
+  deletion requires explicit confirmation of task counts, renewed if board data
+  changes. Complete PDF and Markdown reports include an Action Items section.
 
-- В карточках на странице «Мои доски» задана одинаковая высота подвала
-  и блока метаданных, выровнены отступы над и под строкой автора;
-  счётчик решений не сдвигает дату, количество карточек и кнопки.
-- Обновление статуса решения сохраняет раскрытый список и элементы управления
-  без мерцания, в том числе на странице «Мои action items».
-- Выровнены поля и действия решений; выбор фильтра, ответственного и статуса
-  использует общий Dropdown вместо нативного select.
-- Пункты «Мои доски» и «Мои action items» расположены рядом. В карточке доски
-  решения обозначаются компактной иконкой со счётчиком готовых/всего.
-- Задержанный ответ списка не возвращает решения, уже убранные после отказа
-  в доступе. Escape и возврат фокуса корректно работают в формах с Dropdown.
-- Повторный клик сворачивает раскрытое решение; раскрытие и сворачивание
-  анимируются без мерцания. Маркер решений на карточке перенесён к её меню.
-- Просроченный срок незавершённого решения выделяется акцентным цветом и жирным
-  начертанием в строке списка и раскрытых деталях. Дата сохраняется одной строкой,
-  действия и ссылка на исходную карточку выровнены; повтор ссылки на личный список
-  в фильтрах MyBoards убран.
-- Статусы, ответственные и сроки в списке решений выровнены по общим колонкам,
-  независимо от длины имени и наличия даты.
+### Changed
+
+- MyBoards shows eight boards per group with matching pagination, consistent
+  card footer and metadata heights and aligned author-row spacing; task counters
+  do not shift existing fields. MyBoards and My action items navigation entries
+  sit together.
+
+- Grouping consolidates unique votes from the whole resulting stack on its
+  parent, clears child votes and refunds duplicates to personal vote budgets.
+  Ungrouping leaves votes on the former parent. Owners and moderators can move,
+  group and ungroup in every phase; participants can manage only their own
+  source card during idea collection, including moving a stack they parent.
+
+- A shared user-board relation combines roles, admission and participation for
+  board lists and export. Regular participants qualify through presence in idea
+  collection, voting or discussion, not preparation or completion alone;
+  facilitator appointment also qualifies and survives demotion. Existing
+  admissions are retained, while participation does not independently grant
+  access to protected boards.
+
+- Markdown reports use column sections like PDF, preserving card/child/comment
+  order and complete text. Ordinary punctuation stays readable without HTML
+  entities, and long paragraphs wrap at word boundaries for reading without
+  rendering.
 
 ## [0.5.1] — 2026-11-17
 
-### Добавлено
+### Added
 
-- Полный экспорт завершённого ретро в PDF и Markdown через общее меню
-  на доске и в карточке ретроспективы на странице «Мои доски».
-  Отчёт сохраняет колонки, группы карточек, комментарии и количества голосов;
-  подписи авторов можно отключить.
-- Серверный учёт участия для экспорта: разрешённый вход до завершения встречи
-  либо назначение владельцем или модератором. Актуальный доступ проверяется
-  повторно перед передачей файла.
-- Генерация отчётов без серверного хранения и внешних сервисов, с ограничением
-  ресурсов и возможностью отмены скачивания.
+- Complete export of a finished retrospective to PDF and Markdown through a shared
+  menu on the board and on retrospective cards in MyBoards.
+  Reports preserve columns, card groups, comments and vote counts;
+  author labels can be disabled.
+- Server-side participation tracking for export: a permitted admission before meeting
+  completion or appointment as owner or moderator. Current access is checked
+  again before delivering the file.
+- Reports are generated without server storage or external services, with resource
+  limits and the ability to cancel a download.
 
 ## [0.5.0] — 2026-11-17
 
-### Добавлено
+### Added
 
-- Одно подключение пользователя к конкретной доске: повторный вход заменяет
-  прежнее подключение и возвращает старую вкладку на «Мои доски». Другие доски
-  и входы с других устройств сохраняются.
-- Настраиваемые ограничения `MAX_CONCURRENT_BOARDS` и `MAX_USERS_PER_BOARD`:
-  по умолчанию 30 активных досок и 50 подключений на доску. Создание и хранение
-  досок места не расходуют; краткий резерв на переподключение учитывается.
-- Сводка свободных мест на «Моих досках» и в форме создания: ручное обновление,
-  отметка устаревших данных и понятные сообщения при заполнении.
-- Общая проверка данных API и форм, понятные коды ошибок и идентификатор
-  для диагностики. Служебные поля не попадают в публичные данные доски.
+- One user connection per board: joining again replaces the previous connection
+  and returns the old tab to MyBoards. Other boards and sessions on other
+  devices are preserved. The old tab’s notice names the board, clears after
+  refresh and does not let a passive tab reclaim it after a user switch.
 
-### Изменено
+- Configurable `MAX_CONCURRENT_BOARDS` and `MAX_USERS_PER_BOARD` limits: 30
+  active boards and 50 connections per board by default. Creating and storing
+  boards do not consume capacity; a short reconnect reservation counts toward
+  it. Connection reservations and deferred timers are cleared on application
+  shutdown.
 
-- После ухода последних участников и окончания резерва переподключения таймер
-  останавливается без смены фазы. Подтверждённый явный уход освобождает место сразу;
-  при обрыве связи резерв сохраняется на 8 секунд.
-- Состояние доски переиспользуется при синхронизации, сокращая повторные запросы
-  к базе. Права доступа, присутствие и блокировки редактирования проверяются
-  отдельно для каждого участника.
-- Наличие и версия аватара хранятся в PostgreSQL: обычная синхронизация доски
-  не проверяет файлы аватаров. Загрузка аватара обновляет отображение у участников.
-- Новые пароли досок ограничены 72 байтами UTF-8 и сохраняют значимые пробелы.
-  Доступ к существующим доскам с прежними, в том числе длинными, паролями сохранён.
-- README объединяет описание продукта, основные возможности и ссылки
-  на руководства. Добавлены инструкции по эксплуатации, разработке и подбору
-  оборудования; примеры конфигурации обезличены.
+- Capacity overview in MyBoards and the creation form: manual refresh,
+  stale-data indication and clear messages when capacity is full.
 
-### Исправлено
+- Shared API and form validation, clear error codes and a diagnostic identifier.
+  Internal fields are excluded from public board data. Fractional timer and
+  vote-limit values are rejected, only explicit zero enables unlimited voting,
+  and card creation/editing share a text limit without discarding permitted
+  unsaved input.
 
-- Восстановление соединения и ограничение частоты запросов больше не вызывают
-  бесконечные повторные синхронизации. Сохраняются открытый редактор, блокировка
-  редактирования и черновики; при необходимости доступен ручной повтор.
-- Запоздавшие ответы не запускают лишнюю полную синхронизацию уже обновлённой
-  доски; пропущенные изменения по-прежнему восстанавливаются.
-- Уведомление о вытеснении показывает название известной доски и исчезает
-  после обновления страницы. При смене пользователя пассивная вкладка
-  не перехватывает доску автоматически у нового входа.
-- Отзыв сессии и logout корректно запрещают запросы, уже ожидающие обработки.
-  При завершении приложения очищаются отложенные таймеры и резервы подключений.
-- UUID в разном регистре не создают отдельные подключения, черновики
-  или блокировки одной карточки.
-- Исправлен подсчёт голосов, комментариев и дочерних карточек при совместном
-  получении данных; независимые связи больше не умножают результаты.
-- Неверные значения, неполные команды и слишком большие запросы получают
-  согласованные ошибки. Только явный ноль задаёт голосование без лимита;
-  дробные значения таймера и лимита голосов отклоняются.
-- Создание и редактирование карточек используют один предел текста;
-  отклонённое действие сохраняет несохранённый ввод и допустимую правку.
+### Changed
+
+- When the last participants leave and reconnect reservations expire, the timer
+  stops without changing phase. A confirmed explicit departure frees capacity
+  immediately; a connection loss retains the reservation for 8 seconds.
+
+- Board state is reused during synchronization to reduce repeated database
+  queries. Access permissions, presence and edit locks are checked separately
+  for each participant.
+
+- Avatar presence and version are stored in PostgreSQL: normal board
+  synchronization does not inspect avatar files. Uploading an avatar updates it
+  for participants.
+
+- New board passwords are limited to 72 UTF-8 bytes and preserve meaningful
+  whitespace. Access to existing boards with previous passwords, including long
+  ones, is preserved.
+
+- README combines the product description, main features and guide links. Added
+  operation, development and hardware-selection instructions; configuration
+  examples use neutral placeholders.
+
+### Fixed
+
+- Reconnection and rate limiting no longer cause endless resynchronization
+  attempts. The open editor, edit lock and drafts are preserved; manual retry is
+  available when needed.
+
+- Delayed responses do not trigger an unnecessary full synchronization of an
+  already updated board; missed changes are still recovered.
+
+- Session revocation and logout reject requests already waiting for processing.
+
+- UUIDs with different letter case do not create separate connections, drafts or
+  locks for the same card.
+
+- Fixed vote, comment and child-card counts when fetching related data together;
+  independent relations no longer multiply the results.
 
 ## [0.4.0] — 2026-11-14
 
-### Добавлено
+### Added
 
-- Поток доски с атомарными пакетами изменений, ревизиями подписки и фоновой
-  сверкой состояния для восстановления пропущенных событий.
-- История подтверждённых HTTP/WS-команд с ограниченным сроком хранения,
-  неизменяемыми идентификаторами и проверкой текущего доступа при повторе.
-- Явное время последней активности доски для учёта успешных изменений при
-  автоматическом закрытии; срок гостевой доски остаётся абсолютным.
-- Серверный учёт сессий и отзыв выбранной сессии с сохранением других устройств;
-  переход действующих JWT сохраняет их identity и исходный срок.
-- Одноразовые OAuth-попытки с привязкой к браузеру и разрешённому адресу возврата.
-- Общая политика Origin, доверенных proxy и ограниченные бюджеты HTTP/WS.
+- Board stream with atomic change batches, subscription revisions and background
+  state reconciliation to recover missed events. Admission and recovery use a
+  consistent snapshot/stream boundary; quiet synchronization preserves an
+  allowed edit, its editId and unsaved text.
 
-### Изменено
+- History of acknowledged HTTP/WS commands with bounded retention, immutable
+  identifiers and current-access validation on replay.
 
-- Голосование задаёт желаемое состояние голоса, поэтому повтор команды
-  больше не переключает его обратно.
-- TypeScript обновлён с 5.9.3 до 6.0.3; ts-jest — до 29.4.15,
-  typescript-eslint — до 8.72.2 с поддержкой TypeScript 6.
-- В конфигурации компилятора явно закреплены прежняя строгость и глобальные
-  типы Node, Multer и Jest; серверная сборка сохраняет выход `dist/main.js`, а тесты
-  используют отдельный `tsconfig.spec.json`.
-- Типизированы SQL-результаты, HTTP/WS-контракты и тестовые фикстуры;
-  устранён накопленный lint-долг без ослабления правил проверки.
-- Авторизация клиента отслеживает замену сессии, включая вход того же пользователя;
-  поздние ответы и logout прежней сессии не применяются к новой.
-- Production требует HTTPS reverse proxy; публичные origins и доверенные proxy
-  задаются через ENV до перехода на файловую конфигурацию.
-- Compose-пример сохраняет загруженные аватары в отдельном каталоге
-  на сервере, вне репозитория.
+- Explicit board last-activity timestamps to account for successful changes
+  during automatic closing; guest board expiry remains absolute.
 
-### Исправлено
+- Server-side session tracking and revocation of a selected session while
+  preserving other devices; existing JWT migration preserves their identity and
+  original expiry.
 
-- Снимок и поток изменений согласованы при входе и восстановлении доски;
-  тихая ресинхронизация сохраняет допустимую правку, её editId и несохранённый текст.
-- При переходе между досками и logout очищаются прежние комнаты, leases и
-  присутствие, сохраняя независимые подключения других вкладок.
-- Поздний успешный ответ больше не стирает текст карточки или комментария,
-  изменённый пользователем после отправки.
-- Первый конкурентный вход внешней identity использует атомарный upsert;
-  существующие коллизии останавливают миграцию без автоматического слияния данных.
-- Загрузка аватара проверяет доступ до multipart, ограничивает размер и декодирование,
-  атомарно заменяет PNG и использует версию содержимого для обновления кеша.
+- One-time OAuth attempts bound to the browser and an allowed return address.
+
+- Shared Origin and trusted-proxy policy and bounded HTTP/WS budgets.
+
+### Changed
+
+- Voting specifies the desired vote state, so replaying a command no longer
+  toggles it back.
+
+- Updated TypeScript from 5.9.3 to 6.0.3, ts-jest to 29.4.15, and
+  typescript-eslint to 8.72.2 with TypeScript 6 support.
+
+- Compiler configuration explicitly retains previous strictness and global Node,
+  Multer and Jest types; the server build still outputs `dist/main.js`, and
+  tests use a separate `tsconfig.spec.json`.
+
+- Typed SQL results, HTTP/WS contracts and test fixtures; resolved accumulated
+  lint issues without weakening validation rules.
+
+- Client authentication tracks session replacement, including a new login by the
+  same user; late responses and logout from the previous session do not affect
+  the new one.
+
+- Production requires an HTTPS reverse proxy; public origins and trusted proxies
+  use ENV settings until the move to file configuration.
+
+- The Compose example stores uploaded avatars in a separate directory on the
+  server, outside the repository.
+
+### Fixed
+
+- Switching boards and logging out clears previous rooms, leases and presence
+  while preserving independent connections from other tabs.
+
+- A late successful response no longer erases card or comment text changed by
+  the user after sending.
+
+- The first concurrent login for an external identity uses an atomic upsert;
+  existing collisions stop migration without automatically merging data.
+
+- Avatar upload checks access before multipart processing, bounds size and
+  decoding, atomically replaces the PNG and uses a content version to refresh
+  the cache.
 
 ## [0.3.0] — 2026-11-13
 
-### Добавлено
+### Added
 
-- Журнал `schema_migrations` с SHA-256 SQL-файлов, общей advisory-блокировкой
-  прогона и атомарной записью SQL вместе с его версией.
-- Явные команды `migrate:preflight` и `migrate:baseline` для проверенного перехода
-  текущей схемы `001–004` без повторного выполнения исторических изменений.
-- Health API: `/api/health/live` и проверяющий PostgreSQL `/api/health/ready`
-  с минимальными ответами 200/503 без деталей подключения.
+- A `schema_migrations` journal with SHA-256 hashes of SQL files, a shared
+  advisory run lock and atomic recording of SQL together with its version.
+  Startup runs only new migrations; a missing or modified applied file,
+  incompatible history or transaction-control commands within SQL stop the run
+  before any new changes.
 
-### Изменено
+- Explicit `migrate:preflight` and `migrate:baseline` commands for a verified
+  transition of the current `001–004` schema without rerunning historical
+  changes.
 
-- При запуске выполняются только новые миграции; отсутствие или изменение
-  применённого файла, несовместимая история и команды управления транзакцией
-  внутри SQL останавливают прогон до новых изменений.
-- Для завершения production-контейнера отведено 20 секунд: единый семисекундный
-  дренаж PostgreSQL дополняется завершением HTTP-соединений.
-- Интерфейс оформлен в утверждённом направлении «Контур»: тёплая бежевая палитра
-  в светлой и тёмной темах, строгие формы карточек и элементов управления,
-  компактные шапка, отступы и нижняя панель карточки.
-- Сохранены аватары и маленькие зелёные/серые индикаторы присутствия;
-  усилен лёгкий цветовой фон колонок при сохранении выбранных цветов.
-- Существующее управление ретро разделено на блоки «Ход встречи» и
-  «Голосование» с русскими и английскими заголовками.
-- Внешняя загрузка Google Fonts заменена системным sans-serif стеком.
-- Фокус полей ввода стал компактнее: outline 2 px с отступом 1 px.
-- Блок авторства карточки оформлен без верхней границы, с лёгким скруглением 4 px;
-  заливка использует цвета темы и согласована с подсветкой кнопок, аватар и меню получили
-  внутренние отступы.
-- Уменьшение лимита голосов сохраняет уже отданные голоса; новые голоса
-  разрешены только после освобождения бюджета текущего лимита.
-- Добавлены ограничения целостности авторства, родительства карточек и
-  длительности таймера. Миграция останавливается на некорректных данных
-  без автоматического исправления или удаления содержимого.
+- Health API: `/api/health/live` and PostgreSQL-checking `/api/health/ready`,
+  with minimal 200/503 responses and no connection details.
 
-### Исправлено
+- Added integrity constraints for authorship, card parentage and timer duration.
+  Migration stops on invalid data without automatically repairing or deleting
+  content.
 
-- Устаревший `baseUrl` заменён явным `paths` для импортов `src/*`, чтобы
-  конфигурация не вызывала предупреждение новых версий TypeScript в IDE.
-- Ошибки idle-соединений PostgreSQL обрабатываются владельцем пула;
-  ожидание соединения, SQL и сетевого ответа ограничено. Клиент после read timeout
-  исключается из дальнейшего использования, а восстановление БД доступно
-  в том же процессе приложения.
-- При shutdown пул завершается один раз; удерживаемые клиенты освобождаются
-  по общему deadline, поздний release принудительно закрытого клиента безопасен.
-- Закрытие модального окна внутренней кнопкой больше не обращается к уже
-  обнулённой ссылке на диалог при всплытии click. Закрытие по Escape и фону,
-  подтверждение/отмена действий и возврат фокуса сохранены.
-- Элементы шапки помещаются на экране шириной 320 px без прежнего выхода
-  за правую границу.
-- Голосование за карточку больше не переключает доступность и прозрачность
-  кнопок управления ретро. Действия управления, выбранные во время ожидания
-  лайка, выполняются последовательно после него; повторные клики защищены.
-- Убраны лишние нижние отступы в раскрытых комментариях без формы ввода,
-  включая вложенные карточки; запрет новых комментариев к ним сохранён.
-- Создание доски, её колонок и владельца объединено в одну транзакцию:
-  SQL-ошибка не оставляет частично созданную доску.
-- Удаление родителя с освобождением детей, перенос и объединение стопок
-  выполняются атомарно; итоговые данные и события соответствуют зафиксированной
-  операции. Ошибка записи не оставляет частично изменённую стопку.
-- Конкурентное голосование проверяет актуальный лимит после получения
-  блокировки доски; параллельные запросы не обходят бюджет добавления голосов.
-- Права, фаза и авторство проверяются в транзакции записи; WS-команды,
-  ручное закрытие/открытие/удаление, смена роли при входе по паролю,
-  таймер и фоновая очистка используют согласованный порядок операций.
-- Понижение модератора до участника сохраняет допустимую правку своей карточки
-  с прежним идентификатором и оставшимся сроком lease; чужая правка отменяется.
-- События мутации публикуются после commit; при сохранении карточки новый текст
-  отправляется перед снятием отметки редактирования.
+### Changed
+
+- Production containers have 20 seconds to shut down: a shared seven-second
+  PostgreSQL drain is complemented by HTTP connection shutdown. Shutdown ends
+  the pool once; held clients are released by a shared deadline, and late
+  release of a forcibly closed client is safe.
+
+- The interface follows the approved “Contour” direction: a warm beige palette
+  in light and dark themes, crisp card and control shapes, and a compact header,
+  spacing and card footer. The header fits 320 px screens, and expanded comments
+  without an input, including grouped children, have compact bottom spacing.
+
+- Avatars and small green/gray presence indicators are preserved; column
+  background tints are stronger while retaining selected colors.
+
+- Existing retrospective controls are split into “Meeting flow” and “Voting”
+  sections with Russian and English headings.
+
+- External Google Fonts loading is replaced by a system sans-serif stack.
+
+- Input focus styling is more compact: a 2 px outline with a 1 px offset.
+
+- Card attribution has no top border and a slight 4 px radius; its fill uses
+  theme colors and matches button highlights, and avatars and menus have
+  internal padding.
+
+- Reducing the vote limit preserves votes already cast; new votes are allowed
+  only after freeing capacity under the current limit.
+
+### Fixed
+
+- Replaced deprecated `baseUrl` with explicit `paths` for `src/*` imports so
+  configuration does not trigger warnings in newer TypeScript versions in the
+  IDE.
+
+- Idle PostgreSQL connection errors are handled by the pool owner; connection
+  acquisition, SQL and network response waits are bounded. A client is discarded
+  after a read timeout, and database recovery is possible in the same
+  application process.
+
+- Closing a modal with its internal button no longer accesses an already cleared
+  dialog reference during click bubbling. Escape and backdrop closing, action
+  confirmation/cancellation and focus return are preserved.
+
+- Voting for a card no longer changes the availability or opacity of
+  retrospective control buttons. Management actions chosen while a like is
+  pending run sequentially afterward; repeated clicks are protected.
+
+- Board, column and owner creation share one transaction: an SQL error does not
+  leave a partially created board.
+
+- Parent deletion with child release, stack moves and grouping are atomic;
+  resulting data and events match the committed operation. A write error does
+  not leave a partially modified stack.
+
+- Concurrent voting checks the current limit after acquiring the board lock;
+  parallel requests cannot bypass the new-vote budget.
+
+- Permissions, phase and authorship are checked in the write transaction; WS
+  commands, manual closing/reopening/deletion, role changes on password
+  admission, the timer and background cleanup use a consistent operation order.
+
+- Demoting a moderator to participant preserves a permitted edit of their own
+  card with the same identifier and remaining lease time; an edit to another
+  person's card is canceled.
+
+- Mutation events are published after commit; saving a card sends the new text
+  before clearing its editing indicator.
 
 ## [0.2.0]
 
-Снимок всех существующих возможностей по последнему коммиту GitHub на момент
-создания журнала: [`d7e9040`](https://github.com/flanteq/ohmyretro/commit/d7e9040c6570663653f08cd6cb279b3854da2bcc)
-от 12 ноября 2026 года. Перечень описывает состояние проекта, а не только diff
-этого коммита.
+Snapshot of all existing capabilities at the latest GitHub commit when this changelog
+was created: [`d7e9040`](https://github.com/flanteq/ohmyretro/commit/d7e9040c6570663653f08cd6cb279b3854da2bcc),
+from November 12, 2026. This list describes the state of the project, rather than
+only that commit's diff.
 
-### Доступ и профиль
+### Access and profile
 
-- Вход гостем по имени, через LDAP, Google и GitHub при настройке соответствующего
-  провайдера; выход из текущей сессии.
-- Профиль с отображением имени, типа учётной записи и аватара.
-- Загрузка, масштабирование, кадрирование и удаление аватара для постоянных
-  учётных записей; fallback с инициалами при отсутствии изображения.
-- Русский и английский интерфейс, переключение языка; светлая и тёмная темы
-  с сохранением выбора в браузере.
+- Sign in as a named guest, through LDAP, Google or GitHub when the respective
+  provider is configured; sign out of the current session.
+- Profile showing name, account type and avatar.
+- Avatar upload, scaling, cropping and deletion for registered
+  accounts; initials as a fallback when no image is available.
+- Russian and English interfaces with language switching; light and dark themes
+  with the choice saved in the browser.
 
-### Доски и проведение ретро
+### Boards and running retrospectives
 
-- Создание досок с названием, 2–5 настраиваемыми колонками и семью цветовыми
-  пресетами; открытый доступ по ссылке или защита паролем.
-- Шаблоны Scrum, Start/Stop/Continue, Mad/Sad/Glad, 4L, «Парусник» и Lean Coffee
-  с возможностью изменить названия и выбранные колонки перед созданием.
-- Гостевые доски со сроком жизни семь дней и фоновой очисткой;
-  доски постоянных пользователей без гостевого срока.
-- «Мои доски»: отдельные списки созданных досок и досок с участием пользователя,
-  пагинация, отображение состояния и типа доступа.
-- Роли владельца, модератора, участника и readonly; управление ролями с учётом
-  полномочий, серверные проверки действий по роли, авторству и фазе.
-- Фазы «Подготовка», «Сбор идей», «Голосование», «Обсуждение», «Завершено»;
-  ручное управление переходами, закрытие и повторное открытие владельцем.
-- Серверный таймер с запуском, остановкой и автоматическим переходом по фазам
-  brainstorm → voting → discussion → closed. Дедлайны сохраняются в БД и
-  обрабатываются после перезапуска; таймер следующей фазы не запускается автоматически.
-- Вопросы-ледоколы и их обновление ведущим только в подготовке.
-- Фоновое закрытие неактивных досок; удаление доски владельцем с подтверждением.
+- Board creation with a name, 2–5 configurable columns and seven color
+  presets; open link access or password protection.
+- Scrum, Start/Stop/Continue, Mad/Sad/Glad, 4L, Sailboat and Lean Coffee templates,
+  with the option to change names and selected columns before creation.
+- Guest boards with a seven-day lifetime and background cleanup;
+  registered users' boards have no guest expiry.
+- MyBoards: separate lists of created boards and boards the user participated in,
+  pagination, state and access-type indicators.
+- Owner, moderator, participant and readonly roles; role management according to
+  authority, with server-side action checks for role, authorship and phase.
+- Preparation, Idea collection, Voting, Discussion and Completed phases;
+  manual transitions, closing and reopening by the owner.
+- Server timer with start, stop and automatic phase transitions through
+  brainstorm → voting → discussion → closed. Deadlines are stored in the database
+  and processed after a restart; the next phase's timer does not start automatically.
+- Icebreaker questions and facilitator refresh, only during preparation.
+- Background closing of inactive boards; owner board deletion with confirmation.
 
-### Карточки, группы и обсуждение
+### Cards, groups and discussion
 
-- Создание, редактирование и удаление карточек по правилам текущей фазы и роли;
-  многострочный текст, отображение автора, раскрытие длинных карточек.
-- Редактирование с серверными leases, отображением занятой карточки другим
-  участникам, сохранением/отменой и клавиатурными сочетаниями.
-- Перемещение между колонками, группировка и разгруппировка drag-and-drop
-  и через меню; различимые подсказки перемещения и объединения.
-- Стопки с родительской и дочерними карточками, независимое раскрытие групп,
-  карточек и комментариев; анимации изменения высоты и положения.
-- Комментарии с автором и удалением по правам; новые комментарии к
-  сгруппированным дочерним карточкам запрещены.
-- Добавление и снятие голосов в фазе голосования, настраиваемый ведущим лимит,
-  счётчики и остаток голосов в интерфейсе.
-- Сортировка карточек по времени, голосам и комментариям с сохранением выбора.
-- Черновики карточек и комментариев в браузере с разделением по пользователю
-  и доске/объекту; очистка после успешного серверного подтверждения.
+- Card creation, editing and deletion according to current phase and role rules;
+  multiline text, author display and expansion of long cards.
+- Editing with server leases, busy-card indicators for other participants,
+  saving/cancellation and keyboard shortcuts.
+- Moving between columns, grouping and ungrouping through drag-and-drop
+  and menus; distinct move and merge hints.
+- Stacks with parent and child cards, independent expansion of groups,
+  cards and comments; height and position animations.
+- Comments with authors and permission-based deletion; new comments on
+  grouped child cards are prohibited.
+- Adding and removing votes during voting, a facilitator-configurable limit,
+  counters and remaining votes in the interface.
+- Sorting cards by time, votes and comments with the choice retained.
+- Card and comment drafts in the browser, isolated by user
+  and board/object; cleared after successful server acknowledgement.
 
-### Совместная работа и интерфейс
+### Collaboration and interface
 
-- Обновления доски через Socket.IO: карточки, группы, комментарии, голоса,
-  роли, фазы и таймер; повторное подключение с загрузкой снимка состояния.
-- Список участников с аватарами, ролями и индикаторами online/offline;
-  обновление аватара у подключённых участников.
-- Скрываемые панели участников и управления, прокрутка внутри колонок и
-  закреплённые снизу формы ввода; адаптация для узких экранов.
-- Меню с клавиатурной навигацией, видимый фокус, подтверждение разрушительных
-  действий, уведомления и сообщения о потере/восстановлении соединения.
-- Плавное раскрытие и сворачивание карточек, групп, комментариев и панелей;
-  поддержка системного reduced-motion.
+- Board updates through Socket.IO: cards, groups, comments, votes,
+  roles, phases and timer; reconnection loads a state snapshot.
+- Participant list with avatars, roles and online/offline indicators;
+  avatar updates for connected participants.
+- Collapsible participant and control panels, scrolling inside columns and
+  bottom-fixed input forms; narrow-screen support.
+- Menus with keyboard navigation, visible focus, destructive-action confirmations,
+  notifications and connection loss/recovery messages.
+- Smooth expansion and collapse of cards, groups, comments and panels;
+  support for system reduced-motion preferences.
 
-### Платформа и проверки
+### Platform and checks
 
-- Vue 3/Vite, NestJS, PostgreSQL и Socket.IO; SPA, REST и WebSocket обслуживаются
-  одним процессом приложения.
-- Docker-сборка клиента и сервера, выполнение SQL-миграций при старте,
-  отдельное постоянное хранилище загруженных аватаров.
-- Автоматические серверные и клиентские тесты, браузерные сценарии совместной
-  работы, таймера, редактирования, группировки и анимаций.
+- Vue 3/Vite, NestJS, PostgreSQL and Socket.IO; SPA, REST and WebSocket are served
+  by one application process.
+- Docker client and server build, SQL migrations at startup,
+  and separate persistent storage for uploaded avatars.
+- Automated server and client tests and browser scenarios for collaboration,
+  timers, editing, grouping and animations.

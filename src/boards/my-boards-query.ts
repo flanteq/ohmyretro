@@ -10,6 +10,7 @@ export type MyBoardsQuery = {
   createdTo?: string;
   phase?: RetroPhase | 'open';
   series?: string;
+  aiSummary?: 'any' | 'none';
 };
 export function myBoardsQuery(input: Record<string, unknown>): MyBoardsQuery {
   const result: MyBoardsQuery = {};
@@ -23,6 +24,7 @@ export function myBoardsQuery(input: Record<string, unknown>): MyBoardsQuery {
     'createdTo',
     'phase',
     'series',
+    'aiSummary',
   ] as const) {
     const value = input[key];
     if (value === undefined) continue;
@@ -75,6 +77,11 @@ export function myBoardsQuery(input: Record<string, unknown>): MyBoardsQuery {
     if (key === 'series') {
       if (value !== 'none') uuid(value, key);
       result.series = value.toLowerCase();
+    }
+    if (key === 'aiSummary') {
+      if (value !== 'any' && value !== 'none')
+        throw new InputError('VALIDATION_ERROR', key, 'INVALID_VALUE');
+      result.aiSummary = value;
     }
   }
   if (

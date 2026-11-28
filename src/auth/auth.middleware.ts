@@ -5,12 +5,14 @@ import {
   ForbiddenException,
   ConflictException,
   HttpException,
+  NotFoundException,
 } from '@nestjs/common';
 import type { Request, Response, NextFunction } from 'express';
 import { getAuthToken } from './auth.helper';
 import { SessionService } from './session.service';
 import { SecuritySettings } from './security.settings';
 import { RateLimiter, RateLimitError } from './rate-limiter';
+import { logicalPath } from '../config/app-path';
 @Injectable()
 export class AuthContextMiddleware implements NestMiddleware {
   constructor(
@@ -20,7 +22,13 @@ export class AuthContextMiddleware implements NestMiddleware {
   ) {}
   async use(req: Request, res: Response, next: NextFunction) {
     try {
-      const path = req.originalUrl.split('?')[0];
+      // Express matches route names without case sensitivity. Fold only this
+      // classifier; the request URL, params and immutable command input stay intact.
+      const path = logicalPath(
+        this.settings.config.app.basePath,
+        req.originalUrl,
+      )?.toLowerCase();
+      if (path === undefined) throw new NotFoundException();
       if (
         !path.startsWith('/api/') ||
         [

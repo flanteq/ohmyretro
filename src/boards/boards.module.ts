@@ -1,4 +1,7 @@
 import { SeriesController } from './series/controller';
+import { BoardTrashController } from './trash/board-trash.controller';
+import { BoardTrashRepository } from './trash/board-trash.repository';
+import { BoardTrashService } from './trash/board-trash.service';
 import { SeriesService } from './series/service';
 import { SeriesRepository } from './series/repository';
 import { AvatarUploadInterceptor } from '../users/avatar-upload.interceptor';
@@ -35,6 +38,7 @@ import { ActionItemsController } from '../action-items/controller';
 @Module({
   imports: [SecurityModule],
   controllers: [
+    BoardTrashController,
     BoardsController,
     SeriesController,
     UsersController,
@@ -42,6 +46,8 @@ import { ActionItemsController } from '../action-items/controller';
     ActionItemsController,
   ],
   providers: [
+    BoardTrashRepository,
+    BoardTrashService,
     SeriesService,
     SeriesRepository,
     ActionItemsRepository,

@@ -30,6 +30,17 @@ export function BoardMessage(event: string): MethodDecorator {
           client,
         );
         this.messageResult?.(result, client);
+        if (
+          result &&
+          typeof result === 'object' &&
+          'ok' in result &&
+          result.ok === true &&
+          client.data.boardBinding?.lifecycleGeneration !== undefined
+        )
+          return {
+            ...result,
+            lifecycleGeneration: client.data.boardBinding.lifecycleGeneration,
+          };
         return result;
       } catch (error) {
         this.inputFailure?.(event, error, client);

@@ -159,7 +159,7 @@ export class ActionItemsRepository {
     return (
       await this.pool.query<{ id: string; boardId: string }>(
         `SELECT id,source_board_id AS "boardId" FROM action_items
-       WHERE status='cancelled' AND cancelled_at<=clock_timestamp()-interval '168 hours'
+       WHERE EXISTS(SELECT 1 FROM boards b WHERE b.id=source_board_id AND b.trashed_at IS NULL) AND status='cancelled' AND cancelled_at<=clock_timestamp()-interval '168 hours'
        ORDER BY cancelled_at,source_board_id,id LIMIT 100`,
       )
     ).rows;
@@ -168,7 +168,7 @@ export class ActionItemsRepository {
     return (
       await db.query<{ id: string; boardId: string }>(
         `DELETE FROM action_items WHERE source_board_id=$1 AND id=ANY($2::uuid[])
-       AND status='cancelled' AND cancelled_at<=clock_timestamp()-interval '168 hours'
+       AND EXISTS(SELECT 1 FROM boards b WHERE b.id=source_board_id AND b.trashed_at IS NULL) AND status='cancelled' AND cancelled_at<=clock_timestamp()-interval '168 hours'
        RETURNING id,source_board_id AS "boardId"`,
         [boardId, ids],
       )
@@ -197,12 +197,12 @@ export class ActionItemsRepository {
       }>(
         `WITH utc AS MATERIALIZED (SELECT (statement_timestamp() AT TIME ZONE 'UTC')::date AS utc_today, (statement_timestamp() AT TIME ZONE $4)::date AS today),
       visible AS MATERIALIZED (
-      SELECT a.*,a.version::text AS wire_version,b.name AS board_name,b.phase AS board_phase,b.anonymous AS board_anonymous,b.is_guest,b.password_hash,
+      SELECT a.*,a.version::text AS wire_version,b.name AS board_name,b.phase AS board_phase,b.lifecycle_generation::text AS board_lifecycle_generation,b.anonymous AS board_anonymous,b.is_guest,b.password_hash,
       to_char(b.created_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS board_created_at,
       COALESCE(a.status IN ('open','in_progress') AND a.due_date<utc.today,false) AS overdue,
       COALESCE((SELECT role::text FROM board_members m WHERE m.board_id=b.id AND m.user_id=$1),'participant') AS viewer_role,
       u.name AS assignee_name FROM action_items a JOIN boards b ON b.id=a.source_board_id LEFT JOIN users u ON u.id=a.assignee_id CROSS JOIN utc
-      WHERE a.assignee_id=$1 AND ${ACCESSIBLE}
+      WHERE b.trashed_at IS NULL AND a.assignee_id=$1 AND ${ACCESSIBLE}
         AND ($3='all' OR ($3='unfinished' AND a.status IN ('open','in_progress')) OR ($3='overdue' AND a.status IN ('open','in_progress') AND a.due_date<utc.today))),
       paging AS (SELECT count(*)::int AS total,GREATEST(1,ceil(count(*)/20.0)::int) AS pages FROM visible),
       p AS (SELECT *,LEAST($2::int,pages) AS page FROM paging)
@@ -228,14 +228,14 @@ export class ActionItemsRepository {
       await db.query<PersonalActionItemSectionRow>(
         `WITH utc AS MATERIALIZED (SELECT (statement_timestamp() AT TIME ZONE 'UTC')::date AS utc_today, (statement_timestamp() AT TIME ZONE $6)::date AS today),
       accessible AS MATERIALIZED (
-        SELECT a.*,a.version::text AS wire_version,b.name AS board_name,b.phase AS board_phase,b.anonymous AS board_anonymous,b.is_guest,
+        SELECT a.*,a.version::text AS wire_version,b.name AS board_name,b.phase AS board_phase,b.lifecycle_generation::text AS board_lifecycle_generation,b.anonymous AS board_anonymous,b.is_guest,
           to_char(b.created_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS board_created_at,
           COALESCE(a.status IN ('open','in_progress') AND a.due_date<utc.today,false) AS overdue,
           COALESCE((SELECT role::text FROM board_members m WHERE m.board_id=b.id AND m.user_id=$1),'participant') AS viewer_role,
           u.name AS assignee_name
         FROM action_items a JOIN boards b ON b.id=a.source_board_id
         LEFT JOIN users u ON u.id=a.assignee_id CROSS JOIN utc
-        WHERE a.assignee_id=$1 AND ${ACCESSIBLE}),
+        WHERE b.trashed_at IS NULL AND a.assignee_id=$1 AND ${ACCESSIBLE}),
       visible AS MATERIALIZED (
         SELECT *,CASE WHEN overdue THEN 'overdue' ELSE 'tasks' END AS section FROM accessible
         WHERE overdue OR $4::text='all' OR ($4='unfinished' AND status IN ('open','in_progress')) OR status::text=$4),
