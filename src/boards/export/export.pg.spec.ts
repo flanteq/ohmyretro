@@ -1,6 +1,5 @@
 import { randomUUID } from 'node:crypto';
 import { EventEmitter } from 'node:events';
-import { join } from 'node:path';
 import type { PoolClient, QueryResult } from 'pg';
 import {
   r3Describe,

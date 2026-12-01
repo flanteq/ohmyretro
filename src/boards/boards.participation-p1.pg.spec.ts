@@ -1,6 +1,5 @@
 import { EventEmitter } from 'node:events';
 import { randomUUID } from 'node:crypto';
-import { join } from 'node:path';
 import type { PoolClient } from 'pg';
 import { r3Describe, r3Fixture, commandIntent } from '../../test/r3-fixture';
 import { stub, FixtureSocket, gatewayInternals } from '../../test/test-types';
