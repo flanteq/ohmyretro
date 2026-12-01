@@ -1208,7 +1208,7 @@ r3Describe('R16b2 queue atomicity, frozen policy and worker lifecycle', () => {
     ['Asia/Kathmandu', '2026-11-26T12:00:00Z', 24],
     ['America/New_York', '2026-03-08T12:00:00Z', 23],
     ['America/New_York', '2026-11-01T12:00:00Z', 25],
-    ['America/Havana', '2026-11-01T12:00:00Z', 25],
+    ['America/Havana', '2025-11-02T12:00:00Z', 25],
     ['America/Sao_Paulo', '2018-11-04T12:00:00Z', 23],
   ])(
     'computes actual local-day boundaries for %s at %s',

@@ -66,6 +66,7 @@ jobs:
           pnpm exec eslint 'src/**/*.ts' 'test/**/*.ts'
       - name: Server unit and PostgreSQL regressions
         run: |
+          mkdir -p test-results
           pnpm exec jest --runInBand --testTimeout 30000 --json --outputFile=test-results/server.json
           node scripts/ci/check-test-results.cjs test-results/server.json
       - name: Client regressions
