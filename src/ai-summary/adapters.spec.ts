@@ -12,11 +12,12 @@ import {
   fixtureRoute,
   protocolSuccess,
 } from '../../test/ai-transport-fixtures';
+import { providerInput } from './provider-input';
 import { AI_LIMITS } from './types';
 
 describe('R16b3 exact bounded provider protocols', () => {
   it('versions card-driven language instructions without fixed-language headings', () => {
-    expect(SUMMARY_PROMPT_VERSION).toBe('summary-markdown-v5');
+    expect(SUMMARY_PROMPT_VERSION).toBe('summary-markdown-v6');
     expect(SUMMARY_PROMPT).toContain(
       'predominant language of the meaningful card text',
     );
@@ -58,7 +59,7 @@ describe('R16b3 exact bounded provider protocols', () => {
     expect(SUMMARY_PROMPT).not.toMatch(/\b(?:in Russian|in English)\b/iu);
   });
   it.each(['openai-compatible', 'anthropic', 'cloudflare-workers-ai'] as const)(
-    'sends the same language-neutral system policy and unmodified multilingual card data to %s',
+    'sends the same language-neutral system policy and lossless named multilingual card data to %s',
     (provider) => {
       const base =
         provider === 'cloudflare-workers-ai'
@@ -86,7 +87,7 @@ describe('R16b3 exact bounded provider protocols', () => {
             'column',
             null,
           ]),
-          [],
+          cards.map((_text, index) => [`card-${index}`, 0, 0]),
         ]);
         const payload = JSON.parse(
           adapterRequest(fixtureRoute(base, provider), input).body.toString(),
@@ -103,7 +104,7 @@ describe('R16b3 exact bounded provider protocols', () => {
         ).toBe(SUMMARY_PROMPT);
         expect(
           payload.messages.find((message) => message.role === 'user')?.content,
-        ).toBe(input);
+        ).toBe(providerInput(input));
         expect(payload).not.toHaveProperty('locale');
         expect(payload).not.toHaveProperty('language');
       }
@@ -486,7 +487,10 @@ describe('R16b3 exact bounded provider protocols', () => {
     expect(() =>
       adapterRequest(
         fixtureRoute('https://provider.example/v1'),
-        '"'.repeat(AI_LIMITS.maxInputBytes - 1),
+        AI_FIXTURE_INPUT.replace(
+          'Полезная идея',
+          JSON.stringify('\\'.repeat(AI_LIMITS.maxInputBytes / 4)).slice(1, -1),
+        ),
       ),
     ).toThrow('AI_CONTEXT_TOO_LARGE');
     expect(() =>

@@ -270,14 +270,25 @@ for (const width of [1440, 390, 320]) {
       const stackId = await stack.getAttribute('data-card-id');
       const childId = await child.getAttribute('data-card-id');
       const siblingId = await sibling.getAttribute('data-card-id');
-      for (const node of [child, sibling]) {
-        await node.locator('.card-menu > button').click();
+      for (const [node, id] of [
+        [child, childId],
+        [sibling, siblingId],
+      ]) {
+        const menu = node.locator('.card-menu > button');
+        // Finish scrolling to this late card before opening a dropdown;
+        // dropdowns intentionally dismiss when their outer list scrolls.
+        await menu.scrollIntoViewIfNeeded();
+        await menu.focus();
+        await menu.press('Enter');
+        await expect(menu).toHaveAttribute('aria-expanded', 'true');
         await page
           .getByRole('menuitem', { name: 'Сгруппировать с…', exact: true })
           .click();
         await page
           .getByRole('menuitem', { name: stackText.slice(0, 120), exact: true })
           .click();
+        await expect(page.locator(`[data-card-id="${id}"]`)).toHaveCount(0);
+        await expect(stack).toHaveClass(/is-card-stack/);
       }
       await expect(stack).toHaveClass(/is-card-stack/);
       for (const [term, id] of [
@@ -301,7 +312,7 @@ for (const width of [1440, 390, 320]) {
             .locator('.is-search-dimmed')
             .first()
             .evaluate((node) => Number(getComputedStyle(node).opacity)),
-        ).toBeLessThan(1);
+        ).toBe(0.45);
         if (id === stackId) {
           expect(
             await selected.evaluate((node) => [
@@ -327,7 +338,7 @@ for (const width of [1440, 390, 320]) {
         await otherChild.evaluate((node) =>
           Number(getComputedStyle(node).opacity),
         ),
-      ).toBeLessThan(1);
+      ).toBe(0.45);
       expect(
         await otherChild.evaluate((node) =>
           node.parentElement

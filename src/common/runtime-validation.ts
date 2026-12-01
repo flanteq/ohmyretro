@@ -331,6 +331,11 @@ export function boardShape(event: string, value: unknown) {
   }
 }
 export function boardSemantic(event: string, value: Record<string, unknown>) {
+  if (
+    event === 'timer:auto-transition:set' &&
+    typeof value.enabled !== 'boolean'
+  )
+    throw new InputError('VALIDATION_ERROR', 'enabled', 'INVALID_TYPE');
   if (event === 'visibility:set') {
     if (!['ideas', 'votes'].includes(value.mode as string))
       throw new InputError('VALIDATION_ERROR', 'mode', 'INVALID_VALUE');

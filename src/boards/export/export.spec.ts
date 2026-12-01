@@ -259,6 +259,7 @@ describe('R6 safe complete report contracts', () => {
     expect(exportOptions({ format: 'pdf' })).toEqual({
       format: 'pdf',
       includeAuthors: true,
+      includeAiSummary: true,
       locale: 'ru',
     });
     expect(
@@ -267,12 +268,25 @@ describe('R6 safe complete report contracts', () => {
         includeAuthors: false,
         locale: 'en',
       }),
-    ).toEqual({ format: 'markdown', includeAuthors: false, locale: 'en' });
+    ).toEqual({
+      format: 'markdown',
+      includeAuthors: false,
+      includeAiSummary: true,
+      locale: 'en',
+    });
+    for (const includeAiSummary of [false, true])
+      expect(exportOptions({ format: 'pdf', includeAiSummary })).toMatchObject({
+        includeAiSummary,
+      });
     for (const value of [
       null,
       [],
       { format: 'html' },
       { format: 'pdf', includeAuthors: 'false' },
+      ...[null, 'false', 0, [], {}].map((includeAiSummary) => ({
+        format: 'pdf',
+        includeAiSummary,
+      })),
       { format: 'pdf', locale: 'fr' },
       { format: 'pdf', anonymous: false },
     ])

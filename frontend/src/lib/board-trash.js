@@ -238,6 +238,7 @@ export function createBoardTrash({
           () => target.name,
         ),
         confirmLabel: t(`app.trash.${operation}`),
+        ...(operation === 'purge' ? { cancelLabel: t('app.doNotDelete') } : {}),
         danger: operation === 'purge',
       });
       ownConfirmation = confirmation.value;

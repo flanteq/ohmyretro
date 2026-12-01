@@ -123,6 +123,8 @@ async function fixture(page, options = {}) {
         sessionId: 'synthetic-r8-session',
         user: { sub: actorId, name: 'Example', type: 'ldap' },
       };
+    else if (path === '/api/boards/trash')
+      body = { items: [], pagination: { total: 0, page: 1, pages: 1 } };
     else if (path === `/api/boards/${parentId}/view`)
       body = {
         board: { id: parentId, name: 'Latest meeting' },
@@ -396,25 +398,30 @@ async function fixture(page, options = {}) {
       };
     else if (path === `/api/boards/${parentId}/series/action-items`) {
       inheritedPage = Number(url.searchParams.get('page') || 1);
+      const hasUnfinished =
+        sourceReadable &&
+        sourceExists &&
+        ['open', 'in_progress'].includes(item.status);
       body = {
         series,
         today: '2026-11-19',
         timeZone: 'UTC',
         todayUtc: '2026-11-19',
-        items:
-          sourceReadable &&
-          sourceExists &&
-          ['open', 'in_progress'].includes(item.status)
-            ? [
-                {
-                  ...item,
-                  title:
-                    inheritedPage === 1 ? item.title : 'Very early obligation',
-                  board: originalBoard,
-                },
-              ]
-            : [],
-        pagination: pages(sourceReadable ? 21 : 0, inheritedPage, 20),
+        items: hasUnfinished
+          ? [
+              {
+                ...item,
+                title:
+                  inheritedPage === 1 ? item.title : 'Very early obligation',
+                board: originalBoard,
+              },
+            ]
+          : [],
+        pagination: pages(
+          hasUnfinished ? 21 : 0,
+          hasUnfinished ? inheritedPage : 1,
+          20,
+        ),
       };
     } else if (path === `/api/boards/${parentId}/action-items`)
       body = {
@@ -823,6 +830,8 @@ async function actionItems(page, count = 1) {
   ).toHaveCount(count);
   return page.locator('.inherited-action-items');
 }
+const taskEditor = (page) => page.locator('dialog.action-items-editor');
+const taskDiscard = (page) => page.locator('dialog.confirmation-dialog');
 
 test('first Continue requires named series and blank child title, with optional new password and editable column seeds', async ({
   page,
@@ -917,7 +926,8 @@ test('stale token needs refresh and a new explicit replacement command', async (
     .getByRole('button', { name: 'Создать следующую встречу', exact: true })
     .click();
   await dialog
-    .getByRole('button', { name: 'Обновить данные', exact: true })
+    .locator('.modal-actions')
+    .getByRole('button', { name: 'Обновить', exact: true })
     .click();
   await expect(
     dialog.getByRole('button', {
@@ -951,7 +961,8 @@ test('conflict opens the projected live successor across a deleted intermediate'
     .getByRole('button', { name: 'Создать следующую встречу', exact: true })
     .click();
   await dialog
-    .getByRole('button', { name: 'Обновить данные', exact: true })
+    .locator('.modal-actions')
+    .getByRole('button', { name: 'Обновить', exact: true })
     .click();
   await expect(
     dialog.getByRole('link', {
@@ -1004,10 +1015,12 @@ test('stale task summary can open a now-empty current block; inherited page20 an
   await detail
     .getByRole('button', { name: 'Редактировать задачу', exact: true })
     .click();
-  await detail
+  await taskEditor(page)
     .getByLabel('Заголовок', { exact: true })
     .fill('Updated original');
-  await detail.getByRole('button', { name: 'Сохранить', exact: true }).click();
+  await taskEditor(page)
+    .getByRole('button', { name: 'Сохранить', exact: true })
+    .click();
   await expect.poll(() => mock.commands.length).toBe(2);
   expect(mock.commands[1].path).toBe(
     `/api/boards/${sourceId}/action-items/${itemId}`,
@@ -1044,7 +1057,8 @@ test('source revoke clears inherited details without denying the anchor or curre
   expect(fencedText).not.toContain('Old obligation');
   expect(fencedText).not.toContain('Example');
   expect(fencedText).not.toContain('31 дек. 2099');
-  await expect(block).toContainText('Нет доступных незавершённых');
+  await expect(block).toHaveCount(0);
+  await expect(page.getByRole('dialog')).not.toContainText('Old obligation');
   await expect(page.getByRole('dialog')).toBeVisible();
   await expect(
     page.getByRole('heading', { name: 'Задачи текущего ретро' }),
@@ -1168,7 +1182,8 @@ test('completed inherited selection disappears after its known applied status', 
     .click();
   await expect.poll(() => mock.commands.length).toBe(1);
   await expect(block.locator('.inherited-selected')).toHaveCount(0);
-  await expect(block).toContainText('Нет доступных незавершённых');
+  await expect(block).toHaveCount(0);
+  await expect(page.getByRole('dialog')).not.toContainText('Old obligation');
   await expect(
     page.getByRole('heading', { name: 'Задачи текущего ретро' }),
   ).toBeVisible();
@@ -1185,15 +1200,22 @@ test('inherited private draft is guarded on outer close', async ({ page }) => {
   await detail
     .getByRole('button', { name: 'Редактировать задачу', exact: true })
     .click();
-  await detail.getByLabel('Заголовок', { exact: true }).fill('Private draft');
-  await page.getByRole('dialog').locator('.modal-header button').click();
-  await expect(detail.locator('.action-item-discard')).toBeVisible();
-  await detail
+  await taskEditor(page)
+    .getByLabel('Заголовок', { exact: true })
+    .fill('Private draft');
+  // An external close intent still guards the embedded editor behind its Modal.
+  await page
+    .locator(
+      'dialog.action-items-dialog:not(.action-items-editor) .modal-header button',
+    )
+    .evaluate((node) => node.click());
+  await expect(taskDiscard(page)).toBeVisible();
+  await taskDiscard(page)
     .getByRole('button', { name: 'Продолжить редактирование', exact: true })
     .click();
-  await expect(detail.getByLabel('Заголовок', { exact: true })).toHaveValue(
-    'Private draft',
-  );
+  await expect(
+    taskEditor(page).getByLabel('Заголовок', { exact: true }),
+  ).toHaveValue('Private draft');
   expect(mock.commands).toHaveLength(0);
   expect(mock.errors).toEqual([]);
 });
@@ -1279,7 +1301,10 @@ test('history lists only returned accessible summaries and uses UTC dates', asyn
   await page
     .getByRole('button', { name: 'Встречи серии: Platform', exact: true })
     .click();
-  const dialog = page.getByRole('dialog', { name: /^Серия:/ });
+  const dialog = page.getByRole('dialog', {
+    name: 'Встречи серии',
+    exact: true,
+  });
   await expect(dialog.getByRole('link')).toHaveCount(2);
   await expect(dialog).toContainText('18 нояб. 2026');
   expect(await dialog.textContent()).not.toContain('3 из');
@@ -1601,7 +1626,7 @@ for (const width of [1440, 390])
       const confirmation = page.locator('.confirmation-dialog');
       await expect(confirmation).toBeVisible();
       await confirmation
-        .getByRole('button', { name: 'Отмена', exact: true })
+        .getByRole('button', { name: 'Не удалять', exact: true })
         .click();
       await expect(panel.locator('.action-item-detail')).toBeVisible();
       expect(mock.commands).toHaveLength(0);
@@ -1785,14 +1810,16 @@ for (const operation of ['select'])
       page,
       past.getByRole('button', { name: 'Редактировать задачу', exact: true }),
     );
-    await past.locator('#action-item-title').fill('Retained past draft');
-    await current.locator('.action-item-row').click();
-    const discard = past.locator('.action-item-discard');
+    await taskEditor(page)
+      .locator('#action-item-title')
+      .fill('Retained past draft');
+    await current.locator('.action-item-row').evaluate((node) => node.click());
+    const discard = taskDiscard(page);
     await expect(discard).toBeVisible();
     await discard
       .getByRole('button', { name: /Продолжить редактирование/ })
       .click();
-    await expect(past.locator('#action-item-title')).toHaveValue(
+    await expect(taskEditor(page).locator('#action-item-title')).toHaveValue(
       'Retained past draft',
     );
     await expect(current.locator('.action-item-detail')).toHaveCount(0);
@@ -1813,10 +1840,12 @@ test('inherited dirty switch accepts discard and opens requested next item', asy
     page,
     past.getByRole('button', { name: 'Редактировать задачу', exact: true }),
   );
-  await past.locator('#action-item-title').fill('Discard me');
-  await rows.nth(1).click();
-  await expect(past.locator('.action-item-discard')).toBeVisible();
-  await past.locator('.action-item-discard .button.danger').click();
+  await taskEditor(page).locator('#action-item-title').fill('Discard me');
+  await rows.nth(1).evaluate((node) => node.click());
+  await expect(taskDiscard(page)).toBeVisible();
+  await taskDiscard(page)
+    .getByRole('button', { name: 'Не сохранять', exact: true })
+    .click();
   await expect(past.locator('.action-item-detail')).toContainText(
     'Second past detail',
   );
@@ -2002,7 +2031,7 @@ test('compact capacity preserves stale and failed snapshots and CreateBoard stat
   await expect(capacity).toContainText(/Слоты: 0 свободно.*Активных ретро: 8/);
   await page.getByRole('button', { name: 'Новая доска', exact: true }).click();
   const create = page.getByRole('dialog');
-  await expect(create.locator('.board-capacity-form')).toContainText('8 из 8');
+  await expect(create.locator('.board-capacity-form')).toContainText('0 из 8');
   await expect(create.locator('.capacity-info-trigger')).toHaveCount(0);
   await expect(create.locator('.capacity-top button')).toBeVisible();
   expect(mock.errors).toEqual([]);
@@ -2030,7 +2059,7 @@ for (const width of [320, 390, 1440])
     await page.goto('/myboards');
     await clickControl(page, page.locator('.board-tile .series-link'));
     const history = page.getByRole('dialog', {
-      name: /^Серия:/,
+      name: 'Встречи серии',
       exact: true,
     });
     await expect(history.locator('.series-history-list > li')).toHaveCount(8);
@@ -2143,7 +2172,7 @@ for (const width of [1440, 390, 320])
     });
     await clickControl(page, page.locator('.board-tile .series-link'));
     const history = page.getByRole('dialog', {
-      name: /^Серия:/,
+      name: 'Встречи серии',
       exact: true,
     });
     await expect(history.locator('.series-history-list > li')).toHaveCount(8);
@@ -2271,6 +2300,9 @@ for (const width of [1440, 320])
     await clickControl(page, page.locator('.board-tile .series-link'));
     const history = page.locator('.series-history-dialog');
     await expect(history.getByRole('heading', { level: 2 })).toHaveText(
+      'Встречи серии',
+    );
+    await expect(history.locator('.series-history-name')).toHaveText(
       'Серия: ' + 'S'.repeat(150),
     );
     await expect(history.locator('.series-history-list > li')).toHaveCount(8);
@@ -2300,8 +2332,8 @@ for (const width of [1440, 320])
     expect(geometry.closeRight).toBeLessThanOrEqual(width);
     await expect(
       history
-        .locator('.series-history-footer')
-        .getByRole('button', { name: 'Обновить данные', exact: true }),
+        .locator('.series-history-heading')
+        .getByRole('button', { name: 'Обновить', exact: true }),
     ).toHaveCount(1);
     expect(
       await page.evaluate(
@@ -2413,7 +2445,7 @@ test('grouped date range applies one calendar atomically and resynchronizes chip
   expect(mock.errors).toEqual([]);
 });
 
-test('history title fallback uses no cached summary name while waiting or without series', async ({
+test('history constant title and separate series name avoid cached metadata while waiting or without series', async ({
   page,
 }) => {
   const mock = await fixture(page, { longSeries: true });
@@ -2427,18 +2459,23 @@ test('history title fallback uses no cached summary name while waiting or withou
   await expect(history.getByRole('heading', { level: 2 })).not.toContainText(
     'Platform',
   );
+  await expect(history.locator('.series-history-name')).toHaveCount(0);
   mock.releaseHistory();
   await expect(history.getByRole('heading', { level: 2 })).toHaveText(
+    'Встречи серии',
+  );
+  await expect(history.locator('.series-history-name')).toHaveText(
     'Серия: ' + 'S'.repeat(150),
   );
   mock.historyNoSeries();
   await history
-    .locator('.series-history-footer')
-    .getByRole('button', { name: 'Обновить данные', exact: true })
+    .locator('.series-history-heading')
+    .getByRole('button', { name: 'Обновить', exact: true })
     .click();
   await expect(history.getByRole('heading', { level: 2 })).toHaveText(
     'Встречи серии',
   );
+  await expect(history.locator('.series-history-name')).toHaveCount(0);
   expect(mock.errors).toEqual([]);
 });
 
@@ -2964,17 +3001,17 @@ test('task groups share one window selection and keep one dirty confirmation for
   await past
     .getByRole('button', { name: 'Редактировать задачу', exact: true })
     .click();
-  await past
+  await taskEditor(page)
     .getByLabel('Заголовок', { exact: true })
     .fill('Unsaved across groups');
-  await other.click();
-  await expect(past.locator('.action-item-discard')).toBeVisible();
-  await past
+  await other.evaluate((node) => node.click());
+  await expect(taskDiscard(page)).toBeVisible();
+  await taskDiscard(page)
     .getByRole('button', { name: 'Продолжить редактирование', exact: true })
     .click();
-  await expect(past.getByLabel('Заголовок', { exact: true })).toHaveValue(
-    'Unsaved across groups',
-  );
+  await expect(
+    taskEditor(page).getByLabel('Заголовок', { exact: true }),
+  ).toHaveValue('Unsaved across groups');
   await expect(other).toHaveAttribute('aria-expanded', 'false');
   await expect(current.locator('.action-item-detail')).toHaveCount(0);
   // A current request starts the one guard. A later source-group click is
@@ -2983,11 +3020,11 @@ test('task groups share one window selection and keep one dirty confirmation for
     .locator('.action-item-row')
     .first()
     .evaluate((node) => node.click());
-  await expect(past.locator('.action-item-discard')).toBeVisible();
+  await expect(taskDiscard(page)).toBeVisible();
   await other.evaluate((node) => node.click());
-  await expect(page.locator('.action-item-discard')).toHaveCount(1);
-  await past
-    .getByRole('button', { name: 'Отбросить изменения', exact: true })
+  await expect(taskDiscard(page)).toHaveCount(1);
+  await taskDiscard(page)
+    .getByRole('button', { name: 'Не сохранять', exact: true })
     .click();
   await expect(past.locator('.action-item-detail')).toContainText(
     'Other board detail',
@@ -3023,12 +3060,12 @@ test('verified source rows survive stale and failed aggregate reads through coll
     await past
       .getByRole('button', { name: 'Редактировать задачу', exact: true })
       .click();
-    await past
+    await taskEditor(page)
       .getByLabel('Заголовок', { exact: true })
       .fill('Fresh source row');
     await clickControl(
       page,
-      past.getByRole('button', { name: /^Ответственный:/ }),
+      taskEditor(page).getByRole('button', { name: /^Ответственный:/ }),
     );
     await page
       .getByRole('menuitemradio', { name: 'Не назначен', exact: true })
@@ -3036,8 +3073,10 @@ test('verified source rows survive stale and failed aggregate reads through coll
     await page.locator('.action-item-form .date-range-trigger').click();
     await page.locator('.date-range-popup [data-date="2099-12-30"]').click();
     await page.locator('.date-range-popup [data-test="apply-range"]').click();
-    await past.getByRole('button', { name: 'Сохранить', exact: true }).click();
-    await expect(past.locator('.action-item-form')).toHaveCount(0);
+    await taskEditor(page)
+      .getByRole('button', { name: 'Сохранить', exact: true })
+      .click();
+    await expect(taskEditor(page)).toHaveCount(0);
     await expect(row).toContainText('Fresh source row');
     await expect(row).toContainText('Не назначен');
     await expect(row.locator('time')).toHaveAttribute('datetime', '2099-12-30');
@@ -3047,7 +3086,8 @@ test('verified source rows survive stale and failed aggregate reads through coll
     await expect(past.locator('.action-item-detail')).toHaveCount(0);
     await expect(row).toContainText('Fresh source row');
     mock.failInherited();
-    await past
+    await page
+      .locator('.current-action-items')
       .getByRole('button', { name: 'Обновить задачи', exact: true })
       .click();
     await expect(past.locator('.action-item-notice')).toBeVisible();
@@ -3058,7 +3098,8 @@ test('verified source rows survive stale and failed aggregate reads through coll
     await expect(row.locator('time')).toHaveAttribute('datetime', '2099-12-30');
     mock.failInherited(false);
     mock.holdInherited();
-    await past
+    await page
+      .locator('.current-action-items')
       .getByRole('button', { name: 'Обновить задачи', exact: true })
       .click();
     await expect.poll(mock.heldInherited).toBeGreaterThan(0);
@@ -3067,8 +3108,11 @@ test('verified source rows survive stale and failed aggregate reads through coll
     await expect(past.locator('.inherited-source-group')).toHaveCount(0);
     mock.releaseInherited();
     await expect(past.locator('.inherited-source-group')).toHaveCount(0);
-    await expect(past).not.toContainText('Fresh source row');
-    await expect(past).not.toContainText('Old obligation');
+    await expect(past).toHaveCount(0);
+    await expect(page.getByRole('dialog')).not.toContainText(
+      'Fresh source row',
+    );
+    await expect(page.getByRole('dialog')).not.toContainText('Old obligation');
     expect(
       mock.commands.slice(0, 2).map((command) => command.expectedVersion),
     ).toEqual(['1', '2']);

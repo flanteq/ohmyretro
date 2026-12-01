@@ -298,63 +298,56 @@ r3Describe(
       expect((await get(s, target.id)).likes).toEqual([b.sub]);
     });
 
-    it('uses source-author rights in brainstorm and leader placement rights in every phase', async () => {
-      for (const currentPhase of [
-        'created',
-        'brainstorm',
-        'voting',
-        'discussion',
-        'closed',
-      ] as const)
-        for (const role of [
-          'owner',
-          'moderator',
-          'participant',
-          'readonly',
-        ] as const) {
-          const s = await setup(currentPhase),
-            root = await card(s, 'Root'),
-            source = await card(s, 'Source');
-          const actor = role === 'owner' ? s.owner : await f.user('github');
-          if (role !== 'owner')
-            await f.boards.roleSet(s.board.id, actor.sub, role, 'public');
-          const socket =
-            role === 'owner' ? s.socket : f.socket(actor, s.board.id);
-          await f.pool.query(
-            'UPDATE column_cards SET author_id=$2 WHERE id=$1',
-            [source.id, actor.sub],
-          );
-          const allowed =
-            role === 'owner' ||
+    it.each(
+      (
+        ['created', 'brainstorm', 'voting', 'discussion', 'closed'] as const
+      ).flatMap((currentPhase) =>
+        (['owner', 'moderator', 'participant', 'readonly'] as const).map(
+          (role) => ({ currentPhase, role }),
+        ),
+      ),
+    )(
+      'checks source-author/leader placement in $currentPhase for $role',
+      async ({ currentPhase, role }) => {
+        const s = await setup(currentPhase),
+          root = await card(s, 'Root'),
+          source = await card(s, 'Source');
+        const actor = role === 'owner' ? s.owner : await f.user('github');
+        if (role !== 'owner')
+          await f.boards.roleSet(s.board.id, actor.sub, role, 'public');
+        const socket =
+          role === 'owner' ? s.socket : f.socket(actor, s.board.id);
+        await f.pool.query('UPDATE column_cards SET author_id=$2 WHERE id=$1', [
+          source.id,
+          actor.sub,
+        ]);
+        const allowed =
+          currentPhase !== 'closed' &&
+          (role === 'owner' ||
             role === 'moderator' ||
-            (role === 'participant' && currentPhase === 'brainstorm');
-          const grouped = await group(s, source, root, socket);
-          expect(grouped.ok).toBe(allowed);
-          const hint = await f.gateway.handleGrabCard(
+            (role === 'participant' && currentPhase === 'brainstorm'));
+        const grouped = await group(s, source, root, socket);
+        expect(grouped.ok).toBe(allowed);
+        const hint = await f.gateway.handleGrabCard(
+          { ...binding(s, socket), cardId: source.id },
+          socket,
+        );
+        expect(hint.ok).toBe(allowed);
+        if (!allowed) return;
+        expect(
+          await f.gateway.handleReleaseCard(
             { ...binding(s, socket), cardId: source.id },
             socket,
-          );
-          expect(hint.ok).toBe(allowed);
-          if (!allowed) continue;
-          expect(
-            await f.gateway.handleReleaseCard(
-              { ...binding(s, socket), cardId: source.id },
-              socket,
-            ),
-          ).toMatchObject({ ok: true });
-          expect(
-            await detach(s, await get(s, source.id), source.column, socket),
-          ).toMatchObject({ ok: true });
-          expect(
-            await detach(
-              s,
-              await get(s, source.id),
-              s.board.columns[1],
-              socket,
-            ),
-          ).toMatchObject({ ok: true });
-        }
-    });
+          ),
+        ).toMatchObject({ ok: true });
+        expect(
+          await detach(s, await get(s, source.id), source.column, socket),
+        ).toMatchObject({ ok: true });
+        expect(
+          await detach(s, await get(s, source.id), s.board.columns[1], socket),
+        ).toMatchObject({ ok: true });
+      },
+    );
 
     it('keeps same-parent legacy votes unchanged on noop and replay, with existing receipt-marker semantics', async () => {
       const s = await setup(),
@@ -910,7 +903,7 @@ r3Describe(
       }
     });
 
-    it('allows closed leader moves without changing AI sources and fences a previously captured export', async () => {
+    it('rejects closed leader moves, permits them after reopen and fences a closed export after reopen, move and close', async () => {
       const s = await setup('closed'),
         source = await card(s, 'Closed source'),
         child = await card(s, 'Child');
@@ -928,6 +921,10 @@ r3Describe(
           db,
         ),
       );
+      expect(await detach(s, source, s.board.columns[1])).toMatchObject({
+        ok: false,
+        code: 'ACTION_NOT_ALLOWED_IN_PHASE',
+      });
       const exp = new ExportRepository(f.pool, f.sessions, f.service),
         signal = new AbortController().signal;
       const capture = await exp.capture(
@@ -936,6 +933,17 @@ r3Describe(
         exportOptions({ format: 'markdown', includeAuthors: false }),
         signal,
       );
+      expect(
+        await f.gateway.httpPhase(
+          s.board.id,
+          s.owner,
+          'created',
+          'board:state:reopen',
+          commandIntent(),
+        ),
+      ).toMatchObject({ ok: true });
+      await phase(s, 'brainstorm');
+      await phase(s, 'discussion');
       expect(await detach(s, source, s.board.columns[1])).toMatchObject({
         ok: true,
       });
@@ -943,6 +951,7 @@ r3Describe(
       expect(
         (await f.actionItems.detail(s.board.id, item.id, s.owner)).actionItem,
       ).toMatchObject({ sourceCardId: source.id, version: '1' });
+      await phase(s, 'closed');
       await expect(
         exp.handoff(s.board.id, s.owner, capture, signal, () => {
           throw new Error('Must not deliver stale export');
@@ -988,6 +997,20 @@ r3Describe(
       expect((await f.boards.advanceExpiredTimers(s.board.id))[0].phase).toBe(
         'closed',
       );
+      expect(
+        await group(s, await get(s, source.id), await get(s, target.id)),
+      ).toMatchObject({ ok: false, code: 'ACTION_NOT_ALLOWED_IN_PHASE' });
+      expect(
+        await f.gateway.httpPhase(
+          s.board.id,
+          s.owner,
+          'created',
+          'board:state:reopen',
+          commandIntent(),
+        ),
+      ).toMatchObject({ ok: true });
+      await phase(s, 'brainstorm');
+      await phase(s, 'discussion');
       expect(
         await group(s, await get(s, source.id), await get(s, target.id)),
       ).toMatchObject({ ok: true });

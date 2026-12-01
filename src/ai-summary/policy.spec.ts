@@ -29,7 +29,7 @@ describe('AI summary route policy and compatible safe errors', () => {
       ([, purpose]) => purpose === 'config',
     )?.[0] as Record<string, unknown>;
     expect(policy).toMatchObject({ prompt: SUMMARY_PROMPT_VERSION });
-    expect(SUMMARY_PROMPT_VERSION).toBe('summary-markdown-v5');
+    expect(SUMMARY_PROMPT_VERSION).toBe('summary-markdown-v6');
     expect(route.configFingerprint).not.toBe(
       crypto.privateHmac(
         { ...policy, prompt: 'summary-sections-v2' },

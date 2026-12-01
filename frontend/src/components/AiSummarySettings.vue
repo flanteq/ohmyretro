@@ -21,6 +21,7 @@ import { confirmAction } from '../lib/confirmation';
 import { t } from '../lib/i18n';
 import ChoiceDropdown from './ChoiceDropdown.vue';
 import AiModelField from './AiModelField.vue';
+import Icon from './Icon.vue';
 import {
   modelTarget,
   validModelId,
@@ -225,6 +226,7 @@ async function save(remove = false, modelOnly = false) {
   if (
     remove &&
     !(await confirmAction(m('deleteSettingsTitle'), {
+      cancelLabel: t('app.doNotDelete'),
       message: m('deleteSettingsMessage'),
       confirmLabel: m('deleteOverride'),
       danger: true,
@@ -317,6 +319,7 @@ async function removeSavedKey() {
   let removed = false;
   try {
     const accepted = await confirmAction(m('deleteKeyTitle'), {
+      cancelLabel: t('app.doNotDelete'),
       message: m('deleteKeyMessage'),
       confirmLabel: m('removeKey'),
       danger: true,
@@ -549,10 +552,15 @@ onBeforeUnmount(() => {
             {{ recipient }}
           </dd>
         </dl>
-        <p v-if="conflict" role="status" class="ai-notice">
-          {{ m('conflict') }}
-          <button class="text-button" type="button" @click="load">
-            {{ m('reloadSettings') }}
+        <p v-if="conflict" role="status" class="ai-notice read-retry-notice">
+          <span>{{ m('conflict') }}</span>
+          <button
+            class="button secondary data-read-button"
+            type="button"
+            :disabled="loading || busy || keyRemovalPending"
+            @click="load"
+          >
+            <Icon name="refresh" :size="16" />{{ m('reloadSettings') }}
           </button>
         </p>
         <div class="ai-actions">
@@ -590,10 +598,15 @@ onBeforeUnmount(() => {
         </button>
         <p v-if="profile.override" class="hint">{{ m('deleteHint') }}</p>
       </template>
-      <p v-if="error" role="status" class="ai-notice">
-        {{ aiErrorMessage(error, t) }}
-        <button class="text-button" type="button" @click="load">
-          {{ t('app.retry') }}
+      <p v-if="error" role="status" class="ai-notice read-retry-notice">
+        <span>{{ aiErrorMessage(error, t) }}</span>
+        <button
+          class="button secondary data-read-button"
+          type="button"
+          :disabled="loading || busy || keyRemovalPending"
+          @click="load"
+        >
+          <Icon name="refresh" :size="16" />{{ t('app.retry') }}
         </button>
       </p>
     </form>
@@ -626,7 +639,7 @@ onBeforeUnmount(() => {
           {{ busy ? m('working') : m('saveModel') }}
         </button>
         <button
-          class="text-button ai-refresh-models"
+          class="button secondary ai-refresh-models"
           type="button"
           :disabled="
             busy ||
@@ -637,7 +650,7 @@ onBeforeUnmount(() => {
           "
           @click="catalog.read(true)"
         >
-          {{ m('refreshModels') }}
+          <Icon name="refresh" :size="16" />{{ m('refreshModels') }}
         </button>
       </div>
     </form>

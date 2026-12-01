@@ -15,7 +15,7 @@ jobs:
   checks:
     name: Release checks (amd64)
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 120
     container: node:26.13.0-bookworm
     services:
       db:
@@ -78,13 +78,16 @@ jobs:
         run: pnpm run build
       - name: Install Chromium
         run: pnpm exec playwright install --with-deps chromium
-      - name: Core browser regressions
-        run: >-
-          pnpm exec playwright test --config frontend/playwright.ci.config.mjs
-          r4-auth.spec.js r3-sync.spec.js card-editing.spec.js
-          r8-series.spec.js r8-date-range.spec.js r9-presentation.spec.js
-          r13-board-search.spec.js r14-timezone.spec.js
-          r16-ai-summary.spec.js r16-ai-summary-visual.spec.js
+      - name: Build isolated component test hosts
+        env:
+          PUBLIC_COMPONENT_HOST_DIR: ${{ github.workspace }}/.work/component-hosts
+        run: node frontend/tests/browser/component-hosts/build-hosts.mjs
+      - name: Full browser regressions
+        env:
+          PUBLIC_COMPONENT_HOST_DIR: ${{ github.workspace }}/.work/component-hosts
+          R7_GROUP_AUTHOR_FIXTURE: '1'
+          R7_AF_COMPONENT_HOST: '1'
+        run: pnpm exec playwright test --config frontend/playwright.ci.config.mjs
       - name: Reject skipped or empty browser run
         run: node scripts/ci/check-browser-results.cjs test-results/browser.json
       - name: Save test reports

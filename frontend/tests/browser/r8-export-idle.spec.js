@@ -66,7 +66,9 @@ async function fixture(page) {
       path = new URL(request.url()).pathname;
     let code = 200,
       body = {};
-    if (path === '/api/auth/me')
+    if (path === '/api/boards/trash')
+      body = { items: [], pagination: { total: 0, page: 1, pages: 1 } };
+    else if (path === '/api/auth/me')
       body = {
         sessionId: authSession,
         user: { sub: actor, name: 'Example', type: 'ldap' },

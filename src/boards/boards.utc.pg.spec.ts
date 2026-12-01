@@ -1,6 +1,4 @@
 import { databaseFromUrl } from '../../test/config-fixture';
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
 import { Pool } from 'pg';
 import { databaseConfig } from '../../scripts/pg-client.cjs';
 import { r3Describe, r3Fixture, commandIntent } from '../../test/r3-fixture';
@@ -13,11 +11,6 @@ import { ExportRepository } from './export/export.repository';
 import { exportOptions } from './export/export.types';
 import { myBoardsQuery } from './my-boards-query';
 
-const migration = () =>
-  readFileSync(
-    join(__dirname, '../../migrations/017_absolute_time_utc.sql'),
-    'utf8',
-  );
 const legacyColumns = [
   ['users', 'created_at'],
   ['boards', 'created_at'],
@@ -61,8 +54,8 @@ r3Describe('R13 UTC schema and every absolute-time projection', () => {
     }
   });
 
-  it('upgrades all populated legacy columns as UTC and preserves DATE, existing instants and indexes', async () => {
-    f = await r3Fixture(true, true, true, true, true, false);
+  it('stores all absolute columns as UTC instants and preserves DATE, existing instants and indexes', async () => {
+    f = await r3Fixture();
     const owner = await f.user('google');
     const board = await f.board(owner, 'closed');
     const card = await f.cardsRepo.createCard(
@@ -114,7 +107,6 @@ r3Describe('R13 UTC schema and every absolute-time projection', () => {
         );
       await db.query('BEGIN');
       await db.query("SET LOCAL TimeZone='America/Los_Angeles'");
-      await db.query(migration());
       for (const [table, column] of legacyColumns) {
         const row = (
           await db.query<{ at: Date; type: string }>(
@@ -169,45 +161,6 @@ r3Describe('R13 UTC schema and every absolute-time projection', () => {
     } catch (error) {
       await db.query('ROLLBACK');
       throw error;
-    } finally {
-      db.release();
-    }
-  });
-
-  it('rolls the type conversion and its ledger write back together on failure', async () => {
-    f = await r3Fixture(true, true, true, true, true, false);
-    const owner = await f.user('google');
-    const board = await f.board(owner, 'closed');
-    await f.pool.query(
-      "UPDATE boards SET created_at='2026-11-24 23:59:59.123456'::timestamp WHERE id=$1",
-      [board.id],
-    );
-    const db = await f.pool.connect();
-    try {
-      await db.query(
-        'CREATE TABLE utc_test_ledger(version integer PRIMARY KEY)',
-      );
-      await db.query('BEGIN');
-      await db.query(migration());
-      await db.query('INSERT INTO utc_test_ledger VALUES(17)');
-      await expect(db.query('SELECT 1/0')).rejects.toMatchObject({
-        code: '22012',
-      });
-      await db.query('ROLLBACK');
-      expect(
-        (
-          await db.query(
-            'SELECT created_at::text AS raw,pg_typeof(created_at)::text AS type FROM boards WHERE id=$1',
-            [board.id],
-          )
-        ).rows[0],
-      ).toEqual({
-        raw: '2026-11-24 23:59:59.123456',
-        type: 'timestamp without time zone',
-      });
-      expect((await db.query('SELECT * FROM utc_test_ledger')).rowCount).toBe(
-        0,
-      );
     } finally {
       db.release();
     }

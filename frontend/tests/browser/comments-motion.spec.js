@@ -117,7 +117,7 @@ test('comments expand and collapse smoothly, keep drafts through rapid toggles a
   const people = page.locator('.participants-toggle');
   if ((await people.getAttribute('aria-expanded')) === 'true')
     await people.click();
-  await expect(page.locator('.board-sidebar')).toHaveCount(0);
+  await expect(page.locator('.people-sidebar')).toHaveCount(0);
   await toggle.click();
   await settled();
   await expect(input).toHaveValue('Keep my comment draft');

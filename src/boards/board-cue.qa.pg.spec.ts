@@ -95,14 +95,14 @@ r3Describe('Independent ephemeral board signal admission and ordering', () => {
     socket.on('board:signal', (signal: Signal) => signals.push(signal));
     const binding = { boardId, joinRequestId: randomUUID() };
     const pending = once<Snapshot>(socket, 'board:state');
-    const ack: Reply = await socket.timeout(5000).emitWithAck('board:join', {
+    const ack = (await socket.timeout(5000).emitWithAck('board:join', {
       ...binding,
       requestId: randomUUID(),
       admissionId: randomUUID(),
       admissionMode: 'enter',
       boardProtocol: 'anonymous-v3',
       expectedLifecycleGeneration: generation,
-    });
+    })) as Reply;
     expect(ack.ok).toBe(true);
     return { socket, binding, snapshot: await pending, signals };
   }
@@ -114,15 +114,15 @@ r3Describe('Independent ephemeral board signal admission and ordering', () => {
     expectedLifecycleGeneration: peer.snapshot.board.lifecycleGeneration,
     ...extra,
   });
-  const send = (peer: Peer, payload = input(peer)) =>
-    peer.socket
+  const send = async (peer: Peer, payload = input(peer)) =>
+    (await peer.socket
       .timeout(5000)
-      .emitWithAck('board:cue', payload) as Promise<Reply>;
+      .emitWithAck('board:cue', payload)) as Reply;
   const cues = (peer: Peer) =>
     peer.signals.filter((signal) => signal.event === 'event:board:cue');
   const state = async (id: string) =>
     (
-      await f.observer.query(
+      await f.observer.query<{ value: unknown }>(
         `SELECT jsonb_build_object(
     'board',(SELECT to_jsonb(b) FROM boards b WHERE id=$1),
     'receipts',(SELECT count(*) FROM board_command_receipts),
@@ -130,7 +130,7 @@ r3Describe('Independent ephemeral board signal admission and ordering', () => {
     'quota',(SELECT COALESCE(jsonb_agg(to_jsonb(q)),'[]') FROM ai_summary_daily_quota q)) AS value`,
         [id],
       )
-    ).rows[0].value as unknown;
+    ).rows[0].value;
 
   beforeAll(async () => {
     f = await r3Fixture();
@@ -272,7 +272,7 @@ r3Describe('Independent ephemeral board signal admission and ordering', () => {
     });
     await entered.wait;
     const queued = gate(),
-      nativeRun = coordinator.run.bind(coordinator);
+      nativeRun = coordinator.run.bind(coordinator) as typeof coordinator.run;
     jest.spyOn(coordinator, 'run').mockImplementationOnce((id, operation) => {
       const result = nativeRun(id, operation);
       queued.release();
@@ -300,11 +300,11 @@ r3Describe('Independent ephemeral board signal admission and ordering', () => {
     peer.socket.disconnect();
     const trash = app.get(BoardTrashService);
     const revision = (
-      await f.pool.query(
+      await f.pool.query<{ revision: string }>(
         'SELECT commit_revision::text AS revision FROM boards WHERE id=$1',
         [board.id],
       )
-    ).rows[0].revision as string;
+    ).rows[0].revision;
     const trashed = await trash.trash(owner, board.id, {
       ...commandIntent(),
       expectedLifecycleGeneration: '0',

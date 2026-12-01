@@ -7,7 +7,6 @@ const {
   parseConfigArgs,
   safeConfigError,
 } = require('./app-config.cjs');
-const { verifyBaseline } = require('./migration-baseline.cjs');
 
 const LOCK = [1464689231, 210001];
 const ERROR_CODES = new Set([
@@ -27,13 +26,7 @@ const ERROR_CODES = new Set([
   'MIGRATION_LEDGER_EMPTY_NONEMPTY_SCHEMA',
   'MIGRATION_SQL_FAILED',
   'MIGRATION_COMMIT_OUTCOME_UNKNOWN',
-  'BASELINE_MANIFEST_INVALID',
-  'BASELINE_SOURCE_MISMATCH',
-  'BASELINE_SERVER_VERSION_UNSUPPORTED',
-  'BASELINE_SCHEMA_MISMATCH',
-  'BASELINE_DATA_INVALID',
-  'BASELINE_ALREADY_TRACKED',
-  'BASELINE_REQUIRED',
+  'MIGRATION_UNTRACKED_SCHEMA',
 ]);
 const CREATE_LEDGER = `CREATE TABLE public.schema_migrations (
   version integer PRIMARY KEY CHECK(version>0),
@@ -184,16 +177,9 @@ function verifyLedger(rows, files) {
       throw new Error('MIGRATION_LEDGER_HISTORY_MISMATCH');
     if (row.checksum !== file.checksum)
       throw new Error('MIGRATION_CHECKSUM_MISMATCH');
-    if (!['applied', 'baseline'].includes(row.kind) || !row.applied_at)
+    if (row.kind !== 'applied' || !row.applied_at)
       throw new Error('MIGRATION_LEDGER_INVALID');
   }
-  if (
-    rows.some((row) => row.kind === 'baseline') &&
-    (rows.length < 4 ||
-      rows.slice(0, 4).some((row) => row.kind !== 'baseline') ||
-      rows.slice(4).some((row) => row.kind !== 'applied'))
-  )
-    throw new Error('MIGRATION_LEDGER_INVALID');
 }
 
 async function transaction(client, operation) {
@@ -219,11 +205,8 @@ async function transaction(client, operation) {
 async function runMigrations({
   config,
   directory = resolve(__dirname, '../migrations'),
-  baseline = false,
-  preflight = false,
   log = () => {},
 } = {}) {
-  if (baseline && preflight) throw new Error('MIGRATION_ARGUMENT_INVALID');
   if (!config) throw new Error('CONFIG_INVALID config');
   const options = databaseConfig(config.database, {
     connectionTimeoutMillis: 5000,
@@ -247,34 +230,9 @@ async function runMigrations({
         "SELECT to_regclass('public.schema_migrations') IS NOT NULL AS present",
       )
     ).rows[0].present;
-    if (preflight) {
-      if (exists) throw new Error('BASELINE_ALREADY_TRACKED');
-      try {
-        await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
-        await verifyBaseline(client, files, true);
-      } finally {
-        await client.query('ROLLBACK');
-      }
-      log('BASELINE_PREFLIGHT_OK through=004');
-      return;
-    }
-    if (baseline) {
-      if (exists) throw new Error('BASELINE_ALREADY_TRACKED');
-      await transaction(client, async () => {
-        await verifyBaseline(client, files);
-        await client.query(CREATE_LEDGER);
-        for (const file of files.slice(0, 4))
-          await client.query(
-            "INSERT INTO public.schema_migrations(version,name,checksum,kind) VALUES($1,$2,$3,'baseline')",
-            [file.version, file.name, file.checksum],
-          );
-      });
-      log('BASELINE_APPLIED through=004');
-      return;
-    }
     if (!exists) {
       if (await hasUntrackedObjects(client))
-        throw new Error('BASELINE_REQUIRED');
+        throw new Error('MIGRATION_UNTRACKED_SCHEMA');
       await transaction(client, () => client.query(CREATE_LEDGER));
     }
     const rows = (
@@ -322,18 +280,9 @@ async function main() {
     process.argv.slice(2),
     true,
   );
-  if (
-    args.length > 1 ||
-    (args.length === 1 &&
-      !['baseline-current-through004', 'preflight-current-through004'].includes(
-        args[0],
-      ))
-  )
-    throw new Error('MIGRATION_ARGUMENT_INVALID');
+  if (args.length) throw new Error('MIGRATION_ARGUMENT_INVALID');
   await runMigrations({
     config: loadConfig(configPath),
-    baseline: args[0] === 'baseline-current-through004',
-    preflight: args[0] === 'preflight-current-through004',
     log: console.log,
   });
 }

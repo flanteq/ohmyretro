@@ -4,6 +4,86 @@
 
 ## [unreleased]
 
+## [1.0.0] — 2026-12-01
+
+### Added
+
+- Timer settings include an enabled-by-default automatic phase transition switch
+  for owners and moderators. Disabling it keeps the current phase when time runs
+  out, so discussion can continue with another timed topic. The setting is saved
+  with the board and synchronized across participants. The switch sits below
+  the timer controls and is shown together with them.
+
+- Short synthesized timer sounds warn during the final ten seconds, with a
+  personal sound control beside the timer. No audio files are downloaded;
+  browser activation and background restrictions apply.
+
+### Changed
+
+- Fresh installations use a single `001_initial.sql` baseline. Migration history
+  keeps checksum, transaction and concurrent-start guards; the worker verifies
+  the complete history without applying migrations. Development-only legacy
+  baseline commands have been removed.
+
+- The default concurrent board limit is 20, with 50 connections per board.
+  Hardware guidance documents verified comfortable operation with 1,000
+  simultaneous participants; explicit configuration can override the default.
+
+- AI generation requires at least one board card. Empty-board requests are
+  rejected before creating a job, reserving quota or locking the board; the
+  disabled request button explains why in a tooltip.
+
+- Saving manual summary edits also confirms freshness against the board state
+  shown to the owner. Owners can confirm a stale summary without editing or
+  regenerating; neither action consumes AI quota. Later board changes make it
+  stale again. Conflicts preserve drafts; restoring the original clears manual
+  confirmation and restores the original freshness check.
+
+- AI providers receive JSON with named fields: column positions are separate
+  from actual card counts, and group relationships, vote counts and comment
+  counts are explicit. Saved-summary freshness checks retain the existing
+  canonical source format.
+
+- Export menus offer an enabled-by-default “Include AI summary” checkbox when a
+  current saved summary is available. Turning it off omits the summary from the
+  selected PDF or Markdown report without deleting it.
+
+- Board creation and series continuation use a compact, stable slot count and
+  contextual hints for privacy modes and passwords. Russian labels consistently
+  use the localized name for Blind mode.
+
+- Action item forms use separate dialogs with standard discard confirmation.
+  From the task list, closing an editor returns to that list for both current
+  and earlier retrospectives. A card's creation shortcut opens only the form:
+  cancelling returns to the board, and successful creation opens the task list.
+  The shared refresh action sits beside the current-retrospective heading on
+  the board and in MyBoards. Linked-card navigation on the board reuses search
+  highlighting, stack expansion and scrolling. The previous-retrospective
+  section is omitted when no unfinished items are available.
+
+- The timer stays visible on the board and during presentations, using a clock
+  with running/stopped markers. It shows `--:--` before starting or after a manual
+  stop, and holds `0:00` for one minute after expiry before resetting the display.
+
+- Modal dialogs use consistent dismissal and unsaved-change protection. Outside
+  clicks no longer close them; board search remains dismissible outside.
+  Confirmation dialogs offer explicit choices without a close icon.
+  Series history uses a fixed heading, a separate series name and a full Refresh
+  button near the top, with consistent phase and current-meeting badges.
+
+- Slot and model-list refresh, loading current settings and data-read retries
+  use consistent buttons with icons. An incompatible open board offers a compact
+  page-reload button; ordinary connection recovery remains a separate action.
+
+- Participants, retrospective controls and presentation sidebars use consistent,
+  compact top and side heading spacing. The participant total remains on the
+  list toggle without a duplicate count in the panel heading.
+
+- Board controls use a compact layout on narrow screens, including card footers
+  with vote, comment and group counts. Presentation controls remain interactive
+  when switching between sidebars. Background refreshes keep phase and
+  participant-role menus open when their state and permissions are unchanged.
+
 ## [0.12.0] — 2026-11-28
 
 ### Added

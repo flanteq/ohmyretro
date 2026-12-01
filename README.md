@@ -83,9 +83,9 @@ Production requires an HTTPS reverse proxy. No separate frontend server is neede
 Enabling AI features adds a worker container using the same image. All other
 features work without it.
 
-Synthetic tests confirmed comfortable operation with **1,500 concurrent
-participants: 30 boards with 50 people each**, on the hardware described in the
-documentation. Defaults are 30 active boards and 50 connections per board;
+Synthetic tests confirmed comfortable operation with **1,000 concurrent
+participants: 20 boards with 50 people each**, on the hardware described in the
+documentation. Defaults are 20 active boards and 50 connections per board;
 administrators can adjust them to match their installation's resources.
 See [hardware requirements](docs/hardware-requirements_EN.md) for server sizing
 and the limits of these estimates.

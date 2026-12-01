@@ -17,7 +17,7 @@ import { SessionService } from '../auth/session.service';
 import { SecuritySettings } from '../auth/security.settings';
 import { RateLimiter } from '../auth/rate-limiter';
 import { FrontendController } from '../frontend/frontend.controller';
-import { gatewayInternals } from '../../test/test-types';
+import { gatewayInternals, stub } from '../../test/test-types';
 
 r3Describe('R5 real HTTP and acknowledged WS boundaries', () => {
   let f: Awaited<ReturnType<typeof r3Fixture>>,
@@ -342,6 +342,9 @@ r3Describe('R5 real HTTP and acknowledged WS boundaries', () => {
     const hash = await bcrypt.hash('test', 4);
     // The controller uses the application's repository; avoid a real board mutation.
     const repo = app.get(BoardsRepository);
+    const current = jest
+      .spyOn(repo, 'getBoardById')
+      .mockResolvedValue(stub({ id, lifecycle_generation: '0' }));
     const lookup = jest
       .spyOn(repo, 'getBoardPassword')
       .mockResolvedValue({ password_hash: hash });
@@ -405,6 +408,7 @@ r3Describe('R5 real HTTP and acknowledged WS boundaries', () => {
       deleted.mockRestore();
       auth.mockRestore();
       lookup.mockRestore();
+      current.mockRestore();
     }
   });
   it('returns one ACK for null in every WS handler, then permits a valid join', async () => {

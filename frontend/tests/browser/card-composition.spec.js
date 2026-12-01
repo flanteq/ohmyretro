@@ -95,7 +95,8 @@ test('expanded stacks precede parent comments and keep each discussion attached 
   const people = page.locator('.participants-toggle');
   if ((await people.getAttribute('aria-expanded')) === 'true')
     await people.click();
-  await expect(page.locator('.board-sidebar')).toHaveCount(0);
+  await expect(page.locator('.people-sidebar')).toHaveCount(0);
+  await expect(people).toHaveAttribute('aria-expanded', 'false');
   const parent = page.locator(`[data-card-id="${parentId}"]`);
   const footer = parent.locator(':scope > .card-face > .card-footer');
   const comments = parent.locator(':scope > .card-face > .comments');

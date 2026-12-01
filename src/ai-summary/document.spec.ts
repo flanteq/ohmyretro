@@ -29,6 +29,7 @@ describe('Versioned bounded AI summary document', () => {
     const text = '## Title\r\n\r\n- **Result**';
     for (const prompt of [
       SUMMARY_MARKDOWN_PROMPT_VERSION,
+      'summary-markdown-v5',
       'summary-markdown-v4',
       'summary-markdown-v3',
     ])

@@ -29,6 +29,7 @@ export type BoardTimerSnapshot =
 export type BoardTimerRow = BoardTimer & { board_id: string };
 export type BoardRow = import('./board-visibility').BoardVisibility & {
   anonymous: boolean;
+  timer_auto_transition: boolean;
   id: string;
   series_id?: string | null;
   series?: import('./series/types').SeriesSummary | null;
@@ -58,6 +59,7 @@ export type BoardPhaseState = Pick<
   | 'hide_ideas'
   | 'hide_votes'
   | 'anonymous'
+  | 'timer_auto_transition'
 > & {
   commit_revision?: string;
   last_activity_at?: Date;

@@ -14,11 +14,7 @@ const resource = createSeriesResource({
   isCurrent: () => isSessionCurrent(actor),
   onDenied: () => emit('denied'),
 });
-const title = computed(() =>
-  resource.state.data?.series?.name?.trim()
-    ? `${t('app.series.series')}: ${resource.state.data.series.name}`
-    : t('app.series.history'),
-);
+const seriesName = computed(() => resource.state.data?.series?.name?.trim());
 async function read(next = page.value) {
   page.value = next;
   const result = await resource.read(
@@ -43,8 +39,31 @@ onBeforeUnmount(() => {
 });
 </script>
 <template>
-  <Modal :title="title" class="series-history-dialog" @close="emit('close')">
-    <p v-if="resource.state.loading" role="status">{{ t('app.loading') }}</p>
+  <Modal
+    :title="t('app.series.history')"
+    class="series-history-dialog"
+    @close="emit('close')"
+  >
+    <div class="series-history-heading">
+      <p v-if="seriesName" class="series-history-name">
+        {{ t('app.series.series') }}: {{ seriesName }}
+      </p>
+      <button
+        type="button"
+        class="button secondary series-history-refresh"
+        :disabled="resource.state.loading"
+        @click="read()"
+      >
+        <Icon name="refresh" :size="16" />{{ t('app.series.refresh') }}
+      </button>
+    </div>
+    <p
+      v-if="resource.state.loading"
+      :class="{ 'visually-hidden': resource.state.data }"
+      role="status"
+    >
+      {{ t('app.loading') }}
+    </p>
     <p v-if="resource.state.error" role="status">{{ t('app.unavailable') }}</p>
     <ul v-if="resource.state.data?.items.length" class="series-history-list">
       <li v-for="board in resource.state.data.items" :key="board.id">
@@ -59,9 +78,11 @@ onBeforeUnmount(() => {
             t('app.anonymity.label')
           }}</span>
           <span class="phase-label">{{ t(`ui.phase.${board.phase}`) }}</span
-          ><span v-if="board.id === boardId" class="history-current">{{
-            t('app.series.currentMeeting')
-          }}</span>
+          ><span
+            v-if="board.id === boardId"
+            class="phase-label history-current"
+            >{{ t('app.series.currentMeeting') }}</span
+          >
         </div>
       </li>
     </ul>
@@ -71,16 +92,11 @@ onBeforeUnmount(() => {
     >
       {{ t('app.series.noHistory') }}
     </p>
-    <footer class="series-history-footer">
-      <button
-        type="button"
-        class="text-button"
-        :disabled="resource.state.loading"
-        @click="read()"
-      >
-        <Icon name="refresh" :size="16" />{{ t('app.series.refresh') }}
-      </button>
-      <div v-if="resource.state.data?.pagination.pages > 1" class="pagination">
+    <footer
+      v-if="resource.state.data?.pagination.pages > 1"
+      class="series-history-footer"
+    >
+      <div class="pagination">
         <button
           class="icon-button"
           :disabled="resource.state.loading || page <= 1"

@@ -169,7 +169,7 @@ not replace the selected CA set. Combining `rejectUnauthorized: false` with
 
 | Field | Purpose and default |
 | --- | --- |
-| `maxConcurrent` | Maximum number of simultaneously occupied board slots; default `30` |
+| `maxConcurrent` | Maximum number of simultaneously occupied board slots; default `20` |
 | `maxConnectionsPerBoard` | Maximum Socket.IO connections per board; default `50` |
 | `trashRetentionDays` | Retention period for regular boards in the trash, in days; default `14`, allowed integers `1–3650` |
 

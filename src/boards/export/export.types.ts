@@ -20,6 +20,7 @@ export type ExportOptions = {
   expectedLifecycleGeneration?: string;
   format: 'pdf' | 'markdown';
   includeAuthors: boolean;
+  includeAiSummary?: boolean;
   locale: 'ru' | 'en';
 };
 export function exportOptions(value: unknown): ExportOptions {
@@ -30,6 +31,7 @@ export function exportOptions(value: unknown): ExportOptions {
         ![
           'format',
           'includeAuthors',
+          'includeAiSummary',
           'locale',
           'expectedLifecycleGeneration',
         ].includes(key),
@@ -37,6 +39,8 @@ export function exportOptions(value: unknown): ExportOptions {
     !['pdf', 'markdown'].includes(value.format as string) ||
     (value.includeAuthors !== undefined &&
       typeof value.includeAuthors !== 'boolean') ||
+    (value.includeAiSummary !== undefined &&
+      typeof value.includeAiSummary !== 'boolean') ||
     (value.locale !== undefined &&
       !['ru', 'en'].includes(value.locale as string))
   )
@@ -50,6 +54,7 @@ export function exportOptions(value: unknown): ExportOptions {
       : { expectedLifecycleGeneration }),
     format: value.format as ExportOptions['format'],
     includeAuthors: value.includeAuthors !== false,
+    includeAiSummary: value.includeAiSummary !== false,
     locale: (value.locale ?? 'ru') as ExportOptions['locale'],
   };
 }

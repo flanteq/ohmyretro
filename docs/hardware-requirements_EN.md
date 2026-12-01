@@ -1,102 +1,79 @@
-# What server does OhMyRetro need?
+# Server sizing for OhMyRetro
 
 [Русский](hardware-requirements_RU.md) | **English**
 
-Recommendations dated **November 17, 2026** for OhMyRetro **0.5.0**. They apply
-to one OhMyRetro instance with PostgreSQL and an HTTPS proxy. Here, users means
-**simultaneously connected board participants**, including observers, rather
-than all registered accounts.
+Updated **December 1, 2026** for a standalone installation: one OhMyRetro
+instance, PostgreSQL and an HTTPS proxy. Participants means concurrently
+connected board users, including observers, rather than all registered accounts.
 
-## What testing has confirmed
+## Verified capacity
 
-**Comfortable operation with 1500 concurrent participants was confirmed by
-synthetic tests: 30 boards with 50 people each.** Checks covered card creation
-and editing, votes, comments and state updates for other participants, beyond
-merely keeping connections open.
+**Synthetic testing confirmed comfortable operation with 1,000 concurrent
+participants: 20 boards with 50 people each.** Checks covered card creation
+and editing, votes, comments, timers, phase and role changes, avatars and delivery
+to other participants. Synchronized requests and reconnection also passed.
+Database and client-state checks found no lost changes or discrepancies.
+
+Target latency for main actions and typical delivery is **p95 ≤300 ms,
+p99 ≤1 second**. These are percentiles, not a maximum for every request.
+During short bursts of simultaneous actions (**burst load**), individual
+responses can exceed 300 ms; these brief peaks do not indicate sustained latency.
+The verified comfortable capacity is the stated 1,000 participants; we make no
+such claim for higher loads.
 
 Test server:
 
-- **AMD Ryzen 3 3200G, 4 cores / 4 threads** processor;
-- **12 GB of RAM** — about 11.1 GiB was available to the system;
-- database on **two SSDs mirrored in RAID1**;
-- application and database on the same server, alongside other services.
+- **AMD Ryzen 3 3200G, 4 cores / 4 threads**;
+- **12 GB RAM**, with about 11.1 GiB available to the system;
+- PostgreSQL on **two SSDs in RAID1**;
+- application and database on the same host, alongside other services.
 
-During the successful check, the application could use up to one core and
-1.5 GiB of memory, and PostgreSQL up to one and a half cores and 1 GiB. These
-are test installation limits, rather than a requirement to buy separate servers
-for each component. A smaller server with 6–8 GB of memory was not tested.
+The application and PostgreSQL had no container CPU quotas. Their memory limits
+were 1.5 GiB and 1 GiB respectively. These describe the test setup, not a
+recommendation to restrict production CPU. A server with 6–8 GB RAM was not
+tested separately.
 
-**2000 participants — 40 boards with 50 people each — completed the test without
-widespread failure after application and database CPU limits were removed.
-However, comfortable operation was not confirmed.** Latency exceeded the target
-bounds: at least 95% of actions and their display to another participant should
-complete within **300 ms**, and at least 99% within **1 second**. Under this load,
-some operations were slower and occasional background state update timeouts
-occurred. Therefore, 2000 cannot be treated as a confirmed comfortable capacity.
+The main load ran for 10 minutes, followed by short synchronization and
+reconnection checks. The test used HTTP/Socket.IO clients, not 1,000 browsers.
+WAN latency, interface rendering and multi-day operation were not tested.
+Results also depend on card counts, discussion history and simultaneous activity.
 
-Tests were synthetic and ran for 10 minutes per load step. They did not assess
-users' internet speeds, browser rendering or continuous operation over multiple
-days. Actual load also depends on the number of cards, discussion history and
-how frequently participants act simultaneously.
+## Starting configurations
 
-## Guidelines for choosing a server
+These are approximate starting budgets for a dedicated server running the
+application, PostgreSQL and an HTTPS proxy. Add resources for other services
+separately. The estimates assume up to 50 connections per board.
 
-The table gives an **approximate starting budget for a dedicated server** running
-the application, PostgreSQL and an HTTPS proxy. Add resources for other services
-separately. Participant counts assume distribution across boards with **up to
-50 people per board**; other load distributions should be tested separately.
-
-| Concurrent participants | CPU | RAM | How to use this recommendation |
+| Concurrent participants | CPU | RAM | Basis |
 | --- | --- | --- | --- |
 | Up to 200 | 2 modern cores | 4 GB | Estimated starting configuration |
-| Up to 500 | 2–4 modern cores | 4–6 GB | Estimate; prefer the upper end for a shared server |
-| Up to 1000 | 4 modern cores | 6–8 GB | Estimated budget with headroom for the OS and database |
-| Up to 1500 | 4 modern cores | 8 GB | Based on successful tests on a 12 GB server; the 8 GB variant was not tested separately |
-| Up to 2000 | 6 fast cores | 8–12 GB | Only a preliminary configuration for the next test; comfortable operation on it is unconfirmed |
+| Up to 500 | 2–4 modern cores | 4–6 GB | Estimate; prefer the upper end on a shared host |
+| Up to 1,000 | 4 modern cores | 8–12 GB | Verified on a 12 GB server; the 8 GB variant was not tested separately |
 
-For PostgreSQL, use an **SSD with sustained write performance**, preferably one
-that maintains performance during simultaneous small writes. Consider NVMe for
-high loads. Running the database on an HDD may significantly change the result;
-the confirmed capacity above does not apply to HDDs. Size the disk for board
-history, avatars, backups and free space for database maintenance.
+Use an **SSD with consistent write performance** for PostgreSQL, particularly
+for concurrent small writes. Consider NVMe for demanding workloads. Slow reads,
+writes or synchronous persistence can increase latency and cause timeouts even
+with CPU and memory available. The SSD result is not guaranteed for HDDs or
+other slower storage. Allow space for board history, avatars, backups and
+database maintenance.
 
-The same number of virtual cores from different providers does not mean equal
-performance. Single-core speed and CPU availability without heavy contention
-from neighbors matter. If the server hosts other applications, leave headroom:
-for example, plan for about **1200 participants instead of 1500**. This illustrates
-20% headroom, rather than another tested load level.
+Equal virtual core counts do not guarantee equal performance: core speed and
+contention matter. Leave headroom on a shared server; for example, plan for
+about 800 participants instead of 1,000. This illustrates a 20% reserve, not
+another independently tested load point.
 
-## Why latency increases under load
-
-Actions within one board are processed sequentially so participants see a
-consistent state. A burst of simultaneous actions grows that queue. The database
-also checks access and durably saves changes; time spent on these checks and
-writes adds to the queue wait.
-
-Container CPU limits amplified the problem. Removing them allowed the test with
-2000 participants to complete, but did not bring all latency back within target
-bounds. This means allocated core count is not the only factor: sequential
-processing speed, database access and disk writes also matter. The tests
-performed cannot isolate each cause's contribution. No signs of memory shortage
-were observed; simply adding RAM is not a proven solution.
-
-For **another 500 participants beyond the tested 1500**, a reasonable next test
-environment is a dedicated server with **6 fast cores, 8–12 GB of memory and a
-fast SSD/NVMe**. A database guideline is the ability to use about **2 cores** with
-40 full boards. This is an engineering estimate with headroom, **not an actual
-test result for that configuration or a guarantee of support for 2000 participants**.
-More cores alone do not speed up processing within one board; further application
-changes may be needed. Before increasing production limits, repeat the test on
-the selected server with the expected volume of data and activity.
+More cores alone do not speed up sequential work on one board. Test your chosen
+server with representative data and activity before exceeding verified capacity;
+raising a limit does not add resources.
 
 ## Installation limits
 
-The defaults chosen based on testing are **30 simultaneously open boards and
-50 connections per board**. Administrators can configure them; see the
-[operations guide](deployment_EN.md).
+The defaults are **20 simultaneously occupied board slots and 50 connections
+per board**. Explicit `boards.maxConcurrent` and `boards.maxConnectionsPerBoard`
+values in `config.yml` take precedence. See the
+[deployment guide](deployment_EN.md).
 
-Boards can be stored and created regardless of the number of free slots. An
-open board occupies a slot, including a completed board currently being viewed;
-a short reconnect reservation also counts. Raising limits does not increase
-the server's actual performance. There is no confirmed configuration for
-2500 participants yet.
+Boards can be created and stored regardless of free slots. A board occupies a
+slot while connected users view it, including a completed retrospective; pending
+authorized admissions and short reconnect reservations also count. Raising the
+configured limits requires separate performance verification.

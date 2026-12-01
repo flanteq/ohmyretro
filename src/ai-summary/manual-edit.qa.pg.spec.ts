@@ -1,3 +1,4 @@
+import { nonemptyAiBoard } from '../../test/ai-generation-fixture';
 import { randomUUID } from 'node:crypto';
 import {
   commandIntent,
@@ -27,13 +28,19 @@ r3Describe('Independent saved source CAS and writer ordering', () => {
   let service: AiSummaryService, owner: AuthUserExtended;
   let board: { id: string; columns: string[] }, generation: string;
   const original = '## Original\r\n\r\n**untouched** &copy;  \r\n';
-  const config = () => testConfig({ ai: { summary: syntheticAiSummary() } });
+  const config = () =>
+    testConfig({
+      ai: {
+        summary: { ...syntheticAiSummary(), quotas: { systemDailyLimit: 2 } },
+      },
+    });
   const makeService = (enabled = true) =>
     new AiSummaryService(
       new AiSummaryRepository(f.pool, new SqlClock()),
       f.sessions,
       enabled ? config() : testConfig(),
     );
+  let initialSourceDigest: string;
   const edit = (sourceText = 'Owner draft', revision = '1') => ({
     ...commandIntent(),
     expectedLifecycleGeneration: '0',
@@ -41,6 +48,7 @@ r3Describe('Independent saved source CAS and writer ordering', () => {
     expectedContentRevision: revision,
     sourceText,
     sourceFormat: 'plain_text',
+    expectedSourceDigest: initialSourceDigest,
   });
   const revert = (revision: string) => ({
     ...commandIntent(),
@@ -51,14 +59,22 @@ r3Describe('Independent saved source CAS and writer ordering', () => {
   });
   const row = async () =>
     (
-      await f.observer.query(
+      await f.observer.query<{ value: Record<string, unknown> }>(
         'SELECT to_jsonb(s) AS value FROM board_ai_summaries s WHERE board_id=$1',
         [board.id],
       )
-    ).rows[0]?.value as Record<string, unknown> | undefined;
+    ).rows[0]?.value;
   const state = async () =>
     (
-      await f.observer.query(
+      await f.observer.query<{
+        value: {
+          board: Record<string, unknown>;
+          saved: unknown;
+          receipts: unknown;
+          jobs: unknown;
+          quota: unknown;
+        };
+      }>(
         `SELECT jsonb_build_object(
     'board',(SELECT to_jsonb(b) FROM boards b WHERE id=$1),
     'saved',(SELECT to_jsonb(s) FROM board_ai_summaries s WHERE board_id=$1),
@@ -67,13 +83,7 @@ r3Describe('Independent saved source CAS and writer ordering', () => {
     'quota',(SELECT COALESCE(jsonb_agg(to_jsonb(q) ORDER BY user_id,local_date),'[]') FROM ai_summary_daily_quota q)) AS value`,
         [board.id],
       )
-    ).rows[0].value as {
-      board: Record<string, unknown>;
-      saved: unknown;
-      receipts: unknown;
-      jobs: unknown;
-      quota: unknown;
-    };
+    ).rows[0].value;
   async function queued() {
     const command = { ...commandIntent(), expectedLifecycleGeneration: '0' };
     const preview = await service.preview(owner, board.id, command);
@@ -86,7 +96,9 @@ r3Describe('Independent saved source CAS and writer ordering', () => {
   async function blockingSave(input: ReturnType<typeof edit>) {
     const entered = gate(),
       proceed = gate();
-    const native = service.repo.bump.bind(service.repo);
+    const native = service.repo.bump.bind(
+      service.repo,
+    ) as typeof service.repo.bump;
     jest.spyOn(service.repo, 'bump').mockImplementationOnce(async (...args) => {
       const result = await native(...args);
       entered.release();
@@ -118,12 +130,13 @@ r3Describe('Independent saved source CAS and writer ordering', () => {
       'DELETE FROM board_command_receipts; DELETE FROM boards; DELETE FROM ai_summary_daily_quota; DELETE FROM user_ai_profiles; DELETE FROM auth_sessions; DELETE FROM users',
     );
     owner = await f.user('google');
-    board = await f.board(owner, 'closed');
+    board = await nonemptyAiBoard(f, owner, 'closed');
     service = makeService();
     generation = randomUUID();
     const db = await f.pool.connect();
     try {
       const context = await captureContext(db, board.id);
+      initialSourceDigest = context.digest;
       await db.query(
         `INSERT INTO board_ai_summaries(board_id,generation_id,source_digest,digest_version,prompt_version,result_schema_version,text,generated_at,provider,model)
         VALUES($1,$2,$3,'cards-counts-v2','summary-markdown-v5','limited-markdown-v1',$4,clock_timestamp(),'synthetic','synthetic')`,
@@ -259,7 +272,7 @@ r3Describe('Independent saved source CAS and writer ordering', () => {
     });
   });
 
-  it('keeps stale state through save and revert on an ordinary reopened board', async () => {
+  it('confirms freshness on save and restores original stale state on revert on a reopened board', async () => {
     await f.pool.query(
       "UPDATE board_ai_summaries SET source_digest=repeat('f',64) WHERE board_id=$1",
       [board.id],
@@ -271,7 +284,7 @@ r3Describe('Independent saved source CAS and writer ordering', () => {
       service.editResult(owner, board.id, edit()),
     ).resolves.toMatchObject({ status: 'applied' });
     expect(await service.read(owner, board.id)).toMatchObject({
-      savedResult: { state: 'stale', edited: true },
+      savedResult: { state: 'complete', edited: true },
     });
     await service.revertResult(owner, board.id, revert('2'));
     expect(await service.read(owner, board.id)).toMatchObject({
@@ -341,6 +354,65 @@ r3Describe('Independent saved source CAS and writer ordering', () => {
       });
       expect(denied.status).toBe(403);
       expect(await state()).toEqual(before);
+      await f.cards.createCard(
+        owner,
+        board.columns[0],
+        'Changed after editor read',
+      );
+      const seen = await fetch(`${path}/source`, { headers: headers() });
+      const binding = (await seen.json()) as {
+        generationId: string;
+        contentRevision: string;
+        lifecycleGeneration: string;
+        currentSourceDigest: string;
+        freshnessConfirmationVersion: number;
+      };
+      expect(binding.freshnessConfirmationVersion).toBe(1);
+      expect(binding.currentSourceDigest).toMatch(/^[0-9a-f]{64}$/);
+      const certification = {
+        ...commandIntent(),
+        generationId: binding.generationId,
+        expectedContentRevision: binding.contentRevision,
+        expectedLifecycleGeneration: binding.lifecycleGeneration,
+        expectedSourceDigest: binding.currentSourceDigest,
+        confirmed: true,
+      };
+      const raced = await fetch(`${path}/confirm-freshness`, {
+        method: 'POST',
+        headers: headers(),
+        body: JSON.stringify({
+          ...certification,
+          expectedSourceDigest: initialSourceDigest,
+        }),
+      });
+      expect(raced.status).toBe(409);
+      expect(await raced.json()).toMatchObject({
+        code: 'AI_SOURCE_CHANGED',
+        commandId: certification.commandId,
+      });
+      const confirmed = await fetch(`${path}/confirm-freshness`, {
+        method: 'POST',
+        headers: headers(),
+        body: JSON.stringify(certification),
+      });
+      expect(confirmed.status).toBe(200);
+      expect(confirmed.headers.get('cache-control')).toBe('private, no-store');
+      const receipt = (await confirmed.json()) as { receipt: unknown };
+      expect(receipt).toMatchObject({
+        operation: 'ai:confirm_result_freshness',
+        status: 'applied',
+        receipt: { contentRevision: '3' },
+      });
+      const recovered = await fetch(
+        `${path.replace(/\/result$/, '/commands')}/${certification.commandId}`,
+        { headers: headers() },
+      );
+      expect(recovered.status).toBe(200);
+      expect(await recovered.json()).toMatchObject({
+        operation: 'ai:confirm_result_freshness',
+        replayed: true,
+        receipt: receipt.receipt,
+      });
     } finally {
       await app.close();
     }
@@ -377,7 +449,7 @@ r3Describe('Independent saved source CAS and writer ordering', () => {
 
   it('rolls back an already-written overlay, receipt and board revision on failure without an event', async () => {
     const before = await state(),
-      native = service.repo.bump.bind(service.repo);
+      native = service.repo.bump.bind(service.repo) as typeof service.repo.bump;
     jest.spyOn(service.repo, 'bump').mockImplementationOnce(async (...args) => {
       await native(...args);
       throw new Error('QA failure after mutation');

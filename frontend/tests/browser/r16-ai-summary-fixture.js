@@ -185,6 +185,8 @@ export async function aiFixture(page, options = {}) {
     hide_votes: false,
     max_likes: 5,
     actionItemCapabilities: { canCreate: true },
+    ...(options.series ? { series: options.series } : {}),
+    ...(options.continuation ? { continuation: { canContinue: true } } : {}),
   });
   function snapshot(id = aiBoard) {
     const owner = role === 'owner';
@@ -278,7 +280,7 @@ export async function aiFixture(page, options = {}) {
         { id: 'ideas', name: 'Что получилось', style: 'mint' },
         { id: 'next', name: 'Что попробуем', style: 'coral' },
       ],
-      cards: [
+      cards: options.cards || [
         {
           id: '66666666-6666-4666-8666-666666666666',
           column: 'ideas',
@@ -296,7 +298,7 @@ export async function aiFixture(page, options = {}) {
       icebreakers: options.icebreakers || [],
       edits: [],
       ownEdit: null,
-      actionItems: [],
+      actionItems: options.actionItems || [],
       presentation: {
         version: 0,
         sessionId: null,
@@ -363,6 +365,37 @@ export async function aiFixture(page, options = {}) {
         const packet = parseSocketPacket(raw);
         if (!packet?.event) continue;
         commands.push(packet);
+        if (options.taskCommand && packet.event.startsWith('action-item:')) {
+          const outcome = await options.taskCommand(packet);
+          if (outcome.ok && outcome.value) {
+            streamRevision++;
+            send(
+              '42' +
+                JSON.stringify([
+                  'board:event',
+                  {
+                    boardId: socketBoard,
+                    epoch: 'ai-ui-epoch',
+                    subscriptionId: 'ai-ui-subscription',
+                    revision: streamRevision,
+                    joinRequestId: binding,
+                    changes: [
+                      {
+                        event: 'event:action-item:upsert',
+                        payload: outcome.value,
+                      },
+                    ],
+                  },
+                ]),
+              connection,
+            );
+          }
+          send(
+            `43${packet.ack}${JSON.stringify([{ ...outcome, commandId: packet.payload.commandId }])}`,
+            connection,
+          );
+          continue;
+        }
         if (packet.ack)
           send(
             `43${packet.ack}${JSON.stringify([{ ok: true, ...packet.payload, epoch: 'ai-ui-epoch', revision: streamRevision, serverTime: Date.now() }])}`,
@@ -410,6 +443,8 @@ export async function aiFixture(page, options = {}) {
         : request.postDataJSON();
     requests.push({ path, method });
     const reply = (json, status = 200) => intercept.fulfill({ json, status });
+    if (path === '/api/boards/trash' && method === 'GET')
+      return reply({ items: [], pagination: { total: 0, page: 1, pages: 1 } });
     if (path === '/api/users/avatar') {
       avatarMutations.push(method);
       avatarUrl =

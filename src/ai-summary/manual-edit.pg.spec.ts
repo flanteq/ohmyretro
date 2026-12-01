@@ -1,3 +1,4 @@
+import { nonemptyAiBoard } from '../../test/ai-generation-fixture';
 import { randomUUID } from 'node:crypto';
 import { r3Describe, r3Fixture, commandIntent } from '../../test/r3-fixture';
 import { testConfig, syntheticAiSummary } from '../../test/config-fixture';
@@ -15,7 +16,12 @@ r3Describe('Saved source overlays and original-generation integrity', () => {
     owner: AuthUserExtended,
     board: { id: string; columns: string[] },
     generationId: string;
-  const config = () => testConfig({ ai: { summary: syntheticAiSummary() } });
+  const config = () =>
+    testConfig({
+      ai: {
+        summary: { ...syntheticAiSummary(), quotas: { systemDailyLimit: 2 } },
+      },
+    });
   const create = (enabled = true) =>
     new AiSummaryService(
       new AiSummaryRepository(f.pool, new SqlClock()),
@@ -30,6 +36,7 @@ r3Describe('Saved source overlays and original-generation integrity', () => {
         [board.id],
       )
     ).rows[0];
+  let initialSourceDigest: string;
   const edit = (text: string, revision = '1') => ({
     ...commandIntent(),
     expectedLifecycleGeneration: '0',
@@ -37,6 +44,7 @@ r3Describe('Saved source overlays and original-generation integrity', () => {
     expectedContentRevision: revision,
     sourceText: text,
     sourceFormat: 'plain_text',
+    expectedSourceDigest: initialSourceDigest,
   });
   const enqueue = async () => {
     const c = commandIntent(),
@@ -55,12 +63,13 @@ r3Describe('Saved source overlays and original-generation integrity', () => {
   });
   beforeEach(async () => {
     owner = await f.user('google');
-    board = await f.board(owner, 'closed');
+    board = await nonemptyAiBoard(f, owner, 'closed');
     service = create();
     generationId = randomUUID();
     const db = await f.pool.connect();
     try {
       const context = await captureContext(db, board.id);
+      initialSourceDigest = context.digest;
       await db.query(
         `INSERT INTO board_ai_summaries(board_id,generation_id,source_digest,digest_version,prompt_version,result_schema_version,text,generated_at,provider,model) VALUES($1,$2,$3,'cards-counts-v2','summary-sections-v1','text-sections-v1',$4,clock_timestamp(),'synthetic','model')`,
         [
@@ -164,7 +173,7 @@ r3Describe('Saved source overlays and original-generation integrity', () => {
     ).rejects.toThrow('AI_GENERATION_ACTIVE');
     const w = new AiSummaryWorker(service, {
       preflight: async () => {},
-      execute: async () => ({ kind: 'success', text: 'unused' }),
+      execute: () => Promise.resolve({ kind: 'success', text: 'unused' }),
     });
     const prepared = await w.prepare(),
       permit = await w.intent(prepared!);
@@ -186,13 +195,17 @@ r3Describe('Saved source overlays and original-generation integrity', () => {
   it('rolls back overlay, board revision and receipt together after a SQL-side failure', async () => {
     const before = await raw(),
       revision = (
-        await f.observer.query(
-          'SELECT commit_revision,last_activity_at FROM boards WHERE id=$1',
-          [board.id],
-        )
+        await f.observer.query<{
+          commit_revision: string;
+          last_activity_at: Date;
+        }>('SELECT commit_revision,last_activity_at FROM boards WHERE id=$1', [
+          board.id,
+        ])
       ).rows[0],
       command = edit('must rollback');
-    const native = service.repo.bump.bind(service.repo);
+    const native = service.repo.bump.bind(
+      service.repo,
+    ) as typeof service.repo.bump;
     jest.spyOn(service.repo, 'bump').mockImplementationOnce(async (...args) => {
       await native(...args);
       throw Error('isolated injected rollback');
@@ -203,10 +216,12 @@ r3Describe('Saved source overlays and original-generation integrity', () => {
     expect(await raw()).toEqual(before);
     expect(
       (
-        await f.observer.query(
-          'SELECT commit_revision,last_activity_at FROM boards WHERE id=$1',
-          [board.id],
-        )
+        await f.observer.query<{
+          commit_revision: string;
+          last_activity_at: Date;
+        }>('SELECT commit_revision,last_activity_at FROM boards WHERE id=$1', [
+          board.id,
+        ])
       ).rows[0],
     ).toEqual(revision);
     expect(

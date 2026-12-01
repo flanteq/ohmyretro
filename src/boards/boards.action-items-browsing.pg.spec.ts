@@ -337,6 +337,7 @@ r3Describe(
         items: Record<string, unknown>[];
       };
       expect(value.board).toEqual({
+        lifecycleGeneration: '0',
         id: s.board.id,
         name: 'R1 fixture',
         phase: 'discussion',

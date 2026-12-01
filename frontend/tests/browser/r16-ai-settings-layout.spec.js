@@ -50,7 +50,7 @@ for (const width of [390, 1440])
         'с учётом действующей квоты',
       );
       await confirmation
-        .getByRole('button', { name: 'Отмена', exact: true })
+        .getByRole('button', { name: 'Не удалять', exact: true })
         .click();
       await expect(confirmation).toHaveCount(0);
       await expect(remove).toBeFocused();
@@ -123,7 +123,7 @@ test('AI settings deletion confirmation has a concise English title and a separa
     'subject to its current quota',
   );
   await confirmation
-    .getByRole('button', { name: 'Cancel', exact: true })
+    .getByRole('button', { name: 'Do not delete', exact: true })
     .click();
   expect(mock.profileMutations).toEqual([]);
   expect(mock.errors).toEqual([]);
@@ -214,7 +214,7 @@ for (const language of ['ru', 'en'])
     );
     await confirmation
       .getByRole('button', {
-        name: language === 'ru' ? 'Отмена' : 'Cancel',
+        name: language === 'ru' ? 'Назад' : 'Back',
         exact: true,
       })
       .click();

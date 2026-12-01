@@ -288,8 +288,11 @@ for (const width of [1440, 390]) {
       ).toBeVisible();
       await page.screenshot({
         path: testInfo.outputPath(`palette-swatches-${theme}-${width}.png`),
-        fullPage: true,
+        fullPage: false,
       });
+      await expect(
+        page.getByRole('menuitemradio', { name: 'Rosewood', exact: true }),
+      ).toBeVisible();
       await page.keyboard.press('Escape');
       await expect(palette).toBeFocused();
       await zone.click();

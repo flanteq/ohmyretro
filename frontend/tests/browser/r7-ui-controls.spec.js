@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test';
+import { installComponentHost } from './component-host-fixture';
 
 // Client-only UI regressions. Synthetic reads/status ACKs let the test hold a
 // refresh in flight and inspect DOM identity without depending on SQL timing.
@@ -43,6 +44,9 @@ function personalSections(records, url, todayUtc = '2026-11-18') {
     },
   };
 }
+const taskEditor = (page) => page.locator('dialog.action-items-editor');
+const taskList = (page) =>
+  page.locator('dialog.action-items-dialog:not(.action-items-editor)');
 const pageErrors = new WeakMap();
 test.beforeEach(({ page }) => {
   const errors = [];
@@ -836,7 +840,7 @@ test('C7 MyBoards opens an HTTP metadata/status dialog without Create, joining o
   await page.goto('/myboards');
   const marker = page.locator('.board-item-summary');
   await marker.click();
-  const dialog = page.getByRole('dialog');
+  const dialog = taskList(page);
   await expect(dialog).toBeVisible();
   await expect(
     dialog.getByRole('button', { name: 'Создать задачу', exact: true }),
@@ -857,10 +861,12 @@ test('C7 MyBoards opens an HTTP metadata/status dialog without Create, joining o
   await dialog
     .getByRole('button', { name: 'Редактировать задачу', exact: true })
     .click();
-  await dialog
+  await taskEditor(page)
     .getByLabel('Заголовок', { exact: true })
     .fill('HTTP revised commitment');
-  await dialog.getByRole('button', { name: 'Сохранить', exact: true }).click();
+  await taskEditor(page)
+    .getByRole('button', { name: 'Сохранить', exact: true })
+    .click();
   await expect(dialog.locator('.action-item-row strong')).toHaveText(
     'HTTP revised commitment',
   );
@@ -872,31 +878,53 @@ test('C7 MyBoards opens an HTTP metadata/status dialog without Create, joining o
   await dialog
     .getByRole('button', { name: 'Редактировать задачу', exact: true })
     .click();
-  await dialog
+  await taskEditor(page)
     .getByLabel('Заголовок', { exact: true })
     .fill('Own retained draft');
   mock.denyMetadata();
-  await dialog.getByRole('button', { name: 'Сохранить', exact: true }).click();
-  await expect(dialog.getByLabel('Заголовок', { exact: true })).toHaveValue(
-    'Own retained draft',
-  );
+  await taskEditor(page)
+    .getByRole('button', { name: 'Сохранить', exact: true })
+    .click();
   await expect(
-    dialog.getByRole('button', { name: 'Сохранить', exact: true }),
+    taskEditor(page).getByLabel('Заголовок', { exact: true }),
+  ).toHaveValue('Own retained draft');
+  await expect(
+    taskEditor(page).getByRole('button', { name: 'Сохранить', exact: true }),
   ).toBeDisabled();
   await expect(page.locator('.board-tile')).toHaveCount(1);
   await page.screenshot({
     path: test.info().outputPath('http-dialog-readonly-draft.png'),
   });
-  await dialog
-    .getByRole('button', { name: 'К списку задач', exact: true })
+  await taskEditor(page)
+    .getByRole('button', { name: 'Отмена', exact: true })
     .click();
-  await dialog
-    .getByRole('button', { name: 'Отбросить изменения', exact: true })
+  await page
+    .locator('.confirmation-dialog')
+    .getByRole('button', { name: 'Не сохранять', exact: true })
     .click();
-  await expect(dialog.locator('.action-item-row')).toBeFocused();
+  // Rights revocation removes Edit. Native close may retain the parent's X;
+  // otherwise the selected row is the scoped fallback, never BODY/the board.
+  await expect
+    .poll(() =>
+      dialog.evaluate((node) => {
+        const active = document.activeElement;
+        return (
+          active ===
+            node.querySelector('.action-item-row[aria-expanded="true"]') ||
+          active === node.querySelector('.modal-header > button')
+        );
+      }),
+    )
+    .toBe(true);
   const statusControl = dialog.getByRole('button', { name: /^Статус:/ });
   await expect(statusControl).not.toHaveAttribute('aria-disabled', 'true');
   await statusControl.scrollIntoViewIfNeeded();
+  await page.evaluate(
+    () =>
+      new Promise((resolve) =>
+        requestAnimationFrame(() => requestAnimationFrame(resolve)),
+      ),
+  );
   await statusControl.click();
   await page
     .getByRole('menuitemradio', { name: 'В работе', exact: true })
@@ -1115,10 +1143,23 @@ test('C7 unknown status A survives collapse, selection and strict404 B, then ret
   await page.goto('/my-action-items');
   const rowA = page.getByRole('button', { name: /Synthetic commitment/ });
   await rowA.click();
+  const expansion = page.locator(
+    `.action-item-expansion[data-leaving-item-id="${itemId}"]`,
+  );
+  await expect(expansion).toBeVisible();
+  // The detail control can be stable while the clipping ancestor still expands.
+  // Finish that transition before scrolling, which intentionally closes Dropdown.
+  await expect(expansion).not.toHaveClass(/action-item-expansion-enter-active/);
   const statusControl = page
     .locator('.action-item-detail')
     .getByRole('button', { name: /^Статус:/ });
   await statusControl.scrollIntoViewIfNeeded();
+  await page.evaluate(
+    () =>
+      new Promise((resolve) =>
+        requestAnimationFrame(() => requestAnimationFrame(resolve)),
+      ),
+  );
   await statusControl.click();
   await expect(page.getByRole('menu', { name: /^Статус:/ })).toBeVisible();
   await page
@@ -1191,7 +1232,7 @@ async function openFollowupSurface(page, surface) {
   const host =
     surface === 'personal'
       ? page.locator('.my-action-items-page')
-      : page.getByRole('dialog');
+      : taskList(page);
   await host.locator('.action-item-row').first().click();
   await expect(host.locator('.action-item-source-text')).toBeVisible();
   return host;
@@ -1209,9 +1250,11 @@ test('AF explicit Delete snapshots target/version, cancellation writes nothing a
   await expect(confirm).toBeVisible();
   expect(mock.writes).toEqual([]);
   await expect(
-    confirm.getByRole('button', { name: 'Отмена', exact: true }),
+    confirm.getByRole('button', { name: 'Не удалять', exact: true }),
   ).toBeFocused();
-  await confirm.getByRole('button', { name: 'Отмена', exact: true }).click();
+  await confirm
+    .getByRole('button', { name: 'Не удалять', exact: true })
+    .click();
   expect(mock.writes).toEqual([]);
   await host.getByRole('button', { name: 'Удалить', exact: true }).click();
   mock.setItem({ version: '2', title: 'Changed before confirmation' });
@@ -1312,18 +1355,20 @@ test('AF unknown metadata keeps original sparse payload after A disappears and B
   await host
     .getByRole('button', { name: 'Редактировать задачу', exact: true })
     .click();
-  await host
+  await taskEditor(page)
     .getByLabel('Заголовок', { exact: true })
     .fill('Immutable submitted A');
   mock.unknown('metadata');
   mock.eraseOnWrite('metadata');
-  await host.getByRole('button', { name: 'Сохранить', exact: true }).click();
+  await taskEditor(page)
+    .getByRole('button', { name: 'Сохранить', exact: true })
+    .click();
   const retry = host.getByRole('button', {
     name: 'Повторить сохранение',
     exact: true,
   });
   await expect(retry).toBeVisible();
-  await expect(host.locator('.action-item-form')).toHaveCount(0);
+  await expect(taskEditor(page).locator('form')).toHaveCount(0);
   await expect(host.locator('.action-item-detail')).toHaveCount(0);
   await host.locator('.action-item-row').filter({ hasText: 'Other B' }).click();
   await expect(host.locator('.action-item-row')).toHaveCount(0);
@@ -1342,12 +1387,25 @@ test('AF unknown status retains original payload after the same assignment is de
 }) => {
   const mock = await fixture(page);
   const host = await openFollowupSurface(page, 'personal');
+  const expansion = host.locator(
+    `.action-item-expansion[data-leaving-item-id="${itemId}"]`,
+  );
+  await expect(expansion).toBeVisible();
+  // The detail text is visible before its clipping ancestor finishes expanding.
+  // Wait before scrolling and opening the status menu.
+  await expect(expansion).not.toHaveClass(/action-item-expansion-enter-active/);
   mock.unknown('status');
   mock.eraseOnWrite('status');
   const statusControl = host
     .locator('.action-item-detail')
     .getByRole('button', { name: /^Статус:/ });
   await statusControl.scrollIntoViewIfNeeded();
+  await page.evaluate(
+    () =>
+      new Promise((resolve) =>
+        requestAnimationFrame(() => requestAnimationFrame(resolve)),
+      ),
+  );
   await statusControl.click();
   await expect(page.getByRole('menu', { name: /^Статус:/ })).toBeVisible();
   await page
@@ -1370,12 +1428,12 @@ test('AF unknown status retains original payload after the same assignment is de
   });
 });
 
-test('AF single calendar preserves stored dates, permits explicit past dates and clears only after Apply', async ({
+test('AF single calendar preserves stored past dates, applies an allowed date and clears only after Apply', async ({
   page,
 }) => {
   const mock = await fixture(page);
   mock.setItem({ dueDate: '2000-01-01' });
-  mock.setToday('2030-01-10');
+  mock.setToday('2000-01-02');
   const host = await openFollowupSurface(page, 'http');
   await host
     .getByRole('button', { name: 'Редактировать задачу', exact: true })
@@ -1384,10 +1442,12 @@ test('AF single calendar preserves stored dates, permits explicit past dates and
     popup = page.locator('.date-range-popup');
   await expect(page.locator('input[type=date]')).toHaveCount(0);
   await expect(due).toHaveText('2000-01-01');
-  await host
+  await taskEditor(page)
     .getByLabel('Заголовок', { exact: true })
     .fill('Unrelated metadata edit');
-  await host.getByRole('button', { name: 'Сохранить', exact: true }).click();
+  await taskEditor(page)
+    .getByRole('button', { name: 'Сохранить', exact: true })
+    .click();
   expect(mock.writes[0].body.patch).toEqual({
     title: 'Unrelated metadata edit',
   });
@@ -1404,8 +1464,10 @@ test('AF single calendar preserves stored dates, permits explicit past dates and
   await popup.locator('[data-test="apply-range"]').click();
   await expect(due).toHaveText('2000-01-02');
   expect(mock.writes).toHaveLength(1);
-  await host.getByRole('button', { name: 'Сохранить', exact: true }).click();
-  await expect(host.locator('.action-item-form')).toHaveCount(0);
+  await taskEditor(page)
+    .getByRole('button', { name: 'Сохранить', exact: true })
+    .click();
+  await expect(taskEditor(page).locator('form')).toHaveCount(0);
   expect(mock.writes[1].body.patch).toEqual({ dueDate: '2000-01-02' });
   await host
     .getByRole('button', { name: 'Редактировать задачу', exact: true })
@@ -1414,8 +1476,10 @@ test('AF single calendar preserves stored dates, permits explicit past dates and
   await popup.locator('[data-test="clear-dates"]').click();
   await popup.locator('[data-test="apply-range"]').click();
   await expect(due).toHaveText('Без срока');
-  await host.getByRole('button', { name: 'Сохранить', exact: true }).click();
-  await expect(host.locator('.action-item-form')).toHaveCount(0);
+  await taskEditor(page)
+    .getByRole('button', { name: 'Сохранить', exact: true })
+    .click();
+  await expect(taskEditor(page).locator('form')).toHaveCount(0);
   expect(mock.writes[2].body.patch).toEqual({ dueDate: null });
 });
 
@@ -1436,11 +1500,13 @@ test('AF legacy due dates outside UI years survive picker open/Cancel and unrela
     await page.locator('.date-range-popup [data-test="cancel-range"]').click();
     await expect(due).toHaveText(dueDate);
     const before = mock.writes.length;
-    await host
+    await taskEditor(page)
       .getByLabel('Заголовок', { exact: true })
       .fill(`Legacy ${dueDate}`);
-    await host.getByRole('button', { name: 'Сохранить', exact: true }).click();
-    await expect(host.locator('.action-item-form')).toHaveCount(0);
+    await taskEditor(page)
+      .getByRole('button', { name: 'Сохранить', exact: true })
+      .click();
+    await expect(taskEditor(page).locator('form')).toHaveCount(0);
     expect(mock.writes[before].body.patch).toEqual({
       title: `Legacy ${dueDate}`,
     });
@@ -1579,12 +1645,7 @@ test('AF board component clears deleted private draft, fences old detail and upd
   );
   const mock = await fixture(page);
   mock.setItem({ sourceCardId: 'child' });
-  await page.route('**/author-board*', (route) =>
-    route.fulfill({
-      contentType: 'text/html',
-      body: '<html><body><div id="app"></div><script type="module" src="/@fs/work/af-author-host/main.js"></script></body></html>',
-    }),
-  );
+  await installComponentHost(page, 'af');
   await page.goto('/author-board');
   const root = page.locator('[data-card-id="source"]');
   await expect(
@@ -1595,18 +1656,18 @@ test('AF board component clears deleted private draft, fences old detail and upd
     marker = child.locator('.action-item-marker');
   await expect(marker).toHaveText('0/1');
   await marker.click();
-  const dialog = page.getByRole('dialog');
+  const dialog = taskList(page);
   await dialog
     .getByRole('button', { name: 'Редактировать задачу', exact: true })
     .click();
-  await dialog
+  await taskEditor(page)
     .getByLabel('Заголовок', { exact: true })
     .fill('Private unsaved draft');
   mock.holdDetail();
   await page.evaluate(() => (window.r7g.board.state.actionItemAuthority = 1));
   await expect.poll(() => mock.pending.length).toBeGreaterThan(0);
   await page.evaluate((id) => window.r7g.erase(id), itemId);
-  await expect(dialog.locator('.action-item-form')).toHaveCount(0);
+  await expect(taskEditor(page).locator('form')).toHaveCount(0);
   await expect(dialog.locator('.action-item-detail')).toHaveCount(0);
   const late = page.waitForResponse(
     (r) =>

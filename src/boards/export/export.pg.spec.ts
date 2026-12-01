@@ -1,6 +1,5 @@
 import { randomUUID } from 'node:crypto';
 import { EventEmitter } from 'node:events';
-import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { PoolClient, QueryResult } from 'pg';
 import {
@@ -222,84 +221,30 @@ r3Describe('R6 durable participation and export PostgreSQL barriers', () => {
     ).rejects.toThrow('EXPORT_TOO_LARGE');
   });
 
-  it('preserves historical 010 backfill exactly in the unified 012 rows', async () => {
-    const legacy = await r3Fixture(true, false);
-    try {
-      const first = await legacy.user(),
-        moderator = await legacy.user(),
-        participant = await legacy.user();
-      const board = await legacy.boards.createBoard(
-        'Synthetic legacy',
-        false,
-        null,
-        null,
-      );
-      await legacy.pool.query(
-        `INSERT INTO board_members(board_id,user_id,role) VALUES($1,$2,'owner'),($1,$3,'moderator'),($1,$4,'participant')`,
-        [board.id, first.sub, moderator.sub, participant.sub],
-      );
-      const column = (
-        await legacy.pool.query<{ id: string }>(
-          'INSERT INTO board_columns(board_id,name) VALUES($1,$2) RETURNING id',
-          [board.id, 'Legacy'],
+  it('keeps export qualification independent of role, authored content and admission', async () => {
+    const participant = await f.user(),
+      board = await f.board(owner, 'closed');
+    await f.pool.query(
+      "INSERT INTO board_members(board_id,user_id,role) VALUES($1,$2,'participant')",
+      [board.id, participant.sub],
+    );
+    await f.cardsRepo.createCard(
+      participant,
+      board.columns[0],
+      'Synthetic authored content',
+    );
+    await f.pool.query(
+      'INSERT INTO board_admissions(board_id,user_id,admission_id) VALUES($1,$2,$3)',
+      [board.id, participant.sub, randomUUID()],
+    );
+    expect(
+      (
+        await f.pool.query(
+          'SELECT qualified_at,basis FROM board_members WHERE board_id=$1 AND user_id=$2',
+          [board.id, participant.sub],
         )
-      ).rows[0];
-      await legacy.cardsRepo.createCard(
-        participant,
-        column.id,
-        'Legacy content',
-      );
-      await legacy.pool.query(
-        'INSERT INTO board_admissions(board_id,user_id,admission_id) VALUES($1,$2,$3)',
-        [board.id, participant.sub, randomUUID()],
-      );
-      await legacy.pool.query('DROP TABLE board_participation');
-      await legacy.pool.query(
-        readFileSync(
-          join(__dirname, '../../../migrations/010_board_participation.sql'),
-          'utf8',
-        ),
-      );
-      const before = (
-        await legacy.pool.query(
-          'SELECT board_id,user_id,qualified_at,basis FROM board_participation ORDER BY user_id',
-        )
-      ).rows;
-      expect(before).toHaveLength(2);
-      const db = await legacy.pool.connect();
-      try {
-        await db.query('BEGIN');
-        await db.query(
-          readFileSync(
-            join(
-              __dirname,
-              '../../../migrations/012_board_member_qualification.sql',
-            ),
-            'utf8',
-          ),
-        );
-        await db.query('COMMIT');
-      } finally {
-        db.release();
-      }
-      expect(
-        (
-          await legacy.pool.query(
-            'SELECT board_id,user_id,qualified_at,basis FROM board_members WHERE qualified_at IS NOT NULL ORDER BY user_id',
-          )
-        ).rows,
-      ).toEqual(before);
-      expect(
-        (
-          await legacy.pool.query(
-            'SELECT qualified_at FROM board_members WHERE board_id=$1 AND user_id=$2',
-            [board.id, participant.sub],
-          )
-        ).rows[0],
-      ).toEqual({ qualified_at: null });
-    } finally {
-      await legacy.close();
-    }
+      ).rows[0],
+    ).toEqual({ qualified_at: null, basis: null });
   });
   it('records silent readonly joins, preserves demotion and denies late successful joins', async () => {
     const board = await f.board(owner),

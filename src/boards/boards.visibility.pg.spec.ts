@@ -1,6 +1,4 @@
 import { randomUUID } from 'node:crypto';
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
 import { r3Describe, r3Fixture, commandIntent } from '../../test/r3-fixture';
 import { testRates } from '../../test/auth-fixture';
 import type { FixtureSocket } from '../../test/test-types';
@@ -917,26 +915,13 @@ r3Describe(
 
 r3Describe('R10 compatible migration defaults', () => {
   it('defaults existing and new boards to false and keeps legacy created boards configurable', async () => {
-    const f = await r3Fixture(true, true, true, true, false);
+    const f = await r3Fixture();
     try {
       const old = (
         await f.pool.query<{ id: string }>(
           "INSERT INTO boards(name) VALUES('legacy public') RETURNING id",
         )
       ).rows[0];
-      await f.pool.query(
-        readFileSync(
-          join(__dirname, '../../migrations/015_board_visibility.sql'),
-          'utf8',
-        ),
-      );
-      // Current repository INSERT includes the later independent anonymous flag.
-      await f.pool.query(
-        readFileSync(
-          join(__dirname, '../../migrations/016_board_anonymity.sql'),
-          'utf8',
-        ),
-      );
       expect(await f.boards.getBoardById(old.id)).toMatchObject({
         anonymous: false,
         hide_ideas: false,

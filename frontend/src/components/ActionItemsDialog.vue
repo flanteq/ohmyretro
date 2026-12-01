@@ -15,6 +15,11 @@ import {
 } from '../lib/board-command';
 import { t, locale } from '../lib/i18n';
 import {
+  confirmAction,
+  confirmation,
+  dismissConfirmation,
+} from '../lib/confirmation';
+import {
   actionItemForm,
   actionItemDueDateMinimum,
   actionItemRowProjection,
@@ -57,7 +62,13 @@ const props = defineProps({
   hiddenMetadata: { type: Array, default: () => [] },
 });
 const inherited = ref(null);
+const listSurface = ref(null);
 const refreshing = ref(false);
+const hasRefresh = computed(
+  () =>
+    !props.detailsOnly &&
+    Boolean(props.offboard || props.series || state.board.series),
+);
 const refreshPending = computed(
   () =>
     refreshing.value || props.board.loading?.value || inherited.value?.loading,
@@ -67,7 +78,7 @@ async function refreshAll() {
   refreshing.value = true;
   try {
     await Promise.allSettled([
-      props.board.refresh(),
+      props.offboard ? props.board.refresh() : readDetail(),
       inherited.value?.refresh(),
     ]);
   } finally {
@@ -87,10 +98,18 @@ const { state, ready, myRole, busy } = props.board;
 const route = useRoute(),
   router = useRouter();
 const opened = ref(false),
+  listVisible = ref(false),
   view = ref('list'),
   sourceFilter = ref(null),
   selectedId = ref(null);
 watch(selectedId, (id) => emit('expanded', Boolean(id)), { flush: 'sync' });
+watch(
+  opened,
+  (value) => {
+    if (!value) listVisible.value = false;
+  },
+  { flush: 'sync' },
+);
 const detail = ref(null),
   reading = ref(false),
   readError = ref(false),
@@ -167,25 +186,24 @@ const deletion = createActionItemDeletion({
 const deleting = deletion.busy;
 const deleteUnknown = deletion.unknown;
 const deleteExpired = deletion.expired;
-let discardResolve,
+const closeDisabled = computed(
+  () =>
+    saving.value ||
+    deleting.value ||
+    deletion.confirming.value ||
+    discard.value ||
+    Boolean(uncertain.value) ||
+    statusUnknown.value ||
+    deleteUnknown.value ||
+    Boolean(inherited.value?.closeDisabled),
+);
+let discardConfirmation,
   disposed = false,
   readSequence = 0,
   candidateSequence = 0;
 const pendingInternalQueries = new Map();
 let activeDetailRead;
-let discardFocus;
-watch(discard, async (value) => {
-  if (value) {
-    discardFocus = document.activeElement;
-    await nextTick();
-    document
-      .querySelector('.action-item-discard button')
-      ?.focus({ preventScroll: true });
-  } else {
-    await nextTick();
-    if (discardFocus?.isConnected) discardFocus.focus({ preventScroll: true });
-  }
-});
+let editorInitiator;
 function current() {
   return !disposed && props.board.isCurrent();
 }
@@ -251,28 +269,31 @@ const conflictPreview = computed(
     },
 );
 const source = computed(() =>
-  state.cards.find(
-    (card) =>
-      card.id ===
-      (view.value === 'editor' ? sourceId.value : detail.value?.sourceCardId),
-  ),
+  state.cards.find((card) => card.id === detail.value?.sourceCardId),
+);
+const editorSourceCard = computed(() =>
+  state.cards.find((card) => card.id === sourceId.value),
 );
 const editorSource = computed(() => {
-  if (sourceMasked.value) return null;
-  const value = source.value || detail.value?.sourceCard;
+  if (sourceIsMasked(sourceId.value, state.board.id)) return null;
+  const value =
+    editorSourceCard.value || (editingId.value && detail.value?.sourceCard);
   return value && typeof value.text === 'string' ? value : null;
 });
-const sourceMasked = computed(() => {
+function sourceIsMasked(id, boardId) {
   if (props.offboard || !ideasHidden(state.board)) return false;
-  const boardId = detail.value?.boardId || state.board.id;
-  const id =
-    view.value === 'editor' ? sourceId.value : detail.value?.sourceCardId;
   return Boolean(
     id &&
     boardId === state.board.id &&
     !state.cards.some((card) => card.id === id),
   );
-});
+}
+const sourceMasked = computed(() =>
+  sourceIsMasked(
+    detail.value?.sourceCardId,
+    detail.value?.boardId || state.board.id,
+  ),
+);
 const authority = computed(
   () =>
     `${myRole.value}:${state.board.phase}:${session.generation}:${state.actionItemAuthority || 0}:${state.actionItemDeletion?.epoch || 0}`,
@@ -289,20 +310,29 @@ const rowDetail = computed(() =>
 const rowItems = computed(() =>
   items.value.map((item) => actionItemRowProjection(item, rowDetail.value)),
 );
-function settleDiscard(accepted) {
-  discard.value = false;
-  const resolve = discardResolve;
-  discardResolve = null;
-  resolve?.(accepted);
+function clearDiscardConfirmation() {
+  if (discardConfirmation && confirmation.value === discardConfirmation)
+    dismissConfirmation();
+  discardConfirmation = null;
 }
 async function allowDiscard(includePendingStatus = false) {
+  if (!current() || discard.value) return false;
   if (!dirty.value && !(includePendingStatus && statusUnknown.value))
-    return Promise.resolve(true);
-  if (discardResolve) return Promise.resolve(false);
+    return true;
   discard.value = true;
-  return new Promise((resolve) => {
-    discardResolve = resolve;
-  });
+  try {
+    const answer = confirmAction(t('app.discardChangesTitle'), {
+      message: t('app.discardChangesMessage'),
+      cancelLabel: t('app.keepEditing'),
+      confirmLabel: t('app.discardChanges'),
+      danger: true,
+    });
+    discardConfirmation = confirmation.value;
+    return (await answer) && current();
+  } finally {
+    discardConfirmation = null;
+    discard.value = false;
+  }
 }
 function clearForm(preserveUncertain = false) {
   Object.assign(form, actionItemForm());
@@ -424,9 +454,7 @@ function redactLeavingDetails(id) {
 }
 async function collapseDetails() {
   if (collapsePromise) return collapsePromise;
-  const visible = Boolean(
-    selectedId.value && detail.value && view.value === 'list',
-  );
+  const visible = Boolean(selectedId.value && detail.value);
   if (visible) {
     collapsePromise = new Promise((resolve) => {
       finishCollapse = resolve;
@@ -508,16 +536,7 @@ async function updateQuery(id, replace = false) {
   }
 }
 async function close() {
-  if (
-    saving.value ||
-    deleting.value ||
-    deletion.confirming.value ||
-    uncertain.value ||
-    statusUnknown.value ||
-    deleteUnknown.value
-  )
-    return;
-  if (discard.value) return settleDiscard(false);
+  if (closeDisabled.value) return;
   if (!(await allowDiscard(props.offboard))) return;
   if (inherited.value && !(await inherited.value.leave())) return;
   ++windowSelectionIntent;
@@ -658,6 +677,7 @@ async function selectCurrent(id, updateUrl, toggle, isLatest = current) {
   await collapseDetails();
   if (intent !== selectionIntent || !current() || !isLatest()) return;
   clearForm(Boolean(uncertain.value));
+  listVisible.value = true;
   opened.value = true;
   selectedId.value = collapse ? null : id;
   animateDetails.value = true;
@@ -672,6 +692,7 @@ async function openList(cardId = null) {
   if (saving.value || !(await allowDiscard())) return;
   clearForm();
   sourceFilter.value = cardId;
+  listVisible.value = true;
   opened.value = true;
   const linked = cardId ? sourceActionItems(state.actionItems, cardId) : [];
   if (linked.length === 1) return select(linked[0].id, true, false);
@@ -693,16 +714,21 @@ async function create(card = null) {
   if (inherited.value && !(await inherited.value.leave())) return;
   if (!current() || intent !== selectionIntent || !canCreate.value) return;
   clearForm();
+  if (!opened.value) {
+    sourceFilter.value = null;
+    listVisible.value = !card;
+  }
   opened.value = true;
-  selectedId.value = null;
-  detail.value = null;
+  // Keep an existing list mounted; a card shortcut starts with only the editor.
+  await nextTick();
+  if (!current() || intent !== selectionIntent || !canCreate.value) return;
+  editorInitiator = document.activeElement;
   sourceId.value = card?.id || null;
   draftGeneration.value = scopeGeneration();
   // A commitment has its own title. Only the description is offered as a starting point.
   form.description = card?.text || '';
   initial.value = JSON.stringify(form);
   view.value = 'editor';
-  if (route.query.item) await updateQuery(null, true);
   await loadCandidates();
   await focusTitle();
 }
@@ -733,6 +759,7 @@ async function edit() {
   draftBaseVersion.value = detail.value.version;
   draftGeneration.value = scopeGeneration();
   sourceId.value = detail.value.sourceCardId;
+  editorInitiator = document.activeElement;
   view.value = 'editor';
   conflict.value = false;
   errorText.value = '';
@@ -791,13 +818,67 @@ async function reapplyChanges() {
   await focusTitle();
 }
 async function back() {
-  if (uncertain.value || statusUnknown.value || deleteUnknown.value) return;
-  if (saving.value || !(await allowDiscard())) return;
+  if (closeDisabled.value || !(await allowDiscard())) return;
+  const toBoard = !listVisible.value;
   clearForm();
+  if (toBoard) {
+    opened.value = false;
+    candidateSequence++;
+    emit('close');
+  }
+  // The editor's native Modal restores its still-mounted list initiator.
+  await restoreListFocus(toBoard);
+}
+async function restoreListFocus(toBoard = false) {
   await nextTick();
-  document
-    .querySelector('.action-item-row[aria-expanded="true"]')
-    ?.focus({ preventScroll: true });
+  await nextTick();
+  if (toBoard) {
+    if (
+      !current() ||
+      opened.value ||
+      view.value !== 'list' ||
+      document.querySelector('dialog[open]')
+    )
+      return;
+    if (
+      document.activeElement !== document.body &&
+      document.activeElement?.isConnected
+    )
+      return;
+    const target = [
+      editorInitiator,
+      document.querySelector('.action-items-trigger'),
+      document.querySelector('.board-mobile-actions > button'),
+    ].find(
+      (element) =>
+        element?.isConnected &&
+        !element.matches(':disabled') &&
+        element.getClientRects().length,
+    );
+    target?.focus({ preventScroll: true });
+    return;
+  }
+  if (!current() || !opened.value || view.value !== 'list') return;
+  const dialog = listSurface.value?.closest('dialog'),
+    activeDialog = document.activeElement?.closest('dialog');
+  if (!dialog?.open || (activeDialog && activeDialog !== dialog)) return;
+  if (
+    dialog.contains(document.activeElement) &&
+    !document.activeElement.matches(':disabled')
+  )
+    return;
+  if (editorInitiator?.isConnected && !editorInitiator.matches(':disabled'))
+    return;
+  // Revoked metadata rights may remove the original Edit button while typing.
+  const target =
+    listSurface.value?.querySelector(
+      '.action-item-row[aria-expanded="true"]',
+    ) ||
+    listSurface.value
+      ?.closest('li')
+      ?.querySelector(':scope > .action-item-row') ||
+    dialog.querySelector('.modal-header > button');
+  target?.focus({ preventScroll: true });
 }
 async function save() {
   if (
@@ -839,6 +920,7 @@ async function save() {
   };
   if (editingId.value && !Object.keys(submitted.payload.patch || {}).length) {
     clearForm();
+    await restoreListFocus();
     return;
   }
   await submitMetadata(submitted);
@@ -854,6 +936,7 @@ async function submitMetadata(submitted) {
     return;
   saving.value = true;
   errorText.value = '';
+  let savedItemId;
   try {
     const outcome = await props.board.command(
       submitted.operation,
@@ -863,8 +946,8 @@ async function submitMetadata(submitted) {
     if (boardCommandApplied(outcome)) {
       uncertain.value = null;
       const id = outcome.result?.refs?.actionItemId || editingId.value;
+      listVisible.value = true;
       clearForm();
-      sourceFilter.value = null;
       notify(t('app.actionItems.saved'));
       if (outcome.result?.resourceGone || !id) {
         detail.value = null;
@@ -875,10 +958,7 @@ async function submitMetadata(submitted) {
         if (route.query.item !== id) await updateQuery(id, true);
         await readDetail();
       }
-      await nextTick();
-      document
-        .querySelector('.action-item-row[aria-expanded="true"]')
-        ?.focus({ preventScroll: true });
+      if (detail.value?.id === id && !readError.value) savedItemId = id;
     } else {
       metadataExpired.value = outcome.code === 'COMMAND_EXPIRED';
       if (outcome.status === 'unknown' || metadataExpired.value)
@@ -904,6 +984,28 @@ async function submitMetadata(submitted) {
     saving.value = false;
     emit('settled');
   }
+  await nextTick();
+  if (
+    !savedItemId ||
+    !current() ||
+    !opened.value ||
+    view.value !== 'list' ||
+    selectedId.value !== savedItemId ||
+    reading.value ||
+    readError.value
+  )
+    return;
+  const target = props.embedded
+    ? listSurface.value?.querySelector(
+        '.action-item-edit-button:not(.danger-text)',
+      )
+    : listSurface.value?.querySelector(
+        '.action-item-row[aria-expanded="true"]',
+      );
+  const targetDialog = target?.closest('dialog');
+  const activeDialog = document.activeElement?.closest('dialog');
+  if (targetDialog?.open && (!activeDialog || activeDialog === targetDialog))
+    target?.focus({ preventScroll: true });
 }
 async function status(nextStatus) {
   if (
@@ -949,8 +1051,8 @@ async function status(nextStatus) {
   }
 }
 async function showSource(card) {
-  await close();
-  if (opened.value) return;
+  if (!(await close())) return;
+  if (!current() || opened.value) return;
   props.board.revealSource?.(card);
 }
 watch(
@@ -1013,6 +1115,7 @@ watch(
   () => props.board.isCurrent(),
   (valid) => {
     if (!valid) {
+      clearDiscardConfirmation();
       ++windowSelectionIntent;
       opened.value = false;
       detail.value = null;
@@ -1074,7 +1177,7 @@ onBeforeUnmount(() => {
   afterDetailsLeave();
   readSequence++;
   candidateSequence++;
-  settleDiscard(false);
+  clearDiscardConfirmation();
   window.removeEventListener('beforeunload', beforeUnload);
   clearForm();
   deletion.clear();
@@ -1086,6 +1189,7 @@ function canCloseSafely() {
     !saving.value &&
     !deleting.value &&
     !deletion.confirming.value &&
+    !discard.value &&
     !uncertain.value &&
     !pendingStatus.value &&
     !statusUnknown.value &&
@@ -1096,6 +1200,7 @@ watch(deleting, (value) => {
   if (!value) emit('settled');
 });
 defineExpose({
+  closeDisabled,
   openList,
   create,
   select,
@@ -1108,56 +1213,18 @@ defineExpose({
 <template>
   <component
     :is="embedded ? 'div' : Modal"
-    v-if="opened"
+    v-if="opened && listVisible"
     class="action-items-dialog"
-    :class="{ 'action-items-editor': view === 'editor' }"
-    :title="
-      embedded
-        ? undefined
-        : t(
-            view === 'editor'
-              ? editingId
-                ? 'app.actionItems.editTitle'
-                : 'app.actionItems.newTitle'
-              : 'app.actionItems.title',
-          )
-    "
+    :title="embedded ? undefined : t('app.actionItems.title')"
     @close="close"
+    :close-disabled="embedded ? undefined : closeDisabled"
   >
-    <div v-if="discard" class="action-item-discard" role="alert">
-      <p>{{ t('app.actionItems.discardTitle') }}</p>
-      <div class="modal-actions">
-        <button
-          type="button"
-          class="button secondary"
-          autofocus
-          @click="settleDiscard(false)"
-        >
-          {{ t('app.actionItems.keepEditing') }}</button
-        ><button
-          type="button"
-          class="button danger"
-          @click="settleDiscard(true)"
-        >
-          {{ t('app.actionItems.discard') }}
-        </button>
-      </div>
-    </div>
-    <div :inert="discard || undefined" :aria-busy="reading || saving">
-      <div
-        v-if="offboard && !embedded && !detailsOnly && view === 'list'"
-        class="action-item-list-toolbar"
+    <div ref="listSurface" :aria-busy="reading || saving">
+      <p
+        v-if="errorText && view !== 'editor'"
+        class="action-item-notice danger-text"
+        role="alert"
       >
-        <button
-          type="button"
-          class="button secondary"
-          :disabled="busy || refreshPending"
-          @click="refreshAll"
-        >
-          <Icon name="refresh" :size="16" />{{ t('app.actionItems.refresh') }}
-        </button>
-      </div>
-      <p v-if="errorText" class="action-item-notice danger-text" role="alert">
         {{ errorText }}
       </p>
       <div v-if="statusUnknown" class="action-item-notice" role="status">
@@ -1221,88 +1288,106 @@ defineExpose({
           {{ t('app.actionItems.retryDelete') }}
         </button>
       </div>
-      <template v-if="view === 'list'">
-        <template v-if="detailsOnly">
-          <Transition
-            appear
-            name="action-item-expansion"
-            :css="animateDetails"
-            @before-enter="enterDetails"
-            @before-leave="leaveDetails"
-            @after-leave="afterDetailsLeave"
-          >
-            <div
-              v-if="selectedId && detail"
-              class="action-item-expansion"
-              :data-action-item-id="detail.id"
-            >
-              <div class="action-item-expansion-content">
-                <ActionItemDetails
-                  :item="detail"
-                  :hidden-metadata="hiddenMetadata"
-                  :people="people"
-                  :source="source"
-                  :hide-source="sourceMasked"
-                  :source-interactive="!offboard"
-                  :personal="offboard"
-                  :disabled="
-                    reading ||
-                    saving ||
-                    busy ||
-                    !ready ||
-                    Boolean(pendingStatus) ||
-                    deleting ||
-                    deleteUnknown ||
-                    Boolean(uncertain)
-                  "
-                  metadata
-                  @edit="edit"
-                  @status="status"
-                  @source="showSource"
-                  @delete="deletion.remove"
-                />
-              </div>
-            </div>
-          </Transition>
-          <p v-if="reading && !detail" class="visually-hidden" role="status">
-            {{ t('app.actionItems.loadingDetails') }}
-          </p>
-          <button
-            v-if="readError"
-            type="button"
-            class="button secondary"
-            @click="readDetail"
-          >
-            {{ t('app.retry') }}
-          </button>
-        </template>
-        <section
-          v-else
-          class="current-action-items"
-          :class="{
-            'current-action-items-with-inherited':
-              !embedded && (series || state.board.series),
-          }"
+      <template v-if="detailsOnly">
+        <Transition
+          appear
+          name="action-item-expansion"
+          :css="animateDetails"
+          @before-enter="enterDetails"
+          @before-leave="leaveDetails"
+          @after-leave="afterDetailsLeave"
         >
-          <div v-if="!embedded" class="action-items-section-heading">
-            <div class="action-items-section-copy">
-              <h3>{{ t('app.series.ownItems') }}</h3>
-              <p class="muted action-item-intro">
-                {{ t('app.actionItems.intro') }}
-              </p>
-              <p v-if="offboard && state.board.name" class="hint">
-                {{ state.board.name }} ·
-                {{ t(`ui.phase.${state.board.phase}`) }}
-              </p>
-              <p
-                v-if="
-                  !canCreate && !offboard && createCaps?.createUnavailableReason
+          <div
+            v-if="selectedId && detail"
+            class="action-item-expansion"
+            :data-action-item-id="detail.id"
+          >
+            <div class="action-item-expansion-content">
+              <ActionItemDetails
+                :item="detail"
+                :hidden-metadata="hiddenMetadata"
+                :people="people"
+                :source="source"
+                :hide-source="sourceMasked"
+                :source-interactive="!offboard"
+                :personal="offboard"
+                :disabled="
+                  reading ||
+                  saving ||
+                  busy ||
+                  !ready ||
+                  Boolean(pendingStatus) ||
+                  deleting ||
+                  deleteUnknown ||
+                  Boolean(uncertain)
                 "
-                class="hint"
-              >
-                {{ t(`app.actionItems.${createCaps.createUnavailableReason}`) }}
-              </p>
+                metadata
+                @edit="edit"
+                @status="status"
+                @source="showSource"
+                @delete="deletion.remove"
+              />
             </div>
+          </div>
+        </Transition>
+        <p v-if="reading && !detail" class="visually-hidden" role="status">
+          {{ t('app.actionItems.loadingDetails') }}
+        </p>
+        <button
+          v-if="readError"
+          type="button"
+          class="button secondary"
+          @click="readDetail"
+        >
+          {{ t('app.retry') }}
+        </button>
+      </template>
+      <section
+        v-else
+        class="current-action-items"
+        :class="{
+          'current-action-items-with-inherited':
+            !embedded && inherited?.visible,
+        }"
+      >
+        <div
+          v-if="!embedded"
+          class="action-items-section-heading"
+          :class="{ 'has-action-items-refresh': hasRefresh }"
+        >
+          <div class="action-items-section-copy">
+            <h3>{{ t('app.series.ownItems') }}</h3>
+            <p class="muted action-item-intro">
+              {{ t('app.actionItems.intro') }}
+            </p>
+            <p v-if="offboard && state.board.name" class="hint">
+              {{ state.board.name }} ·
+              {{ t(`ui.phase.${state.board.phase}`) }}
+            </p>
+            <p
+              v-if="
+                !canCreate && !offboard && createCaps?.createUnavailableReason
+              "
+              class="hint"
+            >
+              {{ t(`app.actionItems.${createCaps.createUnavailableReason}`) }}
+            </p>
+          </div>
+          <div class="action-items-section-actions">
+            <button
+              v-if="hasRefresh"
+              type="button"
+              class="button secondary action-items-refresh"
+              :aria-label="t('app.actionItems.refresh')"
+              :title="t('app.actionItems.refresh')"
+              :disabled="busy || refreshPending"
+              @click="refreshAll"
+            >
+              <Icon name="refresh" :size="16" /><span
+                class="action-items-refresh-label"
+                >{{ t('app.actionItems.refresh') }}</span
+              >
+            </button>
             <button
               v-if="canCreate"
               type="button"
@@ -1312,379 +1397,386 @@ defineExpose({
               <Icon name="plus" />{{ t('app.actionItems.create') }}
             </button>
           </div>
-          <div
-            v-if="!embedded && sourceFilter"
-            class="action-item-list-toolbar"
-          >
-            <button
-              v-if="sourceFilter"
-              type="button"
-              class="text-button"
-              @click="sourceFilter = null"
-            >
-              {{ t('app.actionItems.allItems') }}
-            </button>
-          </div>
-          <p
-            v-if="offboard && board.readFailure.value"
-            class="action-item-notice"
-            role="status"
-          >
-            {{ t('app.actionItems.stale') }}
-          </p>
-          <p v-if="sourceFilter" class="hint">
-            {{ t('app.actionItems.linkedItems') }}
-          </p>
-          <p
-            v-if="offboard && !board.loaded.value && board.loading.value"
-            role="status"
-          >
-            {{ t('app.loading') }}
-          </p>
-          <div
-            v-else-if="
-              offboard && !board.loaded.value && board.readFailure.value
-            "
-            class="empty-state compact"
-          >
-            {{ t('app.unavailable') }}
-          </div>
-          <div v-else-if="!items.length" class="empty-state compact">
-            <h3>{{ t('app.actionItems.empty') }}</h3>
-            <p v-if="!offboard">{{ t('app.actionItems.emptyHint') }}</p>
-          </div>
-          <template v-else>
-            <div class="action-items-columns" aria-hidden="true">
-              <span>{{ t('app.actionItems.taskColumn') }}</span
-              ><span>{{ t('app.actionItems.statusLabel') }}</span
-              ><span>{{ t('app.actionItems.assignee') }}</span
-              ><span>{{ t('app.actionItems.dueDate') }}</span>
-            </div>
-            <ul class="action-item-list">
-              <li
-                v-for="item in rowItems"
-                :key="item.id"
-                :class="{ 'is-overdue': actionItemOverdue(item) }"
-              >
-                <button
-                  type="button"
-                  class="action-item-row"
-                  :aria-expanded="selectedId === item.id"
-                  @click="select(item.id)"
-                >
-                  <Icon
-                    :name="selectedId === item.id ? 'down' : 'right'"
-                    :size="16"
-                  /><strong>{{ item.title }}</strong
-                  ><span
-                    class="action-item-status"
-                    :data-status="item.status"
-                    >{{ t(`app.actionItems.status.${item.status}`) }}</span
-                  ><span>{{
-                    item.assignee
-                      ? assigneeLabel(item.assignee, people)
-                      : t('app.actionItems.unassigned')
-                  }}</span
-                  ><time
-                    v-if="item.dueDate"
-                    :datetime="item.dueDate"
-                    :class="{
-                      'action-item-due-overdue': actionItemOverdue(item),
-                    }"
-                    ><span class="action-item-calendar-date">{{
-                      formatActionDate(item.dueDate, locale)
-                    }}</span></time
-                  ><span v-else>{{ t('app.actionItems.noDue') }}</span>
-                </button>
-                <p
-                  v-if="selectedId === item.id && reading && !detail"
-                  role="status"
-                  class="visually-hidden"
-                >
-                  {{ t('app.actionItems.loadingDetails') }}
-                </p>
-                <Transition
-                  name="action-item-expansion"
-                  :css="animateDetails"
-                  @before-enter="enterDetails"
-                  @before-leave="leaveDetails"
-                  @after-leave="afterDetailsLeave"
-                >
-                  <div
-                    v-if="selectedId === item.id && detail"
-                    class="action-item-expansion"
-                    :data-action-item-id="item.id"
-                  >
-                    <div class="action-item-expansion-content">
-                      <ActionItemDetails
-                        :item="detail"
-                        :hidden-metadata="['status', 'assignee', 'dueDate']"
-                        :people="people"
-                        :source="source"
-                        :hide-source="sourceMasked"
-                        :source-interactive="!offboard"
-                        :personal="offboard"
-                        :disabled="
-                          reading ||
-                          saving ||
-                          busy ||
-                          !ready ||
-                          Boolean(pendingStatus) ||
-                          deleting ||
-                          deleteUnknown ||
-                          Boolean(uncertain)
-                        "
-                        metadata
-                        @edit="edit"
-                        @status="status"
-                        @source="showSource"
-                        @delete="deletion.remove"
-                      />
-                    </div>
-                  </div>
-                </Transition>
-              </li>
-            </ul>
-          </template>
-          <Transition
-            name="action-item-expansion"
-            :css="animateDetails"
-            @before-enter="enterDetails"
-            @before-leave="leaveDetails"
-            @after-leave="afterDetailsLeave"
-          >
-            <section
-              v-if="
-                selectedId &&
-                detail &&
-                !items.some((item) => item.id === selectedId)
-              "
-              class="action-item-expansion action-item-overdue-fallback"
-              :class="{ 'is-overdue': actionItemOverdue(detail) }"
-              :data-action-item-id="detail.id"
-            >
-              <div class="action-item-expansion-content">
-                <button
-                  type="button"
-                  class="action-item-row action-item-fallback-row"
-                  aria-expanded="true"
-                  @click="select(detail.id)"
-                >
-                  <Icon name="down" :size="16" /><strong>{{
-                    detail.title
-                  }}</strong>
-                </button>
-                <ActionItemDetails
-                  :item="detail"
-                  :people="people"
-                  :source="source"
-                  :hide-source="sourceMasked"
-                  :source-interactive="!offboard"
-                  :personal="offboard"
-                  :disabled="
-                    reading ||
-                    saving ||
-                    busy ||
-                    !ready ||
-                    Boolean(pendingStatus) ||
-                    deleting ||
-                    deleteUnknown ||
-                    Boolean(uncertain)
-                  "
-                  metadata
-                  @edit="edit"
-                  @status="status"
-                  @source="showSource"
-                  @delete="deletion.remove"
-                />
-              </div></section
-          ></Transition>
+        </div>
+        <div v-if="!embedded && sourceFilter" class="action-item-list-toolbar">
           <button
-            v-if="readError"
+            v-if="sourceFilter"
             type="button"
-            class="button secondary"
-            @click="readDetail"
+            class="text-button"
+            @click="sourceFilter = null"
           >
-            {{ t('app.retry') }}
+            {{ t('app.actionItems.allItems') }}
           </button>
-        </section>
-        <InheritedActionItems
-          v-if="!embedded && (series || state.board.series)"
-          ref="inherited"
-          :board-id="state.board.id"
-          :is-current="current"
-          :request-selection="selectInherited"
-          :external-refresh="offboard && !detailsOnly"
-          @anchor-denied="anchorDenied"
-          @changed="(id) => emit('changed', id)"
-          @source-denied="sourceDenied"
-        />
-      </template>
-      <form v-else class="form-stack action-item-form" @submit.prevent="save">
-        <section v-if="editorSource" class="action-item-source">
-          <div class="action-item-source-heading">
-            <Icon name="link" :size="16" /><strong>{{
-              t('app.actionItems.linkedCard')
-            }}</strong>
-          </div>
-          <p class="action-item-source-text">{{ editorSource.text }}</p>
-        </section>
+        </div>
         <p
-          v-if="sourceId && !source && !editingId"
+          v-if="offboard && board.readFailure.value"
           class="action-item-notice"
           role="status"
         >
-          {{ t('app.actionItems.sourceUnavailable') }}
-          <button
-            type="button"
-            class="text-button"
-            :disabled="saving || Boolean(uncertain)"
-            @click="sourceId = null"
-          >
-            {{ t('app.actionItems.withoutSource') }}
-          </button>
+          {{ t('app.actionItems.stale') }}
         </p>
-        <p v-if="!canEdit && !reading" class="action-item-notice" role="status">
-          {{ t('app.actionItems.readOnly') }}
-        </p>
-        <p v-if="hasConflict" class="action-item-notice" role="alert">
-          {{ t('app.actionItems.conflict') }}
-        </p>
-        <section
-          v-if="hasConflict && detail"
-          class="action-item-conflict-current"
-          :aria-label="t('app.actionItems.current')"
-        >
-          <h3>{{ t('app.actionItems.current') }}</h3>
-          <h4>{{ detail.title }}</h4>
-          <ActionItemDetails
-            :item="conflictPreview"
-            :people="people"
-            disabled
-          />
-          <div class="action-item-controls action-item-conflict-actions">
-            <button
-              type="button"
-              class="button secondary"
-              :disabled="saving || reading || !ready || Boolean(uncertain)"
-              @click="loadCurrentVersion"
-            >
-              {{ t('app.actionItems.loadCurrent') }}
-            </button>
-            <button
-              type="button"
-              class="button secondary"
-              :disabled="saving || !canEdit || Boolean(uncertain)"
-              @click="reapplyChanges"
-            >
-              {{ t('app.actionItems.reapply') }}
-            </button>
-          </div>
-          <p class="hint">{{ t('app.actionItems.reapplyHint') }}</p>
-        </section>
-        <p v-if="uncertain" class="action-item-notice" role="status">
-          {{
-            t(
-              metadataExpired
-                ? 'errors.COMMAND_EXPIRED'
-                : 'app.actionItems.unknown',
-            )
-          }}
-        </p>
-        <fieldset :disabled="saving || Boolean(uncertain) || !canEdit">
-          <label
-            >{{ t('app.actionItems.titleLabel')
-            }}<input
-              id="action-item-title"
-              v-model="form.title"
-              required
-              autocomplete="off"
-          /></label>
-          <label
-            >{{ t('app.actionItems.description')
-            }}<textarea
-              v-model="form.description"
-              rows="5"
-              :aria-label="t('app.actionItems.description')"
-            ></textarea
-            ><small class="hint">{{
-              t('app.actionItems.independent')
-            }}</small></label
-          >
-          <div class="action-item-fields">
-            <div class="choice-field">
-              <span>{{ t('app.actionItems.assignee') }}</span
-              ><ChoiceDropdown
-                v-model="form.assigneeId"
-                :label="t('app.actionItems.assignee')"
-                :options="assigneeOptions"
-                :disabled="
-                  candidatesLoading || saving || Boolean(uncertain) || !canEdit
-                "
-              />
-            </div>
-            <div class="choice-field">
-              <span>{{ t('app.actionItems.dueDate') }}</span>
-              <DateRangePicker
-                selection-mode="single"
-                :model-value="form.dueDate"
-                :language="locale"
-                :label="t('app.actionItems.dueDate')"
-                :empty-label="t('app.actionItems.noDue')"
-                :minimum="dueMin"
-                :disabled="saving || Boolean(uncertain) || !canEdit"
-                @open="
-                  detailToday = actionItemToday(detailToday || state.today)
-                "
-                @update:model-value="changeDueDate"
-              />
-              <small class="hint">{{ t('app.actionItems.dateHint') }}</small>
-            </div>
-          </div>
-        </fieldset>
-        <p v-if="candidatesError" class="hint" role="status">
-          {{ t('app.actionItems.candidatesFailed') }}
-          <button type="button" class="text-button" @click="loadCandidates">
-            {{ t('app.retry') }}
-          </button>
+        <p v-if="sourceFilter" class="hint">
+          {{ t('app.actionItems.linkedItems') }}
         </p>
         <p
-          v-else-if="!candidatesLoading && !candidates.length && canEdit"
-          class="hint"
+          v-if="offboard && !board.loaded.value && board.loading.value"
+          role="status"
         >
-          {{ t('app.actionItems.noCandidates') }}
+          {{ t('app.loading') }}
         </p>
-        <div class="modal-actions">
+        <div
+          v-else-if="offboard && !board.loaded.value && board.readFailure.value"
+          class="empty-state compact"
+        >
+          {{ t('app.unavailable') }}
+        </div>
+        <div v-else-if="!items.length" class="empty-state compact">
+          <h3>{{ t('app.actionItems.empty') }}</h3>
+          <p v-if="!offboard">{{ t('app.actionItems.emptyHint') }}</p>
+        </div>
+        <template v-else>
+          <div class="action-items-columns" aria-hidden="true">
+            <span>{{ t('app.actionItems.taskColumn') }}</span
+            ><span>{{ t('app.actionItems.statusLabel') }}</span
+            ><span>{{ t('app.actionItems.assignee') }}</span
+            ><span>{{ t('app.actionItems.dueDate') }}</span>
+          </div>
+          <ul class="action-item-list">
+            <li
+              v-for="item in rowItems"
+              :key="item.id"
+              :class="{ 'is-overdue': actionItemOverdue(item) }"
+            >
+              <button
+                type="button"
+                class="action-item-row"
+                :aria-expanded="selectedId === item.id"
+                @click="select(item.id)"
+              >
+                <Icon
+                  :name="selectedId === item.id ? 'down' : 'right'"
+                  :size="16"
+                /><strong>{{ item.title }}</strong
+                ><span class="action-item-status" :data-status="item.status">{{
+                  t(`app.actionItems.status.${item.status}`)
+                }}</span
+                ><span>{{
+                  item.assignee
+                    ? assigneeLabel(item.assignee, people)
+                    : t('app.actionItems.unassigned')
+                }}</span
+                ><time
+                  v-if="item.dueDate"
+                  :datetime="item.dueDate"
+                  :class="{
+                    'action-item-due-overdue': actionItemOverdue(item),
+                  }"
+                  ><span class="action-item-calendar-date">{{
+                    formatActionDate(item.dueDate, locale)
+                  }}</span></time
+                ><span v-else>{{ t('app.actionItems.noDue') }}</span>
+              </button>
+              <p
+                v-if="selectedId === item.id && reading && !detail"
+                role="status"
+                class="visually-hidden"
+              >
+                {{ t('app.actionItems.loadingDetails') }}
+              </p>
+              <Transition
+                name="action-item-expansion"
+                :css="animateDetails"
+                @before-enter="enterDetails"
+                @before-leave="leaveDetails"
+                @after-leave="afterDetailsLeave"
+              >
+                <div
+                  v-if="selectedId === item.id && detail"
+                  class="action-item-expansion"
+                  :data-action-item-id="item.id"
+                >
+                  <div class="action-item-expansion-content">
+                    <ActionItemDetails
+                      :item="detail"
+                      :hidden-metadata="['status', 'assignee', 'dueDate']"
+                      :people="people"
+                      :source="source"
+                      :hide-source="sourceMasked"
+                      :source-interactive="!offboard"
+                      :personal="offboard"
+                      :disabled="
+                        reading ||
+                        saving ||
+                        busy ||
+                        !ready ||
+                        Boolean(pendingStatus) ||
+                        deleting ||
+                        deleteUnknown ||
+                        Boolean(uncertain)
+                      "
+                      metadata
+                      @edit="edit"
+                      @status="status"
+                      @source="showSource"
+                      @delete="deletion.remove"
+                    />
+                  </div>
+                </div>
+              </Transition>
+            </li>
+          </ul>
+        </template>
+        <Transition
+          name="action-item-expansion"
+          :css="animateDetails"
+          @before-enter="enterDetails"
+          @before-leave="leaveDetails"
+          @after-leave="afterDetailsLeave"
+        >
+          <section
+            v-if="
+              selectedId &&
+              detail &&
+              !items.some((item) => item.id === selectedId)
+            "
+            class="action-item-expansion action-item-overdue-fallback"
+            :class="{ 'is-overdue': actionItemOverdue(detail) }"
+            :data-action-item-id="detail.id"
+          >
+            <div class="action-item-expansion-content">
+              <button
+                type="button"
+                class="action-item-row action-item-fallback-row"
+                aria-expanded="true"
+                @click="select(detail.id)"
+              >
+                <Icon name="down" :size="16" /><strong>{{
+                  detail.title
+                }}</strong>
+              </button>
+              <ActionItemDetails
+                :item="detail"
+                :people="people"
+                :source="source"
+                :hide-source="sourceMasked"
+                :source-interactive="!offboard"
+                :personal="offboard"
+                :disabled="
+                  reading ||
+                  saving ||
+                  busy ||
+                  !ready ||
+                  Boolean(pendingStatus) ||
+                  deleting ||
+                  deleteUnknown ||
+                  Boolean(uncertain)
+                "
+                metadata
+                @edit="edit"
+                @status="status"
+                @source="showSource"
+                @delete="deletion.remove"
+              />
+            </div></section
+        ></Transition>
+        <button
+          v-if="readError"
+          type="button"
+          class="button secondary"
+          @click="readDetail"
+        >
+          {{ t('app.retry') }}
+        </button>
+      </section>
+      <InheritedActionItems
+        v-if="!embedded && (series || state.board.series)"
+        ref="inherited"
+        :board-id="state.board.id"
+        :is-current="current"
+        :request-selection="selectInherited"
+        :external-refresh="hasRefresh"
+        @anchor-denied="anchorDenied"
+        @changed="(id) => emit('changed', id)"
+        @source-denied="sourceDenied"
+      />
+    </div>
+  </component>
+  <Modal
+    v-if="opened && view === 'editor'"
+    class="action-items-dialog action-items-editor"
+    :title="
+      t(editingId ? 'app.actionItems.editTitle' : 'app.actionItems.newTitle')
+    "
+    :close-disabled="closeDisabled"
+    :aria-busy="reading || saving"
+    @close="back"
+  >
+    <form class="form-stack action-item-form" @submit.prevent="save">
+      <p v-if="errorText" class="action-item-notice danger-text" role="alert">
+        {{ errorText }}
+      </p>
+      <section v-if="editorSource" class="action-item-source">
+        <div class="action-item-source-heading">
+          <Icon name="link" :size="16" /><strong>{{
+            t('app.actionItems.linkedCard')
+          }}</strong>
+        </div>
+        <p class="action-item-source-text">{{ editorSource.text }}</p>
+      </section>
+      <p
+        v-if="sourceId && !editorSourceCard && !editingId"
+        class="action-item-notice"
+        role="status"
+      >
+        {{ t('app.actionItems.sourceUnavailable') }}
+        <button
+          type="button"
+          class="text-button"
+          :disabled="saving || Boolean(uncertain)"
+          @click="sourceId = null"
+        >
+          {{ t('app.actionItems.withoutSource') }}
+        </button>
+      </p>
+      <p v-if="!canEdit && !reading" class="action-item-notice" role="status">
+        {{ t('app.actionItems.readOnly') }}
+      </p>
+      <p v-if="hasConflict" class="action-item-notice" role="alert">
+        {{ t('app.actionItems.conflict') }}
+      </p>
+      <section
+        v-if="hasConflict && detail"
+        class="action-item-conflict-current"
+        :aria-label="t('app.actionItems.current')"
+      >
+        <h3>{{ t('app.actionItems.current') }}</h3>
+        <h4>{{ detail.title }}</h4>
+        <ActionItemDetails :item="conflictPreview" :people="people" disabled />
+        <div class="action-item-controls action-item-conflict-actions">
           <button
             type="button"
             class="button secondary"
-            :disabled="saving"
-            @click="back"
+            :disabled="saving || reading || !ready || Boolean(uncertain)"
+            @click="loadCurrentVersion"
           >
-            {{ t('app.actionItems.backToList') }}</button
-          ><button
-            type="submit"
-            class="button primary"
-            :disabled="
-              saving ||
-              metadataExpired ||
-              busy ||
-              !ready ||
-              (!canEdit && !uncertain) ||
-              (hasConflict && !uncertain) ||
-              !dirty ||
-              candidatesLoading ||
-              Boolean(sourceId && !source && !editingId && !uncertain)
-            "
+            {{ t('app.actionItems.loadCurrent') }}
+          </button>
+          <button
+            type="button"
+            class="button secondary"
+            :disabled="saving || !canEdit || Boolean(uncertain)"
+            @click="reapplyChanges"
           >
-            {{
-              saving
-                ? t('app.saving')
-                : t(uncertain ? 'app.actionItems.retrySave' : 'app.save')
-            }}
+            {{ t('app.actionItems.reapply') }}
           </button>
         </div>
-      </form>
-    </div>
-  </component>
+        <p class="hint">{{ t('app.actionItems.reapplyHint') }}</p>
+      </section>
+      <p v-if="uncertain" class="action-item-notice" role="status">
+        {{
+          t(
+            metadataExpired
+              ? 'errors.COMMAND_EXPIRED'
+              : 'app.actionItems.unknown',
+          )
+        }}
+      </p>
+      <fieldset :disabled="saving || Boolean(uncertain) || !canEdit">
+        <label
+          >{{ t('app.actionItems.titleLabel')
+          }}<input
+            id="action-item-title"
+            v-model="form.title"
+            required
+            autocomplete="off"
+        /></label>
+        <label
+          >{{ t('app.actionItems.description')
+          }}<textarea
+            v-model="form.description"
+            rows="5"
+            :aria-label="t('app.actionItems.description')"
+          ></textarea
+          ><small class="hint">{{
+            t('app.actionItems.independent')
+          }}</small></label
+        >
+        <div class="action-item-fields">
+          <div class="choice-field">
+            <span>{{ t('app.actionItems.assignee') }}</span
+            ><ChoiceDropdown
+              v-model="form.assigneeId"
+              :label="t('app.actionItems.assignee')"
+              :options="assigneeOptions"
+              :disabled="
+                candidatesLoading || saving || Boolean(uncertain) || !canEdit
+              "
+            />
+          </div>
+          <div class="choice-field">
+            <span>{{ t('app.actionItems.dueDate') }}</span>
+            <DateRangePicker
+              selection-mode="single"
+              :model-value="form.dueDate"
+              :language="locale"
+              :label="t('app.actionItems.dueDate')"
+              :empty-label="t('app.actionItems.noDue')"
+              :minimum="dueMin"
+              :disabled="saving || Boolean(uncertain) || !canEdit"
+              @open="detailToday = actionItemToday(detailToday || state.today)"
+              @update:model-value="changeDueDate"
+            />
+            <small class="hint">{{ t('app.actionItems.dateHint') }}</small>
+          </div>
+        </div>
+      </fieldset>
+      <p v-if="candidatesError" class="hint read-retry-notice" role="status">
+        <span>{{ t('app.actionItems.candidatesFailed') }}</span>
+        <button
+          type="button"
+          class="button secondary data-read-button"
+          :disabled="candidatesLoading"
+          @click="loadCandidates"
+        >
+          <Icon name="refresh" :size="16" />{{ t('app.retry') }}
+        </button>
+      </p>
+      <p
+        v-else-if="!candidatesLoading && !candidates.length && canEdit"
+        class="hint"
+      >
+        {{ t('app.actionItems.noCandidates') }}
+      </p>
+      <div class="modal-actions">
+        <button
+          type="button"
+          class="button secondary"
+          :disabled="closeDisabled"
+          @click="back"
+        >
+          {{ t('app.cancel') }}</button
+        ><button
+          type="submit"
+          class="button primary"
+          :disabled="
+            saving ||
+            metadataExpired ||
+            busy ||
+            !ready ||
+            (!canEdit && !uncertain) ||
+            (hasConflict && !uncertain) ||
+            !dirty ||
+            candidatesLoading ||
+            Boolean(sourceId && !editorSourceCard && !editingId && !uncertain)
+          "
+        >
+          {{
+            saving
+              ? t('app.saving')
+              : t(uncertain ? 'app.actionItems.retrySave' : 'app.save')
+          }}
+        </button>
+      </div>
+    </form>
+  </Modal>
 </template>

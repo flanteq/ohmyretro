@@ -1,6 +1,6 @@
 {
   "name": "retroboard",
-  "version": "0.12.0",
+  "version": "1.0.0",
   "description": "",
   "author": "",
   "private": true,
@@ -20,8 +20,6 @@
     "test:e2e": "pnpm run test:browser",
     "migrate": "sh scripts/migrate.sh",
     "migrate:all": "sh scripts/migrate.sh",
-    "migrate:baseline": "sh scripts/migrate.sh baseline-current-through004",
-    "migrate:preflight": "sh scripts/migrate.sh preflight-current-through004",
     "build:server": "nest build",
     "build:client": "vite build --config frontend/vite.config.mjs",
     "dev:client": "vite --config frontend/vite.config.mjs --host 0.0.0.0",

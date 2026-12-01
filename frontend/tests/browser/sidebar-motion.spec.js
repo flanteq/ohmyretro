@@ -35,15 +35,18 @@ async function record(page) {
       window.sidebarFrames.push({
         width: columns.getBoundingClientRect().width,
         column: column.getBoundingClientRect().width,
-        panels: [...document.querySelectorAll('.board-sidebar')].map(
-          (panel) => ({
-            width: panel.getBoundingClientRect().width,
-            x: panel.getBoundingClientRect().x,
-            opacity: Number(
-              getComputedStyle(panel.querySelector('aside')).opacity,
-            ),
-          }),
-        ),
+        panels: [
+          ...document.querySelectorAll('.people-sidebar, .board-right-slot'),
+        ].map((panel) => ({
+          width: panel.getBoundingClientRect().width,
+          x: panel.getBoundingClientRect().x,
+          opacity: Number(
+            getComputedStyle(
+              panel.querySelector('.board-right-content') ||
+                panel.querySelector('aside'),
+            ).opacity,
+          ),
+        })),
       });
       requestAnimationFrame(sample);
     };
@@ -52,7 +55,9 @@ async function record(page) {
 }
 async function finish(page) {
   await expect(
-    page.locator('.sidebar-enter-active, .sidebar-leave-active'),
+    page.locator(
+      '.sidebar-enter-active, .sidebar-leave-active, .controls-slot-enter-active, .controls-slot-leave-active',
+    ),
   ).toHaveCount(0);
   return page.evaluate(() => {
     window.recordingSidebar = false;
@@ -171,7 +176,9 @@ test('mobile sidebar overlays fade and slide without resizing columns; reduced m
       ),
     ).toBe(true);
     await trigger.click();
-    await expect(page.locator(panel)).toHaveCount(0);
+    if (panel === '.board-aside')
+      await expect(page.locator(panel)).toBeHidden();
+    else await expect(page.locator(panel)).toHaveCount(0);
   }
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await settings(page).click();
@@ -183,5 +190,5 @@ test('mobile sidebar overlays fade and slide without resizing columns; reduced m
       .evaluate((el) => getComputedStyle(el).transitionDuration),
   ).toBe('0s');
   await settings(page).click();
-  await expect(page.locator('.board-aside')).toHaveCount(0);
+  await expect(page.locator('.board-aside')).toBeHidden();
 });

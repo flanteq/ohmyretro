@@ -10,6 +10,7 @@ const props = defineProps({
 const trigger = ref(null),
   tooltip = ref(null),
   open = ref(false);
+const overlayTarget = ref('body');
 const position = ref({ left: '8px', top: '8px', visibility: 'hidden' });
 let pinned = false,
   focused = false,
@@ -19,6 +20,13 @@ let pinned = false,
 function setTrigger(element) {
   trigger.value = element?.$el || element;
 }
+watch(
+  trigger,
+  (element) => {
+    overlayTarget.value = element?.closest('dialog') || 'body';
+  },
+  { flush: 'post' },
+);
 function pointerEnter(event) {
   if (event.pointerType !== 'touch') {
     hovered = true;
@@ -63,6 +71,7 @@ function place() {
 }
 async function show() {
   if (props.disabled) return;
+  overlayTarget.value = trigger.value?.closest('dialog') || 'body';
   stopHide();
   if (!open.value) position.value.visibility = 'hidden';
   open.value = true;
@@ -157,7 +166,7 @@ onBeforeUnmount(stopHide);
   >
     <Icon name="info" :size="15" />
   </button>
-  <Teleport to="body">
+  <Teleport :to="overlayTarget">
     <span
       v-show="open"
       :id="id"

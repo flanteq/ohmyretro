@@ -78,6 +78,15 @@ const displayedItems = computed(() => {
     ? [...items, selectedItem.value]
     : items;
 });
+// Keep confirmed empty data hidden during refresh, but retain errors and any
+// pinned selection needed by the original editor's recovery flow.
+const visible = computed(
+  () =>
+    Boolean(resource.state.error) ||
+    !resource.state.data ||
+    resource.state.data.pagination?.total !== 0 ||
+    displayedItems.value.length > 0,
+);
 const wireVersion = (value) =>
   typeof value === 'string' && /^[1-9]\d*$/.test(value);
 function clearVerifiedRows() {
@@ -338,6 +347,12 @@ onBeforeUnmount(() => {
   document.removeEventListener('visibilitychange', foreground);
 });
 defineExpose({
+  get visible() {
+    return visible.value;
+  },
+  get closeDisabled() {
+    return Boolean(editor.value?.closeDisabled);
+  },
   leave,
   collapseForSwitch,
   refresh,
@@ -348,6 +363,7 @@ defineExpose({
 </script>
 <template>
   <section
+    v-if="visible"
     class="inherited-action-items"
     :aria-label="t('app.series.inheritedItems')"
   >

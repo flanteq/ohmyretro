@@ -1,10 +1,7 @@
-import { testConfig, databaseFromUrl } from '../../test/config-fixture';
 import { fixtureFingerprint } from '../../test/config-fixture';
-import { Pool, type PoolClient } from 'pg';
 import * as fs from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { runMigrations } from '../../scripts/migrate.cjs';
 import type { AuthUserExtended } from '../auth/auth.context';
 import { SessionService } from '../auth/session.service';
 import { testRates } from '../../test/auth-fixture';
@@ -1594,419 +1591,64 @@ r3Describe('R3 durable commands, repair and activity on PostgreSQL', () => {
       ).rows[0].last_activity_at,
     ).toEqual(before);
   });
-  async function closeUpgradeDatabase(db: Pool, name: string) {
-    if (!/^retro_r3_test_(?:upgrade_|palette_upgrade_)[a-f0-9]{32}$/.test(name))
-      throw new Error('Unexpected historical fixture database');
-    await db.end();
-    // pg-pool can finish its drain before the backend observes TCP shutdown.
-    // Wait for this exact temporary target; never terminate closing clients.
-    const deadline = Date.now() + 5000;
-    while (
+  it('initial schema keeps sparse preference defaults, six palette values and exact revisions', async () => {
+    const actor = await f.user();
+    expect(
       (
-        await f.observer.query(
-          'SELECT 1 FROM pg_stat_activity WHERE datname=$1',
-          [name],
+        await f.pool.query('SELECT * FROM user_preferences WHERE user_id=$1', [
+          actor.sub,
+        ])
+      ).rows,
+    ).toEqual([]);
+    await f.pool.query('INSERT INTO user_preferences(user_id) VALUES($1)', [
+      actor.sub,
+    ]);
+    expect(
+      (
+        await f.pool.query(
+          'SELECT palette,display_time_zone,revision::text FROM user_preferences WHERE user_id=$1',
+          [actor.sub],
         )
-      ).rowCount
-    ) {
-      if (Date.now() >= deadline)
-        throw new Error('Historical fixture did not drain');
-      await new Promise<void>((resolve) => setTimeout(resolve, 10));
-    }
-    await f.pool.query(`DROP DATABASE ${name}`);
-  }
-  it('upgrades a populated tracked 001–015 installation through 019 preserving UTC instants, authorship, immutable defaults, sparse preferences, fresh schema and repeat ledger', async () => {
-    let preferencesSchema:
-      | {
-          columns: Record<string, unknown>[];
-          constraints: Record<string, unknown>[];
-        }
-      | undefined;
-    for (const fresh of [false, true]) {
-      const name = `retro_r3_test_upgrade_${randomUUID().replaceAll('-', '')}`;
-      const url = new URL(process.env.R3_TEST_DATABASE_URL!);
-      url.pathname = `/${name}`;
-      await f.pool.query<Record<string, unknown>>(`CREATE DATABASE ${name}`);
-      const db = new Pool({ connectionString: url.href, max: 2 });
-      const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'r3-upgrade-'));
-      try {
-        const migrations = path.join(__dirname, '../../migrations');
-        for (const file of (await fs.readdir(migrations)).filter(
-          (file) =>
-            /^\d{3}_.*\.sql$/.test(file) && Number(file.slice(0, 3)) <= 15,
-        ))
-          await fs.copyFile(
-            path.join(migrations, file),
-            path.join(directory, file),
-          );
-        const authorId = randomUUID(),
-          existingBoardId = randomUUID(),
-          columnId = randomUUID(),
-          cardId = randomUUID();
-        if (!fresh) {
-          await runMigrations({
-            config: testConfig({ database: databaseFromUrl(url.href) }),
-            directory,
-          });
-          await db.query<Record<string, unknown>>(
-            "INSERT INTO users(id,name,type) VALUES($1,'existing author','guest')",
-            [authorId],
-          );
-          await db.query(
-            "INSERT INTO boards(id,name,created_at,phase,is_guest,expires_at,hide_ideas,hide_votes) VALUES($1,'existing',now()-interval '3 days','discussion',true,now()+interval '2 days',true,true)",
-            [existingBoardId],
-          );
-          await db.query(
-            'INSERT INTO board_columns(id,board_id,name) VALUES($1,$2,$3)',
-            [columnId, existingBoardId, 'Existing'],
-          );
-          await db.query(
-            'INSERT INTO column_cards(id,column_id,author_id,text) VALUES($1,$2,$3,$4)',
-            [cardId, columnId, authorId, 'Persisted idea'],
-          );
-          await db.query(
-            'INSERT INTO card_comments(card_id,author_id,text) VALUES($1,$2,$3)',
-            [cardId, authorId, 'Persisted comment'],
-          );
-          await db.query(
-            'INSERT INTO card_likes(card_id,author_id) VALUES($1,$2)',
-            [cardId, authorId],
-          );
-          expect(
-            (
-              await db.query<{ n: number }>(
-                'SELECT count(*)::int AS n FROM schema_migrations',
-              )
-            ).rows[0].n,
-          ).toBe(15);
-        }
-        const tables = [
-          'users',
-          'boards',
-          'board_members',
-          'board_columns',
-          'column_cards',
-          'card_likes',
-          'card_comments',
-          'board_timer',
-        ] as const;
-        type SnapshotRows = { row: Record<string, unknown> }[];
-        // 017 interprets these eight legacy naive columns as UTC. Preserve all
-        // microseconds and all other JSON fields exactly, independent of this
-        // fixture connection's (possibly non-UTC) PostgreSQL session timezone.
-        const canonicalRows = async (
-          table: (typeof tables)[number],
-          legacy: boolean,
-        ): Promise<SnapshotRows> => {
-          const fields = table === 'board_timer' ? [] : ['created_at'];
-          if (table === 'boards') fields.push('expires_at');
-          const dates = fields.map((field) => {
-            const utc = legacy
-              ? `t.${field}`
-              : `(t.${field} AT TIME ZONE 'UTC')`;
-            return `'${field}',to_char(${utc},'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`;
-          });
-          const projection = dates.length
-            ? `to_jsonb(t) || jsonb_build_object(${dates.join(',')})`
-            : 'to_jsonb(t)';
-          return (
-            await db.query<{ row: Record<string, unknown> }>(
-              `SELECT ${projection} AS row FROM public.${table} t ORDER BY (${projection})::text`,
-            )
-          ).rows;
-        };
-        const snapshot = async (legacy: boolean) => {
-          const result: Record<string, SnapshotRows> = {};
-          for (const table of tables)
-            result[table] = await canonicalRows(table, legacy);
-          return result;
-        };
-        const authorRows = async (legacy = false) => ({
-          cards: await canonicalRows('column_cards', legacy),
-          comments: await canonicalRows('card_comments', legacy),
-          likes: await canonicalRows('card_likes', legacy),
-        });
-        const authorsBefore = fresh
-          ? { cards: [], comments: [], likes: [] }
-          : await authorRows(true);
-        const before = fresh ? null : await snapshot(true);
-        // This historical test targets 019, independent of later additive DDL.
-        for (const file of (await fs.readdir(migrations)).filter(
-          (file) =>
-            /^\d{3}_.*\.sql$/.test(file) && Number(file.slice(0, 3)) <= 19,
-        ))
-          await fs.copyFile(
-            path.join(migrations, file),
-            path.join(directory, file),
-          );
-        await runMigrations({
-          config: testConfig({ database: databaseFromUrl(url.href) }),
-          directory,
-        });
-        const after = await snapshot(false);
-        if (before) {
-          expect(after).toEqual({
-            ...before,
-            boards: before.boards.map(({ row }) => ({
-              row: { ...row, anonymous: false },
-            })),
-          });
-        } else {
-          for (const table of tables) expect(after[table]).toEqual([]);
-        }
-        expect(await authorRows()).toEqual(authorsBefore);
-        const preferenceRows = async (client: Pool | PoolClient = db) =>
-          (
-            await client.query<{
-              user_id: string;
-              palette: string;
-              display_time_zone: string | null;
-              revision: string;
-            }>(
-              'SELECT user_id,palette,display_time_zone,revision::text FROM user_preferences ORDER BY user_id',
-            )
-          ).rows;
-        // 018 is additive and sparse: neither an existing user nor a fresh
-        // database gets a preference row until an explicit preference write.
-        expect(await preferenceRows()).toEqual([]);
-        const currentPreferencesSchema = {
-          columns: (
-            await db.query<Record<string, unknown>>(
-              "SELECT column_name,data_type,is_nullable,column_default FROM information_schema.columns WHERE table_schema='public' AND table_name='user_preferences' ORDER BY ordinal_position",
-            )
-          ).rows,
-          constraints: (
-            await db.query<Record<string, unknown>>(
-              "SELECT pg_get_constraintdef(oid) AS definition FROM pg_constraint WHERE conrelid='public.user_preferences'::regclass ORDER BY conname",
-            )
-          ).rows,
-        };
-        expect(
-          currentPreferencesSchema.columns.map((column) => column.column_name),
-        ).toEqual(['user_id', 'palette', 'display_time_zone', 'revision']);
-        if (preferencesSchema)
-          expect(currentPreferencesSchema).toEqual(preferencesSchema);
-        else preferencesSchema = currentPreferencesSchema;
-        const preferenceClient = await db.connect();
-        await preferenceClient.query('BEGIN');
-        try {
-          const preferenceUser = randomUUID();
-          await preferenceClient.query(
-            "INSERT INTO users(id,name,type) VALUES($1,'isolated preference defaults','guest')",
-            [preferenceUser],
-          );
-          await preferenceClient.query(
-            'INSERT INTO user_preferences(user_id) VALUES($1)',
-            [preferenceUser],
-          );
-          expect(await preferenceRows(preferenceClient)).toEqual([
-            {
-              user_id: preferenceUser,
-              palette: 'default',
-              display_time_zone: 'auto',
-              revision: '0',
-            },
-          ]);
-          await preferenceClient.query(
-            'UPDATE user_preferences SET display_time_zone=NULL WHERE user_id=$1',
-            [preferenceUser],
-          );
-          expect(await preferenceRows(preferenceClient)).toEqual([
-            {
-              user_id: preferenceUser,
-              palette: 'default',
-              display_time_zone: null,
-              revision: '0',
-            },
-          ]);
-        } finally {
-          await preferenceClient.query('ROLLBACK');
-          preferenceClient.release();
-        }
-        expect(await preferenceRows()).toEqual([]);
-        const ordinary = (
-          await db.query<{ id: string; anonymous: boolean }>(
-            "INSERT INTO boards(name) VALUES('default after 016') RETURNING id,anonymous",
-          )
-        ).rows[0];
-        expect(ordinary.anonymous).toBe(false);
-        const anonymous = (
-          await db.query<{ id: string; anonymous: boolean }>(
-            "INSERT INTO boards(name,anonymous) VALUES('anonymous after 016',true) RETURNING id,anonymous",
-          )
-        ).rows[0];
-        expect(anonymous.anonymous).toBe(true);
-        await expect(
-          db.query('UPDATE boards SET anonymous=true WHERE id=$1', [
-            fresh ? ordinary.id : existingBoardId,
-          ]),
-        ).rejects.toThrow('BOARD_ANONYMOUS_IMMUTABLE');
-        await expect(
-          db.query('UPDATE boards SET anonymous=false WHERE id=$1', [
-            anonymous.id,
-          ]),
-        ).rejects.toThrow('BOARD_ANONYMOUS_IMMUTABLE');
-        expect(
-          (
-            await db.query<{ n: number }>(
-              'SELECT count(*)::int AS n FROM schema_migrations',
-            )
-          ).rows[0].n,
-        ).toBe(19);
-        const ledger = (
-          await db.query<Record<string, unknown>>(
-            'SELECT * FROM schema_migrations ORDER BY version',
-          )
-        ).rows;
-        expect(ledger.at(-1)).toMatchObject({
-          version: 19,
-          name: '019_add_palette_presets.sql',
-          kind: 'applied',
-        });
-        await runMigrations({
-          config: testConfig({ database: databaseFromUrl(url.href) }),
-          directory,
-        });
-        expect(
-          (
-            await db.query<Record<string, unknown>>(
-              'SELECT * FROM schema_migrations ORDER BY version',
-            )
-          ).rows,
-        ).toEqual(ledger);
-        expect(await preferenceRows()).toEqual([]);
-        expect(await authorRows()).toEqual(authorsBefore);
-        expect(
-          (
-            await db.query<{ anonymous: boolean }>(
-              'SELECT anonymous FROM boards WHERE id=$1',
-              [fresh ? ordinary.id : existingBoardId],
-            )
-          ).rows[0].anonymous,
-        ).toBe(false);
-        expect(
-          (
-            await db.query<{ anonymous: boolean }>(
-              'SELECT anonymous FROM boards WHERE id=$1',
-              [anonymous.id],
-            )
-          ).rows[0].anonymous,
-        ).toBe(true);
-      } finally {
-        await closeUpgradeDatabase(db, name);
-        await fs.rm(directory, { recursive: true, force: true });
-      }
-    }
-  }, 30000);
-  it('upgrades populated 018 preferences through 019 without changing old values or revisions and repeats without writes', async () => {
-    const name = `retro_r3_test_palette_upgrade_${randomUUID().replaceAll('-', '')}`;
-    const url = new URL(process.env.R3_TEST_DATABASE_URL!);
-    url.pathname = `/${name}`;
-    await f.pool.query<Record<string, unknown>>(`CREATE DATABASE ${name}`);
-    const db = new Pool({ connectionString: url.href, max: 2 });
-    const directory = await fs.mkdtemp(
-      path.join(os.tmpdir(), 'r3-palette-upgrade-'),
+      ).rows[0],
+    ).toEqual({ palette: 'default', display_time_zone: 'auto', revision: '0' });
+    await f.pool.query(
+      'UPDATE user_preferences SET display_time_zone=NULL WHERE user_id=$1',
+      [actor.sub],
     );
-    try {
-      const migrations = path.join(__dirname, '../../migrations');
-      for (const file of (await fs.readdir(migrations)).filter(
-        (file) =>
-          /^\d{3}_.*\.sql$/.test(file) && Number(file.slice(0, 3)) <= 18,
-      ))
-        await fs.copyFile(
-          path.join(migrations, file),
-          path.join(directory, file),
-        );
-      const config = testConfig({ database: databaseFromUrl(url.href) });
-      await runMigrations({ config, directory });
-      const originalIds: string[] = [];
-      const oldPresets = ['default', 'porcelain', 'saffron', 'rosewood'];
-      const zones = ['auto', null, 'Europe/Berlin', 'UTC'];
-      for (const [index, palette] of oldPresets.entries()) {
-        const userId = randomUUID();
-        originalIds.push(userId);
-        await db.query(
-          "INSERT INTO users(id,name,type) VALUES($1,$2,'guest')",
-          [userId, `existing ${palette}`],
-        );
-        await db.query(
-          'INSERT INTO user_preferences(user_id,palette,display_time_zone,revision) VALUES($1,$2,$3,$4)',
-          [userId, palette, zones[index], 10 + index],
-        );
-      }
-      const rows = async () =>
-        (
-          await db.query<Record<string, unknown>>(
-            'SELECT user_id,palette,display_time_zone,revision::text FROM user_preferences ORDER BY user_id',
-          )
-        ).rows;
-      const ledger = async () =>
-        (
-          await db.query<Record<string, unknown>>(
-            'SELECT * FROM schema_migrations ORDER BY version',
-          )
-        ).rows;
-      const before = await rows();
-      const ledger18 = await ledger();
-      expect(ledger18).toHaveLength(18);
-      expect(ledger18.at(-1)).toMatchObject({
-        version: 18,
-        name: '018_user_preferences.sql',
-        kind: 'applied',
-        checksum:
-          '901d268f938c15f896550812e4ec80fcc65df66551120778b0d6e1598a39836b',
-      });
-      await expect(
-        db.query('UPDATE user_preferences SET palette=$2 WHERE user_id=$1', [
-          originalIds[0],
-          'sage',
-        ]),
-      ).rejects.toThrow('user_preferences_palette_check');
-      expect(await rows()).toEqual(before);
-      // Keep the 018→019 upgrade boundary explicit as new migrations land.
-      await fs.copyFile(
-        path.join(migrations, '019_add_palette_presets.sql'),
-        path.join(directory, '019_add_palette_presets.sql'),
+    expect(
+      (
+        await f.pool.query(
+          'SELECT display_time_zone FROM user_preferences WHERE user_id=$1',
+          [actor.sub],
+        )
+      ).rows[0],
+    ).toEqual({ display_time_zone: null });
+    for (const palette of [
+      'default',
+      'porcelain',
+      'saffron',
+      'rosewood',
+      'sage',
+      'lavender',
+    ]) {
+      await f.pool.query(
+        'INSERT INTO user_preferences(user_id,palette,revision) VALUES($1,$2,17) ON CONFLICT(user_id) DO UPDATE SET palette=EXCLUDED.palette,revision=EXCLUDED.revision',
+        [actor.sub, palette],
       );
-      await runMigrations({ config, directory });
-      expect(await rows()).toEqual(before);
-      const ledger19 = await ledger();
-      expect(ledger19).toHaveLength(19);
-      expect(ledger19.slice(0, 18)).toEqual(ledger18);
-      expect(ledger19.at(-1)).toMatchObject({
-        version: 19,
-        name: '019_add_palette_presets.sql',
-        kind: 'applied',
-      });
-      for (const palette of ['sage', 'lavender']) {
-        const userId = randomUUID();
-        await db.query(
-          "INSERT INTO users(id,name,type) VALUES($1,$2,'guest')",
-          [userId, `new ${palette}`],
-        );
-        await db.query(
-          'INSERT INTO user_preferences(user_id,palette) VALUES($1,$2)',
-          [userId, palette],
-        );
-      }
-      const allSix = await rows();
-      expect(allSix).toHaveLength(6);
       expect(
-        allSix.filter((row) => originalIds.includes(row.user_id as string)),
-      ).toEqual(before);
-      await expect(
-        db.query('UPDATE user_preferences SET palette=$2 WHERE user_id=$1', [
-          originalIds[0],
-          'graphite',
-        ]),
-      ).rejects.toThrow('user_preferences_palette_check');
-      expect(await rows()).toEqual(allSix);
-      await runMigrations({ config, directory });
-      expect(await rows()).toEqual(allSix);
-      expect(await ledger()).toEqual(ledger19);
-    } finally {
-      await closeUpgradeDatabase(db, name);
-      await fs.rm(directory, { recursive: true, force: true });
+        (
+          await f.pool.query(
+            'SELECT palette,revision::text FROM user_preferences WHERE user_id=$1',
+            [actor.sub],
+          )
+        ).rows[0],
+      ).toEqual({ palette, revision: '17' });
     }
-  }, 30000);
+    await expect(
+      f.pool.query(
+        "UPDATE user_preferences SET palette='graphite' WHERE user_id=$1",
+        [actor.sub],
+      ),
+    ).rejects.toThrow('user_preferences_palette_check');
+  });
 });

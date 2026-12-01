@@ -2,6 +2,7 @@
 import { computed, ref, useId } from 'vue';
 import { t, locale } from '../lib/i18n';
 import { formatInstant } from '../lib/display-time';
+import Icon from './Icon.vue';
 const props = defineProps({
   state: { type: Object, required: true },
   compact: Boolean,
@@ -18,6 +19,8 @@ const text = (key, values = {}) =>
   );
 const summary = computed(() => {
   const { snapshot, loading, stale, failed } = props.state;
+  if (props.compact)
+    return text('formSummary', snapshot || { free: '--', max: '--' });
   if (props.inlineSummary) {
     if (!snapshot) return text(loading ? 'inlineLoading' : 'inlineUnknown');
     return text(
@@ -52,7 +55,7 @@ const asOf = computed(() =>
     :class="{
       'board-capacity-form': compact,
       'board-capacity-inline': inlineSummary,
-      'board-capacity-full': state.snapshot?.free === 0,
+      'board-capacity-full': !compact && state.snapshot?.free === 0,
     }"
     :aria-label="text('label')"
   >
@@ -90,30 +93,32 @@ const asOf = computed(() =>
         <button
           v-if="showRefresh"
           type="button"
-          class="text-button"
+          class="button secondary data-read-button"
           :disabled="state.loading"
           @click="$emit('refresh')"
         >
-          {{ text(state.loading ? 'refreshing' : 'refresh') }}
+          <Icon name="refresh" :size="16" />{{ text('refresh') }}
         </button>
       </div>
       <p class="hint">
         {{
           text(
-            state.snapshot?.free === 0
-              ? compact
-                ? 'formFull'
-                : 'fullHint'
-              : compact
-                ? 'formHint'
+            compact
+              ? 'formHint'
+              : state.snapshot?.free === 0
+                ? 'fullHint'
                 : 'hint',
           )
         }}
       </p>
-      <p v-if="state.failed && state.snapshot" class="hint">
+      <p
+        v-if="state.failed && (compact || state.snapshot)"
+        class="hint"
+        role="status"
+      >
         {{ text('refreshFailed') }}
       </p>
-      <details class="capacity-details">
+      <details v-if="!compact" class="capacity-details">
         <summary>{{ text('details') }}</summary>
         <p>{{ text('counting') }}</p>
         <p v-if="state.snapshot">{{ text('perBoard', state.snapshot) }}</p>
@@ -142,7 +147,7 @@ const asOf = computed(() =>
 }
 .capacity-top {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   justify-content: space-between;
   flex-wrap: wrap;
   gap: 4px 16px;

@@ -11,7 +11,18 @@ import {
 } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { api, createBoardApiScope } from '../lib/api';
-import { boardCommandApplied, boardCommandError } from '../lib/board-command';
+import {
+  boardCommandApplied,
+  boardCommandError,
+  boardTime,
+} from '../lib/board-command';
+import TimerIndicator from '../components/TimerIndicator.vue';
+import {
+  createTimerSound,
+  getTimerSoundStorage,
+  readTimerSoundPreference,
+  writeTimerSoundPreference,
+} from '../lib/timer-sound';
 import { confirmAction, confirmation } from '../lib/confirmation';
 import { usePresentationPanels } from '../lib/usePresentationPanels';
 import PresentationPicker from '../components/PresentationPicker.vue';
@@ -69,17 +80,27 @@ const actionItemsDialog = ref(null),
   historyOpen = ref(false);
 board.openActionItems = (cardId) => actionItemsDialog.value?.openList(cardId);
 board.createActionItem = (card) => actionItemsDialog.value?.create(card);
-board.revealedSource = ref(null);
 board.revealSource = async (card) => {
-  board.revealedSource.value = card.id;
+  const navigation = searchNavigation;
+  const resetKey = searchResetKey.value;
+  // Let Modal finish restoring focus before the shared navigator captures it.
+  // A new board interaction or visibility change still cancels this handoff.
   await nextTick();
-  const element = document.querySelector(`[data-card-id="${card.id}"]`);
-  element?.scrollIntoView({
-    block: 'nearest',
-    inline: 'nearest',
-    behavior: 'auto',
+  await nextTick();
+  if (
+    !ready.value ||
+    !searchAvailable.value ||
+    navigation !== searchNavigation ||
+    resetKey !== searchResetKey.value
+  )
+    return;
+  const target = state.cards.find((item) => item.id === card.id);
+  if (!target) return;
+  await revealBoardCard({
+    rootId: target.parent || target.id,
+    targetId: target.id,
+    resetKey,
   });
-  element?.querySelector('.action-item-marker')?.focus({ preventScroll: true });
 };
 const draftActorId = session.user.id;
 const mutate = createBoardApiScope(session.user.id, board.isCurrent);
@@ -192,7 +213,81 @@ const boardName = ref(''),
   minutes = ref(10),
   limit = ref(10),
   controls = ref(false),
-  now = ref(Date.now());
+  now = ref(boardTime());
+const timerSoundStorage = getTimerSoundStorage();
+const timerSoundEnabled = ref(
+  readTimerSoundPreference(timerSoundStorage, draftActorId),
+);
+const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+const timerSound = createTimerSound({
+  getNow: boardTime,
+  createContext: AudioContextClass ? () => new AudioContextClass() : null,
+  onState: (value) => (timerSoundState.value = value),
+});
+const timerSoundState = ref(timerSound.state());
+const timerSoundVisible = ref(document.visibilityState === 'visible');
+function updateTimerSoundVisibility() {
+  timerSoundVisible.value = document.visibilityState === 'visible';
+}
+function unlockTimerSound(event) {
+  if (event.target?.closest?.('.timer-sound-toggle')) return;
+  if (
+    event.type === 'keydown' &&
+    (event.repeat || ['Escape', 'Tab'].includes(event.key))
+  )
+    return;
+  timerSound.unlock(event);
+}
+function toggleTimerSound(event) {
+  timerSoundEnabled.value = !timerSoundEnabled.value;
+  writeTimerSoundPreference(
+    timerSoundStorage,
+    draftActorId,
+    timerSoundEnabled.value,
+  );
+  if (timerSoundEnabled.value) timerSound.unlock(event);
+}
+watch(
+  [
+    () => state.board.timers,
+    () => state.board.phase,
+    ready,
+    timerSoundEnabled,
+    timerSoundVisible,
+  ],
+  () =>
+    timerSound.update({
+      timer: state.board.timers,
+      phase: state.board.phase,
+      connected: ready.value,
+      enabled: timerSoundEnabled.value,
+      visible: timerSoundVisible.value,
+    }),
+  { immediate: true, deep: true, flush: 'sync' },
+);
+onMounted(() => {
+  document.addEventListener('visibilitychange', updateTimerSoundVisibility);
+  document.addEventListener('click', unlockTimerSound);
+  document.addEventListener('keydown', unlockTimerSound);
+});
+onBeforeUnmount(() => {
+  document.removeEventListener('visibilitychange', updateTimerSoundVisibility);
+  document.removeEventListener('click', unlockTimerSound);
+  document.removeEventListener('keydown', unlockTimerSound);
+  timerSound.dispose();
+});
+function changeTimerAutoTransition(event) {
+  const enabled = event.target.checked;
+  event.target.checked = state.board.timer_auto_transition !== false;
+  if (
+    !ready.value ||
+    busy.value ||
+    !can('board:manage') ||
+    state.board.phase === 'closed'
+  )
+    return;
+  command('timer:auto-transition:set', { enabled });
+}
 const blindHintId = useId();
 const blindBadgeHintId = useId();
 const blindHint = computed(() =>
@@ -448,7 +543,7 @@ function scrollToSearchCard(element) {
     behavior,
   });
 }
-async function selectSearchResult(result) {
+async function revealBoardCard(result) {
   const navigation = ++searchNavigation;
   const initialFocus = document.activeElement;
   const current = () =>
@@ -785,7 +880,6 @@ watch(
   board.visibilityEpoch,
   () => {
     drag.clear();
-    board.revealedSource.value = null;
     savedView = null;
     for (const id of cardViews.keys())
       if (!state.cards.some((card) => card.id === id)) cardViews.delete(id);
@@ -824,38 +918,19 @@ watch(
   },
   { flush: 'pre' },
 );
-const timerSeconds = computed(() => {
-  const value = state.board.timers;
-  if (!value?.duration_minutes) return 0;
-  if (!value.is_running) return value.duration_minutes * 60;
-  return Math.max(
-    0,
-    Math.ceil(
-      (new Date(value.started_at).getTime() +
-        value.duration_minutes * 60000 -
-        now.value) /
-        1000,
-    ),
-  );
-});
-const timerWarning = computed(
-  () =>
-    state.board.timers?.is_running &&
-    timerSeconds.value > 0 &&
-    timerSeconds.value <= 60,
+watch(
+  () => state.board.timers,
+  () => {
+    now.value = boardTime();
+  },
+  { flush: 'sync' },
 );
-const timer = computed(() => {
-  const seconds = timerSeconds.value;
-  return state.board.timers?.is_running && seconds <= 0
-    ? t('app.timerOver')
-    : `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
-});
 let clock;
 onMounted(async () => {
   await load();
   if (!board.isCurrent()) return;
   clock = setInterval(() => {
-    now.value = Date.now();
+    now.value = boardTime();
   }, 1000);
 });
 onBeforeUnmount(() => clearInterval(clock));
@@ -1058,7 +1133,9 @@ async function changeClosed() {
                 @blur="blurBlindTooltip"
                 @keydown.esc="blindTooltipOpen = false"
               >
-                <Icon name="eye-off" :size="12" /><span>Blind</span>
+                <Icon name="eye-off" :size="12" /><span>{{
+                  t('app.visibility.creation')
+                }}</span>
               </span>
             </span>
           </span>
@@ -1132,28 +1209,14 @@ async function changeClosed() {
             >{{ t('app.people') }}</span
           ><span class="count">{{ state.users.length }}</span>
         </button>
-        <span
-          v-if="state.board.timers?.duration_minutes"
-          class="timer-pill presentation-phase-timer"
-          :class="{
-            'is-warning': timerWarning,
-            'is-stopped': !state.board.timers.is_running,
-          }"
-          :title="
-            t(
-              !state.board.timers.is_running
-                ? 'app.timerStopped'
-                : timerWarning
-                  ? 'app.timerLastMinute'
-                  : 'app.timer',
-            )
-          "
-          :aria-label="`${t('app.timer')}: ${timer}`"
-          ><Icon
-            :name="state.board.timers.is_running ? 'clock' : 'stop'"
-            :size="16"
-          />{{ timer }}</span
-        >
+        <TimerIndicator
+          :timer="state.board.timers"
+          :now="now"
+          :sound-enabled="timerSoundEnabled"
+          :sound-state="timerSoundState"
+          class="presentation-phase-timer"
+          @toggle-sound="toggleTimerSound"
+        />
         <div class="board-toolbar-actions">
           <button
             v-if="board.canPresent.value"
@@ -1201,7 +1264,12 @@ async function changeClosed() {
     </div>
     <div v-if="!ready || readFailure" class="connection-banner" role="status">
       <span>{{ connectionFailureText }}</span
-      ><button class="text-button" @click="board.retry">
+      ><button
+        type="button"
+        class="button secondary data-read-button"
+        @click="board.retry"
+      >
+        <Icon name="refresh" :size="16" />
         {{
           t(
             connectionFailure?.message === 'PROTOCOL_MISMATCH'
@@ -1270,28 +1338,13 @@ async function changeClosed() {
         <span class="participants-label">{{ t('app.people') }}</span>
         <span class="count">{{ state.users.length }}</span>
       </button>
-      <span
-        v-if="state.board.timers?.duration_minutes"
-        class="timer-pill"
-        :class="{
-          'is-warning': timerWarning,
-          'is-stopped': !state.board.timers.is_running,
-        }"
-        :title="
-          t(
-            !state.board.timers.is_running
-              ? 'app.timerStopped'
-              : timerWarning
-                ? 'app.timerLastMinute'
-                : 'app.timer',
-          )
-        "
-        :aria-label="`${t('app.timer')}: ${timer}`"
-        ><Icon
-          :name="state.board.timers.is_running ? 'clock' : 'stop'"
-          :size="16"
-        />{{ timer }}</span
-      >
+      <TimerIndicator
+        :timer="state.board.timers"
+        :now="now"
+        :sound-enabled="timerSoundEnabled"
+        :sound-state="timerSoundState"
+        @toggle-sound="toggleTimerSound"
+      />
       <SortMenu v-model="sort" :hide-votes="votesHidden(state.board)" />
       <BoardSearch
         :view="state"
@@ -1300,7 +1353,7 @@ async function changeClosed() {
         :available="searchAvailable"
         :dragging="Boolean(drag.state.cardId)"
         :reset-key="searchResetKey"
-        @select="selectSearchResult"
+        @select="revealBoardCard"
       />
       <span
         v-if="state.board.phase === 'voting'"
@@ -1557,7 +1610,7 @@ async function changeClosed() {
       <Transition
         name="controls-slot"
         :css="!presentationActive"
-        @before-enter="!presentationActive && enterSidebar($event)"
+        @before-enter="enterSidebar"
         @before-leave="!presentationActive && leaveSidebar($event)"
       >
         <div
@@ -1624,11 +1677,6 @@ async function changeClosed() {
                     <template v-if="can('board:manage:timer')">
                       <div class="control-label-heading timer-label-heading">
                         <label for="timer-minutes">{{ t('app.timer') }}</label>
-                        <HintTooltip
-                          id="timer-flow-hint"
-                          :label="t('app.timer')"
-                          :text="t('app.timerAutoAdvance')"
-                        />
                       </div>
                       <div class="input-row">
                         <input
@@ -1676,6 +1724,34 @@ async function changeClosed() {
                         >
                           <Icon name="stop" />
                         </button>
+                      </div>
+                      <div
+                        class="visibility-options timer-options control-label-heading"
+                      >
+                        <label class="timer-auto-transition">
+                          <input
+                            type="checkbox"
+                            role="switch"
+                            class="blind-switch"
+                            :checked="
+                              state.board.timer_auto_transition !== false
+                            "
+                            :disabled="
+                              !ready ||
+                              busy ||
+                              !can('board:manage') ||
+                              state.board.phase === 'closed'
+                            "
+                            aria-describedby="timer-flow-hint"
+                            @change="changeTimerAutoTransition"
+                          />
+                          {{ t('app.timerAutoTransition') }}
+                        </label>
+                        <HintTooltip
+                          id="timer-flow-hint"
+                          :label="t('app.timerAutoTransition')"
+                          :text="t('app.timerAutoAdvance')"
+                        />
                       </div>
                     </template>
                     <button

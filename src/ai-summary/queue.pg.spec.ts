@@ -1,3 +1,4 @@
+import { nonemptyAiBoard } from '../../test/ai-generation-fixture';
 import { SUMMARY_PROMPT_VERSION } from './adapters';
 import { presentSummary, SUMMARY_MARKDOWN_SCHEMA_VERSION } from './document';
 import { randomUUID } from 'node:crypto';
@@ -152,7 +153,7 @@ r3Describe('R16b2 queue atomicity, frozen policy and worker lifecycle', () => {
     service = createService();
     repo = service.repo;
     owner = await f.user('google');
-    board = await f.board(owner, 'closed');
+    board = await nonemptyAiBoard(f, owner, 'closed');
   });
   afterEach(() => jest.restoreAllMocks());
   afterAll(async () => {
@@ -240,7 +241,7 @@ r3Describe('R16b2 queue atomicity, frozen policy and worker lifecycle', () => {
             value &&
             typeof value === 'object' &&
             !Array.isArray(value)
-            ? { ...value, prompt: 'summary-sections-v2' }
+            ? { ...value, prompt: 'summary-markdown-v5' }
             : value,
           purpose,
         ),
@@ -321,41 +322,87 @@ r3Describe('R16b2 queue atomicity, frozen policy and worker lifecycle', () => {
     expect(publicView.savedResult).not.toHaveProperty('provider');
     expect(executor.sends).toBe(1);
   });
-  it('rejects old-route queued work before sending and preserves the literal saved result across a prompt rollout', async () => {
-    const before = await seededResult('## Legacy source\n**literal**');
-    const prior = createService();
-    const original = prior.crypto.privateHmac.bind(
-      prior.crypto,
-    ) as typeof prior.crypto.privateHmac;
-    jest
-      .spyOn(prior.crypto, 'privateHmac')
-      .mockImplementation((value, purpose) =>
-        original(
-          purpose === 'config' &&
-            value &&
-            typeof value === 'object' &&
-            !Array.isArray(value)
-            ? { ...value, prompt: 'summary-sections-v2' }
-            : value,
-          purpose,
-        ),
+  it.each(['waiting', 'retry_wait', 'running'] as const)(
+    'rejects old v5 %s work before further sending and retains the saved result across v6 rollout',
+    async (state) => {
+      const before = await seededResult('## Legacy source\n**literal**');
+      const prior = createService();
+      const original = prior.crypto.privateHmac.bind(
+        prior.crypto,
+      ) as typeof prior.crypto.privateHmac;
+      jest
+        .spyOn(prior.crypto, 'privateHmac')
+        .mockImplementation((value, purpose) =>
+          original(
+            purpose === 'config' &&
+              value &&
+              typeof value === 'object' &&
+              !Array.isArray(value)
+              ? { ...value, prompt: 'summary-markdown-v5' }
+              : value,
+            purpose,
+          ),
+        );
+      const accepted = await enqueue(board.id, owner, prior);
+      // Simulate a persisted v5 job under the old semantic route identity.
+      await f.pool.query(
+        'UPDATE ai_summary_jobs SET prompt_version=$2 WHERE id=$1',
+        [accepted.receipt.jobId, 'summary-markdown-v5'],
       );
-    const accepted = await enqueue(board.id, owner, prior);
-    const executor = new Executor();
-    expect(await worker(executor).runOne()).toBe(false);
-    expect(await job(accepted.receipt.jobId)).toMatchObject({
-      state: 'failed',
-      outcome_code: 'AI_ROUTE_CHANGED',
-    });
-    expect(executor.sends).toBe(0);
-    expect(await result()).toEqual(before);
-    expect((await service.read(owner, board.id)).savedResult).toMatchObject({
-      text: '## Legacy source\n**literal**',
-      contentFormat: 'plain_text',
-      document: null,
-      state: 'complete',
-    });
-  });
+      if (state === 'retry_wait') {
+        const oldExecutor = new Executor();
+        oldExecutor.outcomes.push({
+          kind: 'definiteRetry',
+          code: 'AI_UPSTREAM_TEMPORARY',
+          notBefore: '1970-01-01T00:00:00.000Z',
+        });
+        expect(await worker(oldExecutor, prior).runOne()).toBe(true);
+        expect(oldExecutor.sends).toBe(1);
+      } else if (state === 'running') {
+        const oldWorker = worker(new Executor(), prior);
+        const prepared = await oldWorker.prepare();
+        expect(await oldWorker.intent(prepared!)).not.toBeNull();
+      }
+      const oldJob = await job(accepted.receipt.jobId);
+      expect(oldJob.state).toBe(state);
+      // Future retries and live running leases are not worker candidates.
+      // Their existing read/heartbeat/finish/sweep paths reconcile lazily.
+      if (state === 'retry_wait')
+        await f.pool.query(
+          'UPDATE ai_summary_jobs SET next_attempt_at=clock_timestamp() WHERE id=$1',
+          [accepted.receipt.jobId],
+        );
+      else if (state === 'running') await service.read(owner, board.id);
+      const executor = new Executor();
+      const nativePreflight = jest.spyOn(executor, 'preflight');
+      expect(await worker(executor).runOne()).toBe(false);
+      expect(await job(accepted.receipt.jobId)).toMatchObject({
+        state: 'failed',
+        outcome_code: 'AI_ROUTE_CHANGED',
+        input_snapshot: null,
+        credential_envelope: null,
+      });
+      expect(nativePreflight).not.toHaveBeenCalled();
+      expect(executor.sends).toBe(0);
+      expect(
+        (
+          await f.observer.query(
+            'SELECT state FROM ai_summary_daily_quota WHERE job_id=$1',
+            [accepted.receipt.jobId],
+          )
+        ).rows,
+      ).toEqual([{ state: state === 'waiting' ? 'released' : 'consumed' }]);
+      expect(await worker(executor).runOne()).toBe(false);
+      expect(executor.sends).toBe(0);
+      expect(await result()).toEqual(before);
+      expect((await service.read(owner, board.id)).savedResult).toMatchObject({
+        text: '## Legacy source\n**literal**',
+        contentFormat: 'plain_text',
+        document: null,
+        state: 'complete',
+      });
+    },
+  );
   it('continues accepted background work after owner logout while rejecting later interactive access', async () => {
     const accepted = await enqueue();
     await f.sessions.revoke(owner.session!);
@@ -736,7 +783,7 @@ r3Describe('R16b2 queue atomicity, frozen policy and worker lifecycle', () => {
     expect(count).toBe(1);
   });
   it('atomically enforces the shared-owner day across different boards and permits independent owners', async () => {
-    const second = await f.board(owner, 'closed'),
+    const second = await nonemptyAiBoard(f, owner, 'closed'),
       a = await preview(),
       b = await preview(second.id);
     const settled = await Promise.allSettled([
@@ -752,7 +799,7 @@ r3Describe('R16b2 queue atomicity, frozen policy and worker lifecycle', () => {
     ).rows[0];
     expect(totals).toEqual({ jobs: 1, quota: 1, receipts: 1 });
     const other = await f.user('google'),
-      otherBoard = await f.board(other, 'closed');
+      otherBoard = await nonemptyAiBoard(f, other, 'closed');
     expect(await enqueue(otherBoard.id, other)).toMatchObject({ ok: true });
   });
   it('denies stale confirmation without job, quota, receipt or revision and binds each new command', async () => {
@@ -948,7 +995,7 @@ r3Describe('R16b2 queue atomicity, frozen policy and worker lifecycle', () => {
         )
       ).rows,
     ).toEqual([{ state: 'released', job_id: null }]);
-    board = await f.board(owner, 'closed');
+    board = await nonemptyAiBoard(f, owner, 'closed');
     const second = await enqueue(),
       w = worker(),
       prepared = await w.prepare(),
@@ -1119,10 +1166,10 @@ r3Describe('R16b2 queue atomicity, frozen policy and worker lifecycle', () => {
   it('limits global intents to two and a shared lane to one across independent worker instances', async () => {
     const first = await enqueue(),
       other = await f.user('google'),
-      otherBoard = await f.board(other, 'closed');
+      otherBoard = await nonemptyAiBoard(f, other, 'closed');
     await enqueue(otherBoard.id, other);
     const personalOwner = await f.user('google'),
-      personalBoard = await f.board(personalOwner, 'closed');
+      personalBoard = await nonemptyAiBoard(f, personalOwner, 'closed');
     await service.profilePut(personalOwner, {
       expectedRevision: '0',
       route: {

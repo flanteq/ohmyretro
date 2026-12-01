@@ -45,7 +45,7 @@ describe('R14 full file configuration', () => {
       expect(config.app.displayTimeZone).toBe('UTC');
       expect(config.boards).toEqual({
         trashRetentionDays: 14,
-        maxConcurrent: 30,
+        maxConcurrent: 20,
         maxConnectionsPerBoard: 50,
       });
       expect(config.auth.google.enabled).toBe(false);

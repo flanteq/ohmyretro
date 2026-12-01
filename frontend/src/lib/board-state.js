@@ -173,6 +173,11 @@ export function applyBoardEvent(state, event, payload) {
     if (user) user.role = payload.role;
   }
   if (event === 'state:timer') state.board.timers = payload;
+  if (
+    event === 'state:board:timer-settings' &&
+    typeof payload.timer_auto_transition === 'boolean'
+  )
+    state.board.timer_auto_transition = payload.timer_auto_transition;
   if (event === 'state:likes:limit') state.board.max_likes = payload.max_likes;
   if (['state:board:visibility', 'state:board:phase'].includes(event))
     for (const key of visibilityFields)
@@ -203,6 +208,7 @@ export const boardEvents = [
   'event:client:update',
   'event:role:set',
   'state:timer',
+  'state:board:timer-settings',
   'state:likes:limit',
   'state:board:visibility',
   'state:board:phase',

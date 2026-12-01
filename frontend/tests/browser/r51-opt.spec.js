@@ -25,7 +25,9 @@ const labels = {
 };
 const composer = (page) => page.locator('.card-composer textarea').first();
 const commands = (wire, event) =>
-  wire.commands.filter((entry) => entry.event === event);
+  wire.commands
+    .filter((entry) => entry.event === event)
+    .slice(event === 'board:sync' ? wire.initialSyncCount || 0 : 0);
 async function setup(page, context, locale) {
   const copy = labels[locale];
   await page.setViewportSize(
@@ -61,6 +63,10 @@ async function setup(page, context, locale) {
     .click();
   await expect(page.locator('.card-text').first()).toHaveText('Original card');
   await wire.wait();
+  // Snapshot hydration may perform an initial sync before the recovery boundary.
+  wire.initialSyncCount = wire.commands.filter(
+    (entry) => entry.event === 'board:sync',
+  ).length;
   return wire;
 }
 async function focus(page) {

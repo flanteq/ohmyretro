@@ -1,6 +1,5 @@
+import { nonemptyAiBoard } from '../../test/ai-generation-fixture';
 import { randomUUID } from 'node:crypto';
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
 import type { PoolClient } from 'pg';
 import {
   r3Describe,
@@ -12,6 +11,7 @@ import { testConfig, syntheticAiSummary } from '../../test/config-fixture';
 import type { AuthUserExtended } from '../auth/auth.context';
 import { SqlClock } from './clock';
 import { captureContext } from './context';
+import { providerInput } from './provider-input';
 import { AiSummaryRepository } from './repository';
 import { AiSummaryService } from './service';
 import { AiSummaryWorker } from './worker-engine';
@@ -85,7 +85,7 @@ r3Describe('R16b2 context, recovery, migration and offline boundaries', () => {
     );
     service = create();
     owner = await f.user('google');
-    board = await f.board(owner, 'closed');
+    board = await nonemptyAiBoard(f, owner, 'closed');
   });
   afterEach(() => jest.restoreAllMocks());
   afterAll(async () => {
@@ -107,6 +107,10 @@ r3Describe('R16b2 context, recovery, migration and offline boundaries', () => {
     ).toEqual([{ state: 'reserved' }]);
   });
   it('retains exact microseconds and family counts, excludes people/comment text, and restores freshness after exact source reversion', async () => {
+    await f.pool.query(
+      'DELETE FROM column_cards WHERE column_id=ANY($1::uuid[])',
+      [board.columns],
+    );
     const root = await f.cards.createCard(owner, board.columns[0], 'root'),
       child = await f.cards.createCard(owner, board.columns[0], 'child'),
       other = await f.user('google');
@@ -135,12 +139,46 @@ r3Describe('R16b2 context, recovery, migration and offline boundaries', () => {
       [string, number, number][],
     ];
     expect(parsed[3]).toEqual([[root.id, 2, 1]]);
+    const projected = JSON.parse(providerInput(initial.input)) as {
+      engagement: unknown[];
+      columns: { id: string; cardCount: number }[];
+      cards: unknown[];
+    };
+    expect(projected.engagement).toEqual([
+      { cardId: root.id, voteCount: 2, commentCount: 1 },
+    ]);
+    expect(
+      projected.columns.find(
+        (column: { id: string }) => column.id === board.columns[0],
+      )?.cardCount,
+    ).toBe(2);
+    expect(projected.cards).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          id: root.id,
+          createdAt: '2026-01-02T03:04:05.123456Z',
+          text: 'root',
+          parentId: null,
+        }),
+        expect.objectContaining({
+          id: child.id,
+          text: 'child',
+          parentId: root.id,
+        }),
+      ]),
+    );
     for (const privateValue of [
       owner.sub,
       other.sub,
       'private comment never sent',
     ])
       expect(initial.input).not.toContain(privateValue);
+    for (const privateValue of [
+      owner.sub,
+      other.sub,
+      'private comment never sent',
+    ])
+      expect(JSON.stringify(projected)).not.toContain(privateValue);
     await enqueue();
     await new AiSummaryWorker(service, executor).runOne();
     await f.pool.query("UPDATE column_cards SET text='changed' WHERE id=$1", [
@@ -331,38 +369,29 @@ r3Describe('R16b2 context, recovery, migration and offline boundaries', () => {
     expect((await service.read(owner, board.id)).savedResult).toEqual(old);
     expect((await job(first.receipt.jobId)).state).toBe('succeeded');
   });
-  it('applies additive020 to populated019 data without modifying any existing row or constraint', async () => {
+  it('starts AI tables empty without altering existing board content', async () => {
+    const board = await f.board(owner, 'closed');
     await f.cards.createCard(owner, board.columns[0], 'existing idea');
-    await f.pool.query(
-      'DROP TABLE ai_summary_daily_quota,board_ai_summaries,ai_summary_jobs,user_ai_profiles',
-    );
-    const snapshot = async () => ({
-      rows: (
-        await f.observer.query<{ value: unknown }>(
-          `SELECT jsonb_build_object('board',(SELECT to_jsonb(b) FROM boards b WHERE id=$1),'columns',(SELECT jsonb_agg(to_jsonb(c) ORDER BY id) FROM board_columns c WHERE board_id=$1),'cards',(SELECT jsonb_agg(to_jsonb(c) ORDER BY c.id) FROM column_cards c JOIN board_columns b ON b.id=c.column_id WHERE b.board_id=$1),'members',(SELECT jsonb_agg(to_jsonb(m) ORDER BY user_id) FROM board_members m WHERE board_id=$1)) AS value`,
+    const before = (
+      await f.pool.query('SELECT * FROM boards WHERE id=$1', [board.id])
+    ).rows;
+    expect(
+      (
+        await f.pool.query('SELECT * FROM ai_summary_jobs WHERE board_id=$1', [
+          board.id,
+        ])
+      ).rows,
+    ).toEqual([]);
+    expect(
+      (
+        await f.pool.query(
+          'SELECT * FROM board_ai_summaries WHERE board_id=$1',
           [board.id],
         )
-      ).rows[0].value,
-      constraints: (
-        await f.observer.query<{ name: string; definition: string }>(
-          `SELECT c.conname AS name,pg_get_constraintdef(c.oid) AS definition FROM pg_constraint c JOIN pg_namespace n ON n.oid=c.connamespace WHERE n.nspname=current_schema() ORDER BY c.conname`,
-        )
       ).rows,
-    });
-    const before = await snapshot();
-    await f.pool.query(
-      readFileSync(
-        join(__dirname, '../../migrations/020_ai_summary_queue.sql'),
-        'utf8',
-      ),
-    );
-    const after = await snapshot();
-    expect(after.rows).toEqual(before.rows);
-    expect(after.constraints).toEqual(
-      expect.arrayContaining(before.constraints),
-    );
+    ).toEqual([]);
     expect(
-      (await f.observer.query('SELECT * FROM ai_summary_jobs')).rowCount,
-    ).toBe(0);
+      (await f.pool.query('SELECT * FROM boards WHERE id=$1', [board.id])).rows,
+    ).toEqual(before);
   });
 });

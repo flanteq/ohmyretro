@@ -120,6 +120,19 @@ export class AiSummaryController {
       this.service.revertResult(user(req, query), id, body),
     );
   }
+  @Post('result/confirm-freshness')
+  @HttpCode(200)
+  @Header('Cache-Control', 'private, no-store')
+  confirmFreshness(
+    @Param('id') id: string,
+    @Req() req: Request,
+    @Query() query: Record<string, unknown>,
+    @Body() body: unknown,
+  ) {
+    return this.command(body, () =>
+      this.service.confirmFreshness(user(req, query), id, body),
+    );
+  }
   @Get() @Header('Cache-Control', 'private, no-store') get(
     @Param('id') id: string,
     @Req() req: Request,

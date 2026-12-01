@@ -1440,6 +1440,8 @@ onBeforeUnmount(() => {
       v-if="continuingBoard"
       :key="continuingBoard"
       :board-id="continuingBoard"
+      :capacity="capacity.state"
+      @refresh-capacity="refreshCapacity"
       @close="continuingBoard = null"
       @changed="load()"
       @denied="

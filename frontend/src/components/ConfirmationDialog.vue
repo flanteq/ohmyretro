@@ -10,6 +10,8 @@ onBeforeUnmount(() => dismissConfirmation());
     v-if="confirmation"
     :key="confirmation.instanceKey"
     :title="confirmation.title"
+    :show-close="false"
+    :return-focus="confirmation.returnFocus"
     class="confirmation-dialog"
     @close="dismissConfirmation()"
   >
@@ -23,7 +25,7 @@ onBeforeUnmount(() => dismissConfirmation());
         autofocus
         @click="dismissConfirmation()"
       >
-        {{ t('app.cancel') }}
+        {{ confirmation.cancelLabel || t('app.back') }}
       </button>
       <button
         type="button"

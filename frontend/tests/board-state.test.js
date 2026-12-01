@@ -16,6 +16,28 @@ const initial = () => ({
   icebreakers: [],
 });
 describe('board events', () => {
+  it('applies authoritative timer settings without changing timer, phase or visibility', () => {
+    const state = initial();
+    state.board = {
+      phase: 'discussion',
+      hide_ideas: true,
+      timers: { is_running: true },
+    };
+    applyBoardEvent(state, 'state:board:timer-settings', {
+      id: 'board',
+      timer_auto_transition: false,
+    });
+    expect(state.board).toEqual({
+      phase: 'discussion',
+      hide_ideas: true,
+      timers: { is_running: true },
+      timer_auto_transition: false,
+    });
+    applyBoardEvent(state, 'state:board:timer-settings', {
+      timer_auto_transition: 'true',
+    });
+    expect(state.board.timer_auto_transition).toBe(false);
+  });
   it('applies a phase and its reset timer together', () => {
     const state = initial();
     state.board.timers = {

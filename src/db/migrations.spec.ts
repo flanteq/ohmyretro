@@ -4,47 +4,22 @@ import { BoundedClient, databaseConfig } from '../../scripts/pg-client.cjs';
 import { Client, QueryResult } from 'pg';
 
 describe('migration policy and driver timeout safety', () => {
-  it('accepts applied prefixes or the complete four-file baseline followed by applied entries', () => {
-    const files = Array.from({ length: 5 }, (_, i) => ({
+  it('accepts applied prefixes and rejects obsolete baseline histories', () => {
+    const files = Array.from({ length: 2 }, (_, i) => ({
       version: i + 1,
       name: `00${i + 1}_known.sql`,
       checksum: `hash${i}`,
     }));
-    const row = (
-      file: { version: number; name: string; checksum: string },
-      kind = 'applied',
-    ) => ({
+    const rows = files.map((file) => ({
       ...file,
-      kind,
+      kind: 'applied',
       applied_at: new Date(),
-    });
+    }));
+    expect(() => verifyLedger(rows.slice(0, 1), files)).not.toThrow();
+    expect(() => verifyLedger(rows, files)).not.toThrow();
     expect(() =>
       verifyLedger(
-        files.slice(0, 2).map((file) => row(file)),
-        files,
-      ),
-    ).not.toThrow();
-    expect(() =>
-      verifyLedger(
-        files.map((file, i) => row(file, i < 4 ? 'baseline' : 'applied')),
-        files,
-      ),
-    ).not.toThrow();
-    expect(() =>
-      verifyLedger(
-        files.slice(0, 2).map((file) => row(file, 'baseline')),
-        files,
-      ),
-    ).toThrow('MIGRATION_LEDGER_INVALID');
-    expect(() =>
-      verifyLedger(
-        files.map((file) => row(file, 'baseline')),
-        files,
-      ),
-    ).toThrow('MIGRATION_LEDGER_INVALID');
-    expect(() =>
-      verifyLedger(
-        files.map((file, i) => row(file, i === 2 ? 'baseline' : 'applied')),
+        rows.map((row) => ({ ...row, kind: 'baseline' })),
         files,
       ),
     ).toThrow('MIGRATION_LEDGER_INVALID');

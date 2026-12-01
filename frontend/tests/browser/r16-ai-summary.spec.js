@@ -110,7 +110,10 @@ for (const [width, theme] of [
       await expect(page.locator('button.ai-status-chip')).toHaveCount(0);
       await expect(page.locator('.phase-label')).toHaveText('Завершено');
       if (state === 'stale') {
-        await expect(status).toHaveAttribute('title', /не включена в экспорт/);
+        await expect(status).toHaveAttribute(
+          'title',
+          /не будет включена в экспорт/,
+        );
         await expect(status.locator('.tile-ai-stale-clock')).toBeVisible();
       }
       if (['failed', 'expired', 'stopped', 'cancelled'].includes(state))
@@ -422,7 +425,9 @@ test('profile AI settings have independent CAS, explicit synthetic key replaceme
   const mock = await aiFixture(page, { override });
   await page.goto('/profile');
   await page.getByRole('tab', { name: 'ИИ-функции', exact: true }).click();
-  await expect(page.getByText('Ключ сохранён', { exact: true })).toBeVisible();
+  await expect(
+    page.getByRole('button', { name: 'Заменить ключ', exact: true }),
+  ).toBeVisible();
   await page
     .getByRole('button', { name: 'Заменить ключ', exact: true })
     .click();

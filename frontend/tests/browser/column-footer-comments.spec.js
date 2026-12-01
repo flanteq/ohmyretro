@@ -46,7 +46,7 @@ async function openBoard(page, presets) {
   const people = page.locator('.participants-toggle');
   if ((await people.getAttribute('aria-expanded')) === 'true')
     await people.click();
-  await expect(page.locator('.board-sidebar')).toHaveCount(0);
+  await expect(page.locator('.people-sidebar')).toHaveCount(0);
   return boardId;
 }
 async function addCard(page, column, text) {
@@ -131,6 +131,7 @@ test('all seven column presets keep theme-based author footers readable in both 
               focus: color(style.getPropertyValue('--focus')),
               primary: color(style.getPropertyValue('--primary')),
               primarySoft: color(style.getPropertyValue('--primary-soft')),
+              compact: element.classList.contains('compact-card-footer'),
               padding: [
                 parseFloat(style.paddingLeft),
                 parseFloat(style.paddingRight),
@@ -166,7 +167,8 @@ test('all seven column presets keep theme-based author footers readable in both 
             contrast(sample.primary, sample.primarySoft),
           ).toBeGreaterThanOrEqual(4.5);
           expect(Number(sample.disabledOpacity)).toBe(0.45);
-          expect(sample.padding).toEqual([6, 6]);
+          if (width <= 360) expect(sample.compact).toBe(true);
+          expect(sample.padding).toEqual(width <= 360 ? [2, 2] : [6, 6]);
           expect(sample.radius).toBe(4);
           expect(sample.border).toBe(0);
           expect(sample.overflow).toBe(false);

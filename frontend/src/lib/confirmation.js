@@ -12,11 +12,13 @@ export function dismissConfirmation(accepted = false) {
 }
 
 export function confirmAction(title, options = {}) {
+  const returnFocus = globalThis.document?.activeElement;
   dismissConfirmation();
   confirmation.value = {
     title,
     ...options,
     instanceKey: ++confirmationSequence,
+    returnFocus,
   };
   return new Promise((resolve) => {
     resolveConfirmation = resolve;

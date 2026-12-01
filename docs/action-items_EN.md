@@ -49,6 +49,19 @@ Owners and moderators edit titles, descriptions, assignees, and due dates
 during discussion and after completion. In those phases they can also delete
 an action item after explicit confirmation.
 
+From the task list, creating or editing an action item opens a separate dialog
+above the list, for both current and earlier retrospectives. Saving, cancelling,
+the close icon or Escape returns to the list.
+
+A card's context menu opens only the creation form. Cancelling, the close icon
+or Escape returns to the board. Successful creation opens the task list with
+the new item expanded. A save error or unknown request outcome keeps the form
+open for recovery.
+
+Unsaved changes require a separate confirmation; Escape in that confirmation
+declines it and keeps the editor open. Clicking outside either dialog does not
+close it.
+
 ## Due dates
 
 A due date is an optional calendar date without a time. Use the shared themed
@@ -68,8 +81,15 @@ that item is expanded.
 ## Where to find action items
 
 On the board, the Action items button opens a list over the columns without
-reducing the main workspace. Clicking an expanded item's heading again collapses
-it. Only one item can be expanded in the entire dialog, including items from
+reducing the main workspace. The shared refresh button sits beside the current
+items heading, including when refreshing unfinished items from earlier retros.
+
+A linked-card action for the current board closes the task dialog and navigates
+to the card, expanding its stack if necessary. It uses the same highlighting as
+board search: unrelated cards are dimmed, and the next click restores the usual
+board appearance.
+
+Clicking an expanded item's heading again collapses it. Only one item can be expanded in the entire dialog, including items from
 previous retrospectives. When switching, the previous item smoothly collapses
 before the next expands; unsaved input requires confirmation first.
 
@@ -155,7 +175,12 @@ reports. Previously downloaded reports retain their content.
 
 In a [retrospective series](series_EN.md), the Action items dialog separates
 current-meeting commitments from accessible unfinished items across the entire
-previous chain. Previous items are grouped by their source board. Only one
+previous chain. When no unfinished previous items are available, the entire
+section is hidden. The shared refresh button remains available, so newly
+available items can restore the section without reopening the dialog. Loading
+errors are not hidden as an empty result.
+
+Previous items are grouped by their source board. Only one
 item can be expanded across the whole dialog, whether current or inherited.
 Status, assignee, and due date appear in the row. If the source card is
 available, its text appears under “Linked card”.

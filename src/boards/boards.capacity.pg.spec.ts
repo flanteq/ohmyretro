@@ -14,7 +14,7 @@ r3Describe('Capacity admissions and empty timer transactions', () => {
   let board: { id: string; columns: string[] };
   let initialNow: number;
   beforeEach(async () => {
-    f = await r3Fixture(true, true, true, true, true, true, {
+    f = await r3Fixture({
       boards: { maxConcurrent: 1, maxConnectionsPerBoard: 2 },
     });
     initialNow = Date.now();

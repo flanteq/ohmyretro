@@ -1,3 +1,4 @@
+import { nonemptyAiBoard } from '../../test/ai-generation-fixture';
 import type { AppConfig } from '../config/app-config';
 import { randomUUID } from 'node:crypto';
 import type { PoolClient } from 'pg';
@@ -160,7 +161,7 @@ r3Describe('R16b3 actual transport with durable SQL lifecycle', () => {
     api = await localProvider();
     service = create();
     owner = await f.user('google');
-    board = await f.board(owner, 'closed');
+    board = await nonemptyAiBoard(f, owner, 'closed');
   });
   afterEach(async () => {
     jest.restoreAllMocks();

@@ -30,7 +30,8 @@ async function main() {
         [database],
       );
       if (exists.rowCount) throw Error('CI_DATABASE_ALREADY_EXISTS');
-      await pool.query(`CREATE DATABASE "${database}"`);
+      // PG16 FILE_COPY completes clone checkpoints during setup, not later teardown.
+      await pool.query(`CREATE DATABASE "${database}" STRATEGY FILE_COPY`);
     }
     console.log(`Prepared ${databases.length} disposable databases`);
   } finally {

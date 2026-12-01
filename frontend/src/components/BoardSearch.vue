@@ -122,6 +122,7 @@ onBeforeUnmount(close);
     :id="id"
     :title="t('app.boardSearch.title')"
     class="compact-popover board-search-popover"
+    dismiss-on-backdrop
     :style="position"
     @keydown.esc.prevent.stop="close"
     @close="close"

@@ -25,7 +25,7 @@ test('comment input keeps its full focus outline after expanding and reopening a
   const people = page.locator('.participants-toggle');
   if ((await people.getAttribute('aria-expanded')) === 'true')
     await people.click();
-  await expect(page.locator('.board-sidebar')).toHaveCount(0);
+  await expect(page.locator('.people-sidebar')).toHaveCount(0);
   const column = page.locator('.retro-column').first();
   for (const text of ['Parent idea', 'Related idea']) {
     await column.getByRole('textbox', { name: /Добавить карточку/ }).fill(text);

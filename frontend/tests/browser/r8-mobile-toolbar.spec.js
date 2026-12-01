@@ -192,7 +192,9 @@ async function fixture(page, options = {}) {
     requests.push({ path, method: request.method() });
     let code = 200,
       body = {};
-    if (path === '/api/auth/me')
+    if (path === '/api/boards/trash')
+      body = { items: [], pagination: { total: 0, page: 1, pages: 1 } };
+    else if (path === '/api/auth/me')
       body = {
         sessionId: 'synthetic-toolbar-session',
         user: { sub: actorId, name: 'Example', type: 'ldap' },
@@ -441,7 +443,29 @@ for (const width of [320, 390, 430])
           left: Math.min(...rects.map((r) => r.left)),
           right: Math.max(...rects.map((r) => r.right)),
           overflow: document.documentElement.scrollWidth - innerWidth,
+          toolbar: {
+            x: node.getBoundingClientRect().x,
+            width: node.getBoundingClientRect().width,
+            gap: getComputedStyle(node).gap,
+          },
+          fonts: document.fonts.status,
+          controls: controls.map((el) => ({
+            classes: el.className,
+            label: el.getAttribute('aria-label'),
+            width: el.getBoundingClientRect().width,
+            left: el.getBoundingClientRect().left,
+            right: el.getBoundingClientRect().right,
+            gap: getComputedStyle(el).gap,
+            padding: getComputedStyle(el).padding,
+            font: getComputedStyle(el).font,
+            minWidth: getComputedStyle(el).minWidth,
+            shrink: getComputedStyle(el).flexShrink,
+          })),
         };
+      });
+      await test.info().attach('toolbar-geometry', {
+        contentType: 'application/json',
+        body: JSON.stringify(geometry, null, 2),
       });
       expect(
         Math.max(...geometry.tops) - Math.min(...geometry.tops),
@@ -488,6 +512,101 @@ for (const width of [320, 390, 430])
         fullPage: true,
       });
       expect(mock.errors).toEqual([]);
+    });
+
+for (const width of [320, 390, 1440])
+  for (const theme of ['light', 'dark'])
+    test(`toolbar bounds and keyboard remain usable ${width}/${theme} owner/readonly created/voting/closed`, async ({
+      browser,
+      baseURL,
+    }) => {
+      for (const role of ['owner', 'readonly'])
+        for (const phase of ['created', 'voting', 'closed']) {
+          const context = await browser.newContext({
+            baseURL,
+            viewport: { width, height: 1000 },
+          });
+          try {
+            const page = await context.newPage();
+            const mock = await fixture(page, { role, phase, people: 50 });
+            await openBoard(page);
+            await page.evaluate(
+              (theme) => (document.documentElement.dataset.theme = theme),
+              theme,
+            );
+            const toolbar = page.locator('.board-toolbar');
+            await expect(toolbar.locator('.participants-toggle')).toBeVisible();
+            await expect(toolbar.locator('.sort-trigger')).toBeVisible();
+            await expect(
+              toolbar.locator('.board-search-trigger'),
+            ).toBeVisible();
+            if (role === 'owner')
+              await expect(toolbar.locator('.controls-toggle')).toBeVisible();
+            else
+              await expect(toolbar.locator('.controls-toggle')).toHaveCount(0);
+            if (phase === 'closed')
+              await expect(exportButton(page)).toBeVisible();
+            const boxes = await toolbar.locator('button').evaluateAll((nodes) =>
+              nodes
+                .map((node) => {
+                  const box = node.getBoundingClientRect();
+                  return {
+                    left: box.left,
+                    right: box.right,
+                    width: box.width,
+                    height: box.height,
+                    label: node.getAttribute('aria-label'),
+                  };
+                })
+                .filter((box) => box.width > 0),
+            );
+            for (const box of boxes) {
+              expect(box.left, box.label).toBeGreaterThanOrEqual(0);
+              expect(box.right, box.label).toBeLessThanOrEqual(width);
+              expect(box.width, box.label).toBeGreaterThanOrEqual(28);
+              expect(box.height, box.label).toBeGreaterThanOrEqual(32);
+            }
+            expect(
+              await page.evaluate(
+                () => document.documentElement.scrollWidth - innerWidth,
+              ),
+            ).toBe(0);
+            const sound = toolbar.locator('.timer-sound-toggle');
+            await sound.focus();
+            await expect(sound).toBeFocused();
+            const pressed = await sound.getAttribute('aria-pressed');
+            await sound.press('Space');
+            await expect(sound).toHaveAttribute(
+              'aria-pressed',
+              pressed === 'true' ? 'false' : 'true',
+            );
+            const sort = toolbar.locator('.sort-trigger');
+            await sort.focus();
+            await sort.press('Enter');
+            await expect(
+              page.getByRole('menuitemradio', {
+                name: 'По голосам',
+                exact: true,
+              }),
+            ).toBeVisible();
+            await page.keyboard.press('Escape');
+            await expect(sort).toBeFocused();
+            if (width < 760) {
+              await actions(page).focus();
+              await actions(page).press('Enter');
+              await expect(menu(page)).toBeVisible();
+              await page.keyboard.press('Escape');
+              await expect(actions(page)).toBeFocused();
+            }
+            if (role === 'owner' && phase === 'closed')
+              await page.screenshot({
+                path: test.info().outputPath(`toolbar-${width}-${theme}.png`),
+              });
+            expect(mock.errors).toEqual([]);
+          } finally {
+            await context.close();
+          }
+        }
     });
 
 test('desktop retains visible actions and mobile participant has no management', async ({
@@ -608,6 +727,7 @@ test('one mobile export controller survives menu close PDF MD authors and cancel
   expect(mock.writes[0]).toMatchObject({
     format: 'pdf',
     includeAuthors: false,
+    includeAiSummary: false,
   });
   await exportButton(page).click();
   await exportMenu(page)

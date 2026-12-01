@@ -340,7 +340,7 @@ function validateConfig(raw, configDirectory = '.') {
         'boards.trashRetentionDays',
         3650,
       ),
-      maxConcurrent: integer(boards.maxConcurrent, 30, 'boards.maxConcurrent'),
+      maxConcurrent: integer(boards.maxConcurrent, 20, 'boards.maxConcurrent'),
       maxConnectionsPerBoard: integer(
         boards.maxConnectionsPerBoard,
         50,

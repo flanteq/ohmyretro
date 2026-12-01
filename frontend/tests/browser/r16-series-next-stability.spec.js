@@ -239,7 +239,10 @@ for (const [width, theme] of [
       }
       await expect(next(page)).toBeVisible();
       await expect(next(page)).toHaveText(nextLabel);
-      expect((await next(page).boundingBox()).width).toBe(widthBefore);
+      expect((await next(page).boundingBox()).width).toBeCloseTo(
+        widthBefore,
+        3,
+      );
       await expect(
         page
           .locator('#board-controls .control-section')

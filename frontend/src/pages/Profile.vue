@@ -23,6 +23,7 @@ import { PALETTE_PRESETS } from '../lib/palettes';
 import { applicationTimeZone, readDeviceTimeZone } from '../lib/display-time';
 import { requestErrorCode } from '../lib/request-error';
 import AiSummarySettings from '../components/AiSummarySettings.vue';
+import { useModalDiscard } from '../lib/modal-discard';
 const activeTab = ref('personalization'),
   personalizationTab = ref(null),
   aiTab = ref(null);
@@ -69,15 +70,34 @@ const cropping = ref(false),
   canvas = ref(null),
   scale = ref(1),
   busy = ref(false),
-  fileInput = ref(null);
-let image,
-  sourceUrl,
-  offsetX = 0,
-  offsetY = 0,
-  pointer;
+  fileInput = ref(null),
+  offsetX = ref(0),
+  offsetY = ref(0),
+  cropBaseline = ref(null);
+let image, sourceUrl, pointer;
 const actorSession = captureSession();
 let disposed = false;
 const isCurrent = () => !disposed && isSessionCurrent(actorSession);
+const cropSnapshot = () =>
+  JSON.stringify([scale.value, offsetX.value, offsetY.value]);
+const cropDiscard = useModalDiscard({
+  isCurrent,
+  isDirty: () =>
+    cropBaseline.value !== null && cropSnapshot() !== cropBaseline.value,
+});
+const cropCloseDisabled = computed(
+  () => busy.value || cropDiscard.pending.value,
+);
+async function closeCrop() {
+  if (
+    cropCloseDisabled.value ||
+    !(await cropDiscard.allowClose()) ||
+    busy.value ||
+    !cropDiscard.isCurrent()
+  )
+    return;
+  cleanup();
+}
 const palette = ref(preferences.value?.palette || 'default'),
   timeZone = ref(
     preferences.value?.timeZone === null
@@ -204,6 +224,8 @@ function cleanup() {
   sourceUrl = null;
   image = null;
   cropping.value = false;
+  cropBaseline.value = null;
+  pointer = null;
 }
 onBeforeUnmount(() => {
   disposed = true;
@@ -214,17 +236,20 @@ function draw() {
   const ratio = Math.max(256 / image.width, 256 / image.height) * scale.value;
   const width = image.width * ratio,
     height = image.height * ratio;
-  offsetX = Math.max(-(width - 256) / 2, Math.min((width - 256) / 2, offsetX));
-  offsetY = Math.max(
+  offsetX.value = Math.max(
+    -(width - 256) / 2,
+    Math.min((width - 256) / 2, offsetX.value),
+  );
+  offsetY.value = Math.max(
     -(height - 256) / 2,
-    Math.min((height - 256) / 2, offsetY),
+    Math.min((height - 256) / 2, offsetY.value),
   );
   const ctx = canvas.value.getContext('2d');
   ctx.clearRect(0, 0, 256, 256);
   ctx.drawImage(
     image,
-    (256 - width) / 2 + offsetX,
-    (256 - height) / 2 + offsetY,
+    (256 - width) / 2 + offsetX.value,
+    (256 - height) / 2 + offsetY.value,
     width,
     height,
   );
@@ -248,11 +273,12 @@ async function select(event) {
   image.onload = async () => {
     if (!isCurrent() || image !== selectedImage) return;
     scale.value = 1;
-    offsetX = offsetY = 0;
+    offsetX.value = offsetY.value = 0;
     cropping.value = true;
     await nextTick();
     if (!isCurrent() || image !== selectedImage) return;
     draw();
+    cropBaseline.value = cropSnapshot();
   };
   image.onerror = () => {
     if (!isCurrent() || image !== selectedImage) return;
@@ -268,8 +294,8 @@ function panStart(event) {
 function pan(event) {
   if (!pointer) return;
   const ratio = 256 / canvas.value.getBoundingClientRect().width;
-  offsetX += (event.clientX - pointer.x) * ratio;
-  offsetY += (event.clientY - pointer.y) * ratio;
+  offsetX.value += (event.clientX - pointer.x) * ratio;
+  offsetY.value += (event.clientY - pointer.y) * ratio;
   pointer = { x: event.clientX, y: event.clientY };
   draw();
 }
@@ -481,7 +507,11 @@ async function remove() {
         <AiSummarySettings />
       </div>
     </section>
-    <Modal v-if="cropping" :title="t('app.avatarCrop')" @close="cleanup"
+    <Modal
+      v-if="cropping"
+      :title="t('app.avatarCrop')"
+      :close-disabled="cropCloseDisabled"
+      @close="closeCrop"
       ><div class="crop-preview">
         <canvas
           ref="canvas"
@@ -505,7 +535,11 @@ async function remove() {
           @input="draw"
       /></label>
       <div class="modal-actions">
-        <button class="button secondary" :disabled="busy" @click="cleanup">
+        <button
+          class="button secondary"
+          :disabled="cropCloseDisabled"
+          @click="closeCrop"
+        >
           {{ t('app.cancel') }}</button
         ><button class="button primary" :disabled="busy" @click="save">
           {{ busy ? t('app.saving') : t('app.save') }}

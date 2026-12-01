@@ -151,6 +151,7 @@ export type ResultRow = {
   board_id: string;
   generation_id: string;
   source_digest: string;
+  confirmed_source_digest: string | null;
   digest_version: string;
   prompt_version: string;
   result_schema_version: string;

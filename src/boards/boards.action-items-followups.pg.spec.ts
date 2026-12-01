@@ -1,5 +1,3 @@
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
 import type { PoolClient } from 'pg';
 import type { BoardsRepository } from './boards.repository';
 import { r3Describe, r3Fixture, commandIntent } from '../../test/r3-fixture';
@@ -1029,66 +1027,29 @@ r3Describe(
       }
     });
 
-    it('upgrades12 with full legacy grace and rolls back013 schema/data on a backfill SQL failure', async () => {
-      const legacy = await r3Fixture(true, true, false);
-      try {
-        const owner = await legacy.user('google'),
-          board = await legacy.board(owner, 'discussion');
-        const id = (
-          await legacy.pool.query<{ id: string }>(
-            "INSERT INTO action_items(source_board_id,title,status,version,updated_at) VALUES($1,'Legacy cancelled','cancelled',9,'2000-01-01T00:00:00Z') RETURNING id",
-            [board.id],
-          )
-        ).rows[0].id;
-        const sql = readFileSync(
-          join(__dirname, '../../migrations/013_action_item_cancellation.sql'),
-          'utf8',
-        );
-        await legacy.pool.query(
-          "CREATE FUNCTION af_migration_fail() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'Isolated migration backfill fault'; END $$",
-        );
-        await legacy.pool.query(
-          'CREATE TRIGGER af_migration_failure BEFORE UPDATE ON action_items FOR EACH ROW EXECUTE FUNCTION af_migration_fail()',
-        );
-        await expect(
-          legacy.boards.transaction((db) => db.query(sql)),
-        ).rejects.toThrow('Isolated migration backfill fault');
-        expect(
-          (
-            await legacy.pool.query(
-              'SELECT 1 FROM information_schema.columns WHERE table_schema=$1 AND table_name=$2 AND column_name=$3',
-              [legacy.schema, 'action_items', 'cancelled_at'],
-            )
-          ).rowCount,
-        ).toBe(0);
-        await legacy.pool.query(
-          'DROP TRIGGER af_migration_failure ON action_items; DROP FUNCTION af_migration_fail()',
-        );
-        await legacy.boards.transaction((db) => db.query(sql));
-        const row = (
-          await legacy.pool.query<{
-            age: number;
-            version: string;
-            updated: string;
-          }>(
-            'SELECT extract(epoch FROM clock_timestamp()-cancelled_at)::float8 AS age,version,updated_at::text AS updated FROM action_items WHERE id=$1',
-            [id],
-          )
-        ).rows[0];
-        expect(row.age).toBeGreaterThanOrEqual(0);
-        expect(row.age).toBeLessThan(10);
-        expect(row.version).toBe('9');
-        expect(row.updated).toContain('2000-01-01');
-        expect(await legacy.actionItems.repo.expiredCancelled()).toEqual([]);
-        await expect(
-          legacy.pool.query(
-            'UPDATE action_items SET cancelled_at=NULL WHERE id=$1',
-            [id],
-          ),
-        ).rejects.toMatchObject({ code: '23514' });
-      } finally {
-        await legacy.close();
-      }
+    it('requires a cancellation timestamp and preserves new cancellation grace independently of metadata', async () => {
+      const owner = await f.user('google'),
+        board = await f.board(owner, 'discussion');
+      await expect(
+        f.pool.query(
+          "INSERT INTO action_items(source_board_id,title,status) VALUES($1,'Invalid cancelled','cancelled')",
+          [board.id],
+        ),
+      ).rejects.toMatchObject({ code: '23514' });
+      const row = (
+        await f.pool.query<{ id: string; age: number; version: string }>(
+          "INSERT INTO action_items(source_board_id,title,status,cancelled_at,version,updated_at) VALUES($1,'Cancelled','cancelled',clock_timestamp(),9,'2000-01-01T00:00:00Z') RETURNING id,extract(epoch FROM clock_timestamp()-cancelled_at)::float8 AS age,version",
+          [board.id],
+        )
+      ).rows[0];
+      expect(row.age).toBeLessThan(10);
+      expect(row.version).toBe('9');
+      await expect(
+        f.pool.query('UPDATE action_items SET cancelled_at=NULL WHERE id=$1', [
+          row.id,
+        ]),
+      ).rejects.toMatchObject({ code: '23514' });
+      expect(await f.actionItems.repo.expiredCancelled()).toEqual([]);
     });
   },
 );

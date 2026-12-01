@@ -1,6 +1,5 @@
 import { EventEmitter } from 'node:events';
 import { randomUUID } from 'node:crypto';
-import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { PoolClient } from 'pg';
 import { r3Describe, r3Fixture, commandIntent } from '../../test/r3-fixture';
@@ -12,7 +11,7 @@ import { exportOptions } from './export/export.types';
 r3Describe('P1 unified qualification and admitted active presence', () => {
   let f: Awaited<ReturnType<typeof r3Fixture>>;
   beforeAll(async () => {
-    f = await r3Fixture(true, true, true, true, true, true, {
+    f = await r3Fixture({
       boards: { maxConnectionsPerBoard: 60 },
     });
   });
@@ -472,160 +471,37 @@ r3Describe('P1 unified qualification and admitted active presence', () => {
   }, 30000);
 });
 
-r3Describe('P1 migration source preservation and rollback', () => {
-  const migration = readFileSync(
-    join(__dirname, '../../migrations/012_board_member_qualification.sql'),
-    'utf8',
-  );
-  let f: Awaited<ReturnType<typeof r3Fixture>>;
-  beforeEach(async () => {
-    f = await r3Fixture(true, false);
-  });
-  afterEach(async () => {
-    await f?.close();
-  });
-  async function fixture(qualifiedLeader = true) {
-    const owner = await f.user(),
-      readonly = await f.user(),
-      legacy = await f.user();
-    const board = await f.boards.createBoard(
-      'Synthetic migration',
-      false,
-      null,
-      null,
-    );
-    await f.pool.query(
-      "INSERT INTO board_members(board_id,user_id,role,created_at) VALUES($1,$2,'owner','2024-01-01'),($1,$3,'readonly','2024-02-02')",
-      [board.id, owner.sub, readonly.sub],
-    );
-    if (qualifiedLeader)
-      await f.pool.query(
-        "INSERT INTO board_participation(board_id,user_id,qualified_at,basis) VALUES($1,$2,'2024-03-03T00:00:00Z','owner')",
-        [board.id, owner.sub],
-      );
-    await f.pool.query(
-      "INSERT INTO board_participation(board_id,user_id,qualified_at,basis) VALUES($1,$2,'2024-04-04T00:00:00Z','legacy_assignment')",
-      [board.id, legacy.sub],
-    );
-    return { owner, readonly, legacy, board };
-  }
-  async function migrate() {
-    const db = await f.pool.connect();
+r3Describe('Initial qualification constraints', () => {
+  it('keeps roles and qualification independent and validates the qualification pair and basis', async () => {
+    const f = await r3Fixture();
     try {
-      await db.query('BEGIN');
-      await db.query(migration);
-      await db.query('COMMIT');
-    } catch (error) {
-      await db.query('ROLLBACK');
-      throw error;
+      const actor = await f.user(),
+        board = await f.board(actor);
+      await f.pool.query(
+        'UPDATE board_members SET role=NULL WHERE board_id=$1 AND user_id=$2',
+        [board.id, actor.sub],
+      );
+      expect(
+        (
+          await f.pool.query(
+            'SELECT qualified_at,basis FROM board_members WHERE board_id=$1 AND user_id=$2',
+            [board.id, actor.sub],
+          )
+        ).rows[0],
+      ).toMatchObject({ basis: 'owner' });
+      await expect(
+        f.pool.query('UPDATE board_members SET basis=NULL WHERE board_id=$1', [
+          board.id,
+        ]),
+      ).rejects.toMatchObject({ code: '23514' });
+      await expect(
+        f.pool.query(
+          "UPDATE board_members SET basis='invalid' WHERE board_id=$1",
+          [board.id],
+        ),
+      ).rejects.toMatchObject({ code: '23514' });
     } finally {
-      db.release();
+      await f.close();
     }
-  }
-  async function originalSchema() {
-    expect(
-      (
-        await f.pool.query(
-          "SELECT is_nullable FROM information_schema.columns WHERE table_schema=$1 AND table_name='board_members' AND column_name='role'",
-          [f.schema],
-        )
-      ).rows[0],
-    ).toEqual({ is_nullable: 'NO' });
-    expect(
-      (
-        await f.pool.query(
-          "SELECT 1 FROM information_schema.columns WHERE table_schema=$1 AND table_name='board_members' AND column_name='qualified_at'",
-          [f.schema],
-        )
-      ).rowCount,
-    ).toBe(0);
-    expect(
-      (await f.pool.query('SELECT count(*) FROM board_participation')).rows[0],
-    ).toBeDefined();
-  }
-  it('merges M-only/P-only/overlap with exact timestamps, keys, indexes and without qualification by role/author trace', async () => {
-    const s = await fixture();
-    const members = (
-      await f.pool.query(
-        'SELECT board_id,user_id,role,created_at FROM board_members ORDER BY user_id',
-      )
-    ).rows;
-    const facts = (
-      await f.pool.query(
-        'SELECT board_id,user_id,qualified_at,basis FROM board_participation ORDER BY user_id',
-      )
-    ).rows;
-    const indexes = (
-      await f.pool.query(
-        'SELECT indexname,indexdef FROM pg_indexes WHERE schemaname=$1 AND tablename=$2 ORDER BY indexname',
-        [f.schema, 'board_members'],
-      )
-    ).rows;
-    await migrate();
-    expect(
-      (
-        await f.pool.query(
-          'SELECT board_id,user_id,role,created_at FROM board_members WHERE role IS NOT NULL ORDER BY user_id',
-        )
-      ).rows,
-    ).toEqual(members);
-    expect(
-      (
-        await f.pool.query(
-          'SELECT board_id,user_id,qualified_at,basis FROM board_members WHERE qualified_at IS NOT NULL ORDER BY user_id',
-        )
-      ).rows,
-    ).toEqual(facts);
-    expect(
-      (
-        await f.pool.query('SELECT role FROM board_members WHERE user_id=$1', [
-          s.legacy.sub,
-        ])
-      ).rows[0],
-    ).toEqual({ role: null });
-    expect(
-      (
-        await f.pool.query(
-          'SELECT qualified_at,basis FROM board_members WHERE user_id=$1',
-          [s.readonly.sub],
-        )
-      ).rows[0],
-    ).toEqual({ qualified_at: null, basis: null });
-    expect(
-      (
-        await f.pool.query(
-          'SELECT indexname,indexdef FROM pg_indexes WHERE schemaname=$1 AND tablename=$2 ORDER BY indexname',
-          [f.schema, 'board_members'],
-        )
-      ).rows,
-    ).toEqual(indexes);
-    expect(
-      (
-        await f.pool.query('SELECT to_regclass($1) AS name', [
-          f.schema + '.board_participation',
-        ])
-      ).rows[0],
-    ).toEqual({ name: null });
-  });
-  it('aborts an unqualified leader source without changing either table', async () => {
-    await fixture(false);
-    await expect(migrate()).rejects.toThrow(
-      'PARTICIPATION_SOURCE_LEADER_UNQUALIFIED',
-    );
-    await originalSchema();
-  });
-  it('rejects dependent views and rolls back an injected merge failure without partial nullable roles or dropped data', async () => {
-    await fixture();
-    await f.pool.query(
-      'CREATE VIEW p1_dependency AS SELECT * FROM board_participation',
-    );
-    await expect(migrate()).rejects.toThrow('PARTICIPATION_SOURCE_DEPENDENCY');
-    await originalSchema();
-    await f.pool.query('DROP VIEW p1_dependency');
-    await f.pool.query(
-      "CREATE FUNCTION p1_fail_merge() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'P1_SYNTHETIC_MERGE'; END $$; CREATE TRIGGER p1_fail_merge BEFORE INSERT OR UPDATE ON board_members FOR EACH ROW EXECUTE FUNCTION p1_fail_merge()",
-    );
-    await expect(migrate()).rejects.toThrow('P1_SYNTHETIC_MERGE');
-    await originalSchema();
   });
 });

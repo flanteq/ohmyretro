@@ -1,6 +1,5 @@
 import { testSettings } from '../../test/auth-fixture';
 import { randomUUID } from 'node:crypto';
-import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import {
   r3Describe,
@@ -817,50 +816,22 @@ r3Describe('R8 linear series PostgreSQL invariants and canonical reads', () => {
       writer.release();
     }
   });
-  it('schema13 upgrades atomically to14 and rollback leaves schema13 data intact on an injected installation failure', async () => {
-    const old = await r3Fixture(true, true, true, false);
-    try {
-      const owner = await old.user('google'),
-        board = await old.board(owner, 'closed');
-      const sql = readFileSync(
-        join(__dirname, '../../migrations/014_retro_series.sql'),
-        'utf8',
-      );
-      const db = await old.pool.connect();
-      try {
-        await db.query('BEGIN');
-        await db.query(sql);
-        await db
-          .query("DO $$BEGIN RAISE EXCEPTION 'install fault'; END$$")
-          .catch(() => {});
-        await db.query('ROLLBACK');
-      } finally {
-        db.release();
-      }
-      expect(
-        (
-          await old.pool.query<{ name: string | null }>(
-            "SELECT to_regclass('retro_series') AS name",
-          )
-        ).rows[0].name,
-      ).toBeNull();
-      await old.pool.query(sql);
-      // This fixture intentionally ends at historical schema14. Current runtime
-      // readers require schema21; verify the migration's preserved row directly.
-      expect(
-        (
-          await old.pool.query<{ id: string; series_id: string | null }>(
-            'SELECT id,series_id FROM boards WHERE id=$1',
-            [board.id],
-          )
-        ).rows[0],
-      ).toMatchObject({
-        id: board.id,
-        series_id: null,
-      });
-    } finally {
-      await old.close();
-    }
+  it('starts ordinary boards outside a series and retains the series constraints', async () => {
+    const owner = await f.user('google'),
+      board = await f.board(owner, 'closed');
+    expect(
+      (
+        await f.pool.query('SELECT series_id FROM boards WHERE id=$1', [
+          board.id,
+        ])
+      ).rows[0],
+    ).toEqual({ series_id: null });
+    await expect(
+      f.pool.query('UPDATE boards SET series_id=$2 WHERE id=$1', [
+        board.id,
+        randomUUID(),
+      ]),
+    ).rejects.toThrow();
   });
 
   it('two independent named series with same display name remain separated; inherited pagination does not bound ancestor depth', async () => {

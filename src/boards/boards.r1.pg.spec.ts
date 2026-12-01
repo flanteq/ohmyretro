@@ -2,12 +2,7 @@ import type { AuthUserExtended } from '../auth/auth.context';
 import { editInternals, FixtureSocket } from '../../test/test-types';
 import { randomUUID } from 'node:crypto';
 import { CardsRepository } from '../cards/cards.repository';
-import {
-  r1Describe,
-  r1Fixture,
-  gate,
-  migration004,
-} from '../../test/r1-fixture';
+import { r1Describe, r1Fixture, gate } from '../../test/r1-fixture';
 
 r1Describe('R1 PostgreSQL operations and constraints', () => {
   let f: Awaited<ReturnType<typeof r1Fixture>>;
@@ -578,9 +573,13 @@ r1Describe('R1 PostgreSQL operations and constraints', () => {
     );
   });
 
-  it('allows leader same-parent no-op in closed while denying an unrelated participant', async () => {
+  it('rejects fresh closed same-parent noop, permits reopened leader noop and denies an unrelated participant', async () => {
     const { parent, child } = await tree();
     await f.boards.changePhase(board.id, 'closed');
+    await expect(group(child.id, parent.id)).rejects.toThrow(
+      'ACTION_NOT_ALLOWED_IN_PHASE',
+    );
+    await f.boards.changePhase(board.id, 'discussion');
     await expect(group(child.id, parent.id)).resolves.toMatchObject({
       ok: true,
     });
@@ -678,8 +677,8 @@ r1Describe('R1 PostgreSQL operations and constraints', () => {
     ).toBe(false);
   }, 20000);
 
-  it('preserves valid data when upgrading and reapplying 004, and rejects invalid direct writes', async () => {
-    const legacy = await r1Fixture(false);
+  it('preserves valid families and rejects invalid direct writes in the initial schema', async () => {
+    const legacy = await r1Fixture();
     try {
       const user = await legacy.user();
       const old = await legacy.board(user);
@@ -696,19 +695,6 @@ r1Describe('R1 PostgreSQL operations and constraints', () => {
       const snapshot = await legacy.pool.query<Record<string, unknown>>(
         'SELECT * FROM column_cards ORDER BY id',
       );
-      for (let i = 0; i < 2; i++) {
-        const db = await legacy.pool.connect();
-        try {
-          await db.query<Record<string, unknown>>('BEGIN');
-          await db.query(migration004());
-          await db.query<Record<string, unknown>>('COMMIT');
-        } catch (error) {
-          await db.query<Record<string, unknown>>('ROLLBACK');
-          throw error;
-        } finally {
-          db.release();
-        }
-      }
       expect(
         (
           await legacy.pool.query<Record<string, unknown>>(
@@ -774,89 +760,60 @@ r1Describe('R1 PostgreSQL operations and constraints', () => {
     'nested_parents',
     'nonpositive_timers',
   ])(
-    'fails nondestructively before DDL for dirty %s',
+    'rejects invalid current %s without changing existing cards',
     async (kind) => {
-      const legacy = await r1Fixture(false);
-      try {
-        const actor = await legacy.user();
-        const old = await legacy.board(actor);
-        const one = await legacy.cards.createCard(actor, old.columns[0], 'one');
-        const two = await legacy.cards.createCard(actor, old.columns[1], 'two');
-        if (kind === 'card_authors')
-          await legacy.pool.query<Record<string, unknown>>(
-            'UPDATE column_cards SET author_id=$2 WHERE id=$1',
+      const owner = await f.user(),
+        board = await f.board(owner),
+        one = await f.cards.createCard(owner, board.columns[0], 'one'),
+        two = await f.cards.createCard(owner, board.columns[1], 'two');
+      const before = (
+        await f.pool.query('SELECT * FROM column_cards ORDER BY id')
+      ).rows;
+      const invalid: Record<string, () => Promise<unknown>> = {
+        card_authors: () =>
+          f.pool.query('UPDATE column_cards SET author_id=$2 WHERE id=$1', [
+            one.id,
+            randomUUID(),
+          ]),
+        like_authors: () =>
+          f.pool.query(
+            'INSERT INTO card_likes(card_id,author_id) VALUES($1,$2)',
             [one.id, randomUUID()],
-          );
-        if (kind === 'like_authors')
-          await legacy.pool.query<Record<string, unknown>>(
-            'INSERT INTO card_likes VALUES($1,$2,now())',
+          ),
+        comment_authors: () =>
+          f.pool.query(
+            "INSERT INTO card_comments(card_id,author_id,text) VALUES($1,$2,'invalid')",
             [one.id, randomUUID()],
-          );
-        if (kind === 'comment_authors')
-          await legacy.pool.query<Record<string, unknown>>(
-            "INSERT INTO card_comments(card_id,author_id,text) VALUES($1,$2,'dirty')",
-            [one.id, randomUUID()],
-          );
-        if (kind === 'missing_parents')
-          await legacy.pool.query<Record<string, unknown>>(
-            'UPDATE column_cards SET parent_id=$2 WHERE id=$1',
-            [one.id, randomUUID()],
-          );
-        if (kind === 'self_parents')
-          await legacy.pool.query<Record<string, unknown>>(
-            'UPDATE column_cards SET parent_id=id WHERE id=$1',
-            [one.id],
-          );
-        if (kind === 'cross_column_parents')
-          await legacy.pool.query<Record<string, unknown>>(
-            'UPDATE column_cards SET parent_id=$2 WHERE id=$1',
-            [one.id, two.id],
-          );
-        if (kind === 'nested_parents')
-          await legacy.pool.query<Record<string, unknown>>(
+          ),
+        missing_parents: () =>
+          f.pool.query('UPDATE column_cards SET parent_id=$2 WHERE id=$1', [
+            one.id,
+            randomUUID(),
+          ]),
+        self_parents: () =>
+          f.pool.query('UPDATE column_cards SET parent_id=id WHERE id=$1', [
+            one.id,
+          ]),
+        cross_column_parents: () =>
+          f.pool.query('UPDATE column_cards SET parent_id=$2 WHERE id=$1', [
+            one.id,
+            two.id,
+          ]),
+        nested_parents: () =>
+          f.pool.query(
             'UPDATE column_cards SET parent_id=$2 WHERE id=$1 OR id=$2',
             [one.id, two.id],
-          );
-        if (kind === 'nonpositive_timers')
-          await legacy.pool.query<Record<string, unknown>>(
-            'INSERT INTO board_timer(board_id,duration_minutes) VALUES($1,-1)',
-            [old.id],
-          );
-        const snapshot = (
-          await legacy.pool.query<Record<string, unknown>>(
-            'SELECT * FROM column_cards ORDER BY id',
-          )
-        ).rows;
-        const db = await legacy.pool.connect();
-        try {
-          await db.query<Record<string, unknown>>('BEGIN');
-          await expect(db.query(migration004())).rejects.toThrow(
-            'R1 integrity preflight failed',
-          );
-          await db.query<Record<string, unknown>>('ROLLBACK');
-        } finally {
-          db.release();
-        }
-        expect(
-          (
-            await legacy.pool.query<Record<string, unknown>>(
-              'SELECT * FROM column_cards ORDER BY id',
-            )
-          ).rows,
-        ).toEqual(snapshot);
-        expect(
-          Number(
-            (
-              await legacy.pool.query<{ n: string }>(
-                "SELECT count(*) AS n FROM pg_constraint WHERE conrelid='column_cards'::regclass AND conname LIKE 'r1_%'",
-              )
-            ).rows[0].n,
           ),
-        ).toBe(0);
-      } finally {
-        await legacy.close();
-      }
+        nonpositive_timers: () =>
+          f.pool.query(
+            'INSERT INTO board_timer(board_id,duration_minutes) VALUES($1,0)',
+            [board.id],
+          ),
+      };
+      await expect(invalid[kind]()).rejects.toThrow();
+      expect(
+        (await f.pool.query('SELECT * FROM column_cards ORDER BY id')).rows,
+      ).toEqual(before);
     },
-    30000,
   );
 });

@@ -156,11 +156,11 @@ test('timer resets for both participants, persists after reload and gently warns
     await expect(page.locator('.phase-label')).toHaveText('Голосование');
     for (const client of [page, visitor]) {
       await expect(client.locator('.timer-pill')).toHaveClass(/is-stopped/);
-      await expect(client.locator('.timer-pill')).toHaveText('1:00');
+      await expect(client.locator('.timer-pill')).toHaveText('--:--');
       await expect(client.locator('.timer-pill')).not.toHaveClass(/is-warning/);
     }
     await page.reload();
-    await expect(pill).toHaveText('1:00');
+    await expect(pill).toHaveText('--:--');
     await expect(pill).toHaveClass(/is-stopped/);
     await page.getByRole('button', { name: 'Управление', exact: true }).click();
     await expect(minutes).toHaveValue('1');
@@ -168,7 +168,7 @@ test('timer resets for both participants, persists after reload and gently warns
     await expect(pill).toHaveClass(/is-warning/);
     await stop.click();
     await expect(pill).toHaveClass(/is-stopped/);
-    await expect(pill).toHaveText('1:00');
+    await expect(pill).toHaveText('--:--');
     await start.click();
     await expect(pill).toHaveClass(/is-warning/);
     expect((await boardPost(page, `/api/boards/${boardId}/close`)).ok()).toBe(
@@ -181,7 +181,7 @@ test('timer resets for both participants, persists after reload and gently warns
     for (const client of [page, visitor]) {
       await expect(client.locator('.phase-label')).toHaveText('Подготовка');
       await expect(client.locator('.timer-pill')).toHaveClass(/is-stopped/);
-      await expect(client.locator('.timer-pill')).toHaveText('1:00');
+      await expect(client.locator('.timer-pill')).toHaveText('--:--');
     }
     await page
       .getByRole('button', { name: 'Начать сбор идей', exact: true })
@@ -199,7 +199,7 @@ test('timer resets for both participants, persists after reload and gently warns
     }
     await page.reload();
     await expect(page.locator('.phase-label')).toHaveText('Голосование');
-    await expect(pill).toHaveText('1:00');
+    await expect(pill).toHaveText('0:00');
     await expect(pill).toHaveClass(/is-stopped/);
     await expect(pill).not.toHaveClass(/is-warning/);
   } finally {

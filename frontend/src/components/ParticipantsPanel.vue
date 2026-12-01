@@ -132,11 +132,11 @@ function keyboard(event) {
   }
 }
 watch(
-  () => [
-    props.board.ready.value,
-    props.board.myRole.value,
-    props.presentation,
-    state.users.map((user) => `${user.id}:${user.role}`).join('|'),
+  [
+    () => props.board.ready.value,
+    () => props.board.myRole.value,
+    () => props.presentation,
+    () => state.users.map((user) => `${user.id}:${user.role}`).join('|'),
   ],
   () => close(true),
 );
@@ -158,10 +158,7 @@ onBeforeUnmount(() => {
     class="participants-panel panel"
     :aria-label="t('app.people')"
   >
-    <h2 tabindex="-1">
-      <Icon name="users" />{{ t('app.people') }}
-      <span class="count">{{ state.users.length }}</span>
-    </h2>
+    <h2 tabindex="-1"><Icon name="users" />{{ t('app.people') }}</h2>
     <section
       v-for="group in groups"
       :key="group.key"

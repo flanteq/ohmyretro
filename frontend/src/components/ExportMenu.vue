@@ -43,6 +43,7 @@ const status = ref(null),
   failed = ref(false),
   busy = ref(false),
   includeAuthors = ref(true),
+  includeAiSummary = ref(true),
   announcement = ref('');
 let disposed = false,
   menuOpen = false,
@@ -60,6 +61,9 @@ const permitted = computed(
 );
 const authorsAllowed = computed(
   () => !props.anonymous && status.value?.authorsAllowed,
+);
+const summaryEligible = computed(
+  () => permitted.value && status.value?.aiSummary?.included === true,
 );
 
 async function refreshStatus() {
@@ -151,6 +155,9 @@ async function download(format, close) {
         ...capturedLifecycle(generation),
         format,
         includeAuthors: Boolean(authorsAllowed.value && includeAuthors.value),
+        includeAiSummary: Boolean(
+          summaryEligible.value && includeAiSummary.value,
+        ),
         locale: locale.value,
       },
       type: REPORT_TYPES[format],
@@ -312,20 +319,23 @@ onBeforeUnmount(dispose);
             </template>
             <template v-else-if="permitted">
               <p
-                v-if="
-                  status.aiSummary?.included ||
-                  status.aiSummary?.savedResultState === 'stale'
-                "
+                v-if="status.aiSummary?.savedResultState === 'stale'"
                 class="dropdown-heading ai-export-hint"
               >
-                {{
-                  t(
-                    status.aiSummary.included
-                      ? 'app.aiSummary.exportIncluded'
-                      : 'app.aiSummary.exportStale',
-                  )
-                }}
+                {{ t('app.aiSummary.exportStale') }}
               </p>
+              <button
+                v-if="summaryEligible"
+                type="button"
+                role="menuitemcheckbox"
+                :aria-checked="includeAiSummary"
+                @click="includeAiSummary = !includeAiSummary"
+              >
+                <span class="export-checkbox" aria-hidden="true"
+                  ><Icon v-if="includeAiSummary" name="check" :size="13"
+                /></span>
+                <span>{{ t('app.export.aiSummary') }}</span>
+              </button>
               <button
                 v-if="authorsAllowed"
                 type="button"
@@ -339,7 +349,7 @@ onBeforeUnmount(dispose);
                 <span>{{ t('app.export.authors') }}</span>
               </button>
               <div
-                v-if="authorsAllowed"
+                v-if="authorsAllowed || summaryEligible"
                 class="export-separator"
                 role="separator"
               ></div>

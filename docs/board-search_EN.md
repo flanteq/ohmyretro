@@ -15,7 +15,7 @@ After selecting a result, other cards temporarily dim to make the match easier
 to find. Click anywhere on the page to restore the normal view. Keyboard focus
 indicators remain visible.
 
-In Blind mode, search shows only cards available in the interface. Results on
+In **Blind mode**, search shows only cards available in the interface. Results on
 an anonymous board do not add author information. The query stays in the open
 page's memory and is not sent to the server. Opening search preserves the
 editor and its draft.

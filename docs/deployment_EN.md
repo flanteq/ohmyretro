@@ -83,7 +83,7 @@ the external bind address and port. The [configuration schema](configuration_EN.
 describes defaults and conditional fields.
 
 The main groups are `app` (origins, path, proxy, time zone), `database` (separate
-connection fields and TLS), `auth` (secret and providers), and `boards` (30/50 limits).
+connection fields and TLS), `auth` (secret and providers), and `boards` (20/50 limits).
 Do not include working config.yml or certs in Git or the Docker build context.
 A read-only mount does not replace file permissions protecting secrets.
 
@@ -162,56 +162,31 @@ The migrator serializes execution with an advisory lock and applies each file
 in a transaction. Altered history, an unknown partial schema or an ambiguous
 COMMIT result require checking the state rather than manually repeating SQL.
 
-When upgrading to migration `017_absolute_time_utc.sql`, existing absolute dates
-without time zones are converted to `timestamptz`. Connections from the new
-application and migrator explicitly use UTC regardless of the PostgreSQL
-container's time zone. Calendar dates for action item due dates remain `DATE`.
+A new installation starts with `migrations/001_initial.sql`, which creates the
+complete current schema. The migrator records its name and checksum once;
+restarting verifies the history without executing the initial SQL again.
+Subsequent schema changes must use new numbered files such as `002_...sql`.
+Do not replace an applied initial migration to update an existing installation.
 
-The migration interprets stored values without time zones as UTC. If the old
-installation wrote local times, a one-time normalization is needed before the
-update, after backing up and stopping the old application. Check the source of
-each field: dates with SQL defaults and deadlines supplied by the application
-may have been written in different zones. Do not apply one blanket hour adjustment
-to every field. Changing the container's zone does not correct old values.
-Rollback after migration requires a compatible database backup, not just the old image.
+An existing non-empty database without a matching migration history is rejected.
+There is no automatic baseline or schema adoption command. Verify a separate
+transition procedure before updating an installation with an incompatible history;
+do not bypass the guard by manually editing the ledger or starting the server.
 
-Updates that unify roles and membership or add action item cancellation time
-tracking must be performed with the old application stopped. After these
-migrations, the old image does not support the new data requirements: rollback
-requires consistent restoration of schema and data from a backup. When automatic
-cleanup is introduced, existing cancelled action items receive a full seven days
-from the time of the update.
+Stop the old application and AI worker before schema changes. The API entrypoint
+applies pending migrations; the worker only verifies that the complete recorded
+history matches its image, including file names and checksums. Rolling back to an
+older incompatible image requires a verified database recovery plan. Do not
+restore an old backup automatically after new user changes have been accepted.
 
-When updating to support retrospective series, also stop the old application
-before applying migrations. Existing boards remain standalone: a series appears
-only when a meeting is explicitly continued. Rolling back to an image without
-series support requires restoring a compatible schema and data from backup;
-replacing the image alone is insufficient. Once users have accessed the new
-version, restoring an older backup may lose their changes, so this rollback
-must not run automatically.
+For an explicit migration run, use `pnpm run migrate`; the CLI reads the same
+YAML configuration and accepts `--config /absolute/path/to/config.yml`.
+The former development-only `migrate:preflight` and `migrate:baseline` commands
+are not available.
 
-When updating to support anonymous boards, stop the old application before
-applying migrations. The old server does not protect authorship on anonymous
-boards, so it must not be brought back into service with the new data. The
-old image's migrator rejects an unknown schema version; do not bypass this
-check by starting the server manually. Rollback requires restoring a compatible
-schema and data from a verified backup. After new data has been created, such
-restoration requires separate agreement.
-
-For a legacy installation without a ledger that exactly matches schema `001–004`,
-there is an explicit migration path:
-
-```sh
-pnpm run migrate:preflight
-pnpm run migrate:baseline
-pnpm run migrate
-```
-
-The CLI reads the same YAML; pass `--config /absolute/path/to/config.yml` if the
-file is not at its default path. Preflight is read-only; baseline verifies the
-known schema and records its history without repeating SQL. This path does not
-apply to arbitrary incomplete schemas. Normal subsequent updates use the
-standard migrator.
+Absolute timestamps use `timestamptz`, and database connections use UTC regardless
+of the container time zone. Action item due dates remain calendar `DATE` values;
+application and user time zones affect display, not the stored instant.
 
 When moving avatar metadata into the database, stop the old application before
 migrations and import. After migrations, run the following in an offline
@@ -246,10 +221,10 @@ before stopping the application does not guarantee inclusion of the latest uploa
 - Before a normal shutdown, allow time for the process to drain connections:
   the database has a single 7-second drain budget; HTTP may take longer.
 
-By default, **30 boards can be open simultaneously**, with **50 Socket.IO clients**
+By default, **20 boards can be open simultaneously**, with **50 Socket.IO clients**
 per board. These values are set by `boards.maxConcurrent` and
 `boards.maxConnectionsPerBoard` in `config.yml`.
-Positive decimal integers are accepted. Defaults of 30/50 apply only when the
+Positive decimal integers are accepted. Defaults of 20/50 apply only when the
 fields are omitted; invalid values stop the application at startup. Zero does
 not disable the limit. Changes require an application restart.
 Increase limits only after checking your resources and

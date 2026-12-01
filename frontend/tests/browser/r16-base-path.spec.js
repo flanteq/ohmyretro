@@ -34,6 +34,53 @@ async function fixture(
   await page.addInitScript(() => {
     document.cookie = 'lang=ru;path=/';
   });
+  if (prefix) {
+    // This fixture uses a root-mounted test server. Reproduce the server's
+    // mount metadata around its actual built shell, keeping JS/CSS unchanged.
+    // Separate image checks exercise a genuinely prefixed HTTP server.
+    await page.route('**/*', async (route) => {
+      const request = route.request();
+      const url = new URL(request.url());
+      if (
+        request.isNavigationRequest() &&
+        url.pathname.startsWith(`${prefix}/`)
+      ) {
+        const response = await route.fetch({
+          url: `${url.origin}/${url.search}`,
+        });
+        expect(response.status()).toBe(200);
+        let html = await response.text();
+        const baseTags = html.match(
+          /<base id="ohmyretro-base" href="\/"\s*\/?>/g,
+        );
+        const mountTags = html.match(
+          /<meta name="ohmyretro-base-path" content=""\s*\/?>/g,
+        );
+        expect(baseTags).toHaveLength(1);
+        expect(mountTags).toHaveLength(1);
+        html = html
+          .replace(baseTags[0], `<base id="ohmyretro-base" href="${prefix}/">`)
+          .replace(
+            mountTags[0],
+            `<meta name="ohmyretro-base-path" content="${prefix}">`,
+          );
+        await route.fulfill({ response, body: html });
+        return;
+      }
+      if (
+        url.pathname.startsWith(`${prefix}/assets/`) ||
+        url.pathname === `${prefix}/icon.png`
+      ) {
+        const response = await route.fetch({
+          url: `${url.origin}${url.pathname.slice(prefix.length)}${url.search}`,
+        });
+        expect(response.status()).toBe(200);
+        await route.fulfill({ response });
+        return;
+      }
+      await route.fallback();
+    });
+  }
   await page.route('**/avatars/**', async (route) => {
     avatars.push(route.request().url());
     await route.fulfill({ contentType: 'image/png', body: pixel });

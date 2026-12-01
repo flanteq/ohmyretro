@@ -308,17 +308,6 @@ watch(
   },
   { flush: 'post' },
 );
-watch(
-  () => props.board.revealedSource?.value,
-  (id) => {
-    if (
-      state.cards.some(
-        (card) => card.id === id && card.parent === props.card.id,
-      )
-    )
-      expanded.value = true;
-  },
-);
 const children = computed(() =>
   state.cards.filter((card) => card.parent === props.card.id),
 );
@@ -469,6 +458,7 @@ async function likeCard() {
 async function removeCard() {
   if (
     await confirmAction(t('app.removeCard'), {
+      cancelLabel: t('app.doNotDelete'),
       confirmLabel: t('app.delete'),
       danger: true,
     })
@@ -479,6 +469,7 @@ async function removeComment(comment) {
   if (busy.value || removingComment.value !== null) return;
   if (
     !(await confirmAction(t('app.removeComment'), {
+      cancelLabel: t('app.doNotDelete'),
       confirmLabel: t('app.delete'),
       danger: true,
     }))

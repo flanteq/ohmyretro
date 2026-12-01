@@ -165,6 +165,8 @@ export class ExportRepository {
       const includeAuthors = options.includeAuthors && !board.anonymous;
       accepted?.();
       const summary = await readSavedSummary(db, boardId);
+      const includeAiSummary =
+        options.includeAiSummary !== false && summary.state === 'complete';
       // First count IDs only, without touching potentially unbounded legacy text.
       const counts = (
         await db.query<Record<string, string>>(
@@ -208,27 +210,26 @@ export class ExportRepository {
             boardId,
             includeAuthors,
             board.created_at.toISOString(),
-            summary.state === 'complete',
+            includeAiSummary,
           ],
         )
       ).rows[0];
       if (BigInt(budget.bytes) > BigInt(EXPORT_LIMITS.sourceBytes))
         throw new Error('EXPORT_TOO_LARGE');
-      const saved =
-        summary.state === 'complete'
-          ? (
-              await db.query<{
-                text: string;
-                generatedAt: string;
-                result_schema_version: string;
-                edited: boolean;
-                editedAt: string | null;
-              }>(
-                `SELECT COALESCE(edited_text,text) AS text,COALESCE(edited_result_schema_version,result_schema_version) AS result_schema_version,edited_text IS NOT NULL AS edited,to_char(edited_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS "editedAt",to_char(generated_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS "generatedAt" FROM board_ai_summaries WHERE board_id=$1`,
-                [boardId],
-              )
-            ).rows[0]
-          : undefined;
+      const saved = includeAiSummary
+        ? (
+            await db.query<{
+              text: string;
+              generatedAt: string;
+              result_schema_version: string;
+              edited: boolean;
+              editedAt: string | null;
+            }>(
+              `SELECT COALESCE(edited_text,text) AS text,COALESCE(edited_result_schema_version,result_schema_version) AS result_schema_version,edited_text IS NOT NULL AS edited,to_char(edited_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS "editedAt",to_char(generated_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS "generatedAt" FROM board_ai_summaries WHERE board_id=$1`,
+              [boardId],
+            )
+          ).rows[0]
+        : undefined;
       const participants = (
         await db.query<{ name: string; legacy: boolean }>(
           `SELECT u.name,m.basis IN ('join','legacy_assignment') AS legacy

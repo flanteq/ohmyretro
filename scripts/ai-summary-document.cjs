@@ -19,7 +19,7 @@ exports.normalizeSummaryResult = normalizeSummaryResult;
 const markdown_it_1 = __importDefault(require('markdown-it'));
 const AI_LIMITS = { maxResultChars: 131072, maxResponseBytes: 1048576 };
 const utf8Bytes = (text) => new TextEncoder().encode(text).length;
-exports.SUMMARY_MARKDOWN_PROMPT_VERSION = 'summary-markdown-v5';
+exports.SUMMARY_MARKDOWN_PROMPT_VERSION = 'summary-markdown-v6';
 exports.SUMMARY_MARKDOWN_SCHEMA_VERSION = 'limited-markdown-v1';
 exports.SUMMARY_PLAIN_SCHEMA_VERSION = 'text-sections-v1';
 exports.SUMMARY_DOCUMENT_LIMITS = Object.freeze({
@@ -342,6 +342,7 @@ function normalizeSummaryResult(text, promptVersion) {
     text,
     resultSchemaVersion:
       promptVersion === exports.SUMMARY_MARKDOWN_PROMPT_VERSION ||
+      promptVersion === 'summary-markdown-v5' ||
       promptVersion === 'summary-markdown-v4' ||
       promptVersion === 'summary-markdown-v3'
         ? exports.SUMMARY_MARKDOWN_SCHEMA_VERSION

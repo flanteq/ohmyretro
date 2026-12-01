@@ -82,6 +82,9 @@ the application reads its connection only from the file.
 ```sh
 pnpm exec playwright install chromium
 node scripts/ci/app-config-fixture.cjs .work/ci-config/config.yml
+export PUBLIC_COMPONENT_HOST_DIR="$PWD/.work/component-hosts"
+node frontend/tests/browser/component-hosts/build-hosts.mjs
+export R7_GROUP_AUTHOR_FIXTURE=1 R7_AF_COMPONENT_HOST=1
 pnpm run test:browser
 ```
 
@@ -120,10 +123,10 @@ In a normal build, they are explicitly `false`. They cannot be enabled through
 ENV, `config.yml`, API, profile, interface or localStorage. They are source-code
 settings for a separate debugging build, rather than installation parameters.
 
-| Flag | What `true` permits | Boundaries |
-| --- | --- | --- |
-| `DEV_ALLOW_PAST_ACTION_ITEM_DUE_DATES` | Set or change an action item's due date to a past date to test overdue status | Only the lower date boundary changes. Date format, permissions, phase and record version are checked as usual |
-| `DEV_BYPASS_SYSTEM_AI_DAILY_QUOTA` | Removes the daily product limit when queuing a new job through the system provider | The decision is saved in the job; permissions, confirmation, one active job, resource and provider limits remain. The worker does not override job policy using its own build's flag |
+| Flag                                   | What `true` permits                                                                | Boundaries                                                                                                                                                                           |
+| -------------------------------------- | ---------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `DEV_ALLOW_PAST_ACTION_ITEM_DUE_DATES` | Set or change an action item's due date to a past date to test overdue status      | Only the lower date boundary changes. Date format, permissions, phase and record version are checked as usual                                                                        |
+| `DEV_BYPASS_SYSTEM_AI_DAILY_QUOTA`     | Removes the daily product limit when queuing a new job through the system provider | The decision is saved in the job; permissions, confirmation, one active job, resource and provider limits remain. The worker does not override job policy using its own build's flag |
 
 Date policy is shared by server and client: after changing the relevant flag,
 rebuild both parts. By default, a new or modified action item due date cannot be
@@ -165,10 +168,10 @@ The [release workflow](../.github/workflows/release-image.yml) defines a
 reproducible PostgreSQL 16 environment, all server PostgreSQL test flags and
 separate test database names. It runs application and test type checks, lint
 without changes, all server and client unit/integration tests, the full migration
-runner and selected browser regressions: authentication, synchronization
-recovery, card editing, series, calendar and presentation. Other browser suites
-are available through `pnpm run test:browser`; some require special isolated
-component/identity fixtures and are not included in the release gate.
+runner and the complete public browser suite. It also builds the isolated
+component test hosts and enables their checks. These hosts reuse actual Vue
+components and are separate from the production client. Browser runs use one
+worker and no retries; the release gate rejects failures, skips and flaky tests.
 
 `node scripts/ci/check-test-results.cjs <report.json>` rejects empty runs,
 failures and skipped tests in server and client JSON test reports.

@@ -4070,6 +4070,52 @@ export class BoardsGateway {
     );
   }
 
+  @SubscribeMessage('timer:auto-transition:set')
+  @BoardMessage('timer:auto-transition:set')
+  async handleTimerAutoTransitionSet(
+    @MessageBody() data: BoardBinding & CommandInput & { enabled: boolean },
+    @ConnectedSocket() client: BoardSocket,
+  ) {
+    return this.mutation(
+      data.boardId,
+      client,
+      async (context) => {
+        await this.permissionService.assertCan(
+          client.data.user!,
+          data.boardId,
+          'board:manage',
+          undefined,
+          context,
+        );
+        if (context.board.phase === 'closed')
+          throw new Error('ACTION_NOT_ALLOWED_IN_PHASE');
+        context.changed = context.board.timer_auto_transition !== data.enabled;
+        if (!context.changed) return { ok: true };
+        // Once due, the scheduler must finish under the previous setting.
+        const { rows: overdue } = await context.client.query<{ due: boolean }>(
+          `SELECT EXISTS (
+             SELECT 1 FROM board_timer WHERE board_id=$1 AND is_running
+               AND started_at IS NOT NULL
+               AND started_at + duration_minutes * INTERVAL '1 minute' <= clock_timestamp()
+           ) AS due`,
+          [data.boardId],
+        );
+        if (overdue[0].due) throw new Error('TIMER_ALREADY_EXPIRED');
+        const { rows } = await context.client.query<BoardRow>(
+          'UPDATE boards SET timer_auto_transition=$2 WHERE id=$1 RETURNING *',
+          [data.boardId, data.enabled],
+        );
+        context.emit(
+          'state:board:timer-settings',
+          pick(rows[0], ['id', 'timer_auto_transition']),
+        );
+        return { ok: true };
+      },
+      data,
+      'timer:auto-transition:set',
+    );
+  }
+
   @SubscribeMessage('timer:start')
   @BoardMessage('timer:start')
   async startTimer(
@@ -4757,8 +4803,13 @@ export class BoardsGateway {
           for (const board of await this.boardsRepo.advanceExpiredTimers(
             id,
             () => this.capacity.occupied(id),
-          ))
-            this.coordinator.phase(board);
+          )) {
+            if (board.timer_auto_transition) this.coordinator.phase(board);
+            else {
+              this.coordinator.remember(id, String(board.commit_revision));
+              this.coordinator.emit(id, 'state:timer', board.timers ?? null);
+            }
+          }
           if (!this.capacity.occupied(id)) await this.stopEmptyBoard(id);
         });
       } catch (error) {

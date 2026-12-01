@@ -319,7 +319,7 @@ export class AiSummaryWorker {
         VALUES($1,$2,$3,$4,$5,$10,$6,$7,$8,$9) ON CONFLICT(board_id) DO UPDATE SET generation_id=EXCLUDED.generation_id,source_digest=EXCLUDED.source_digest,
         digest_version=EXCLUDED.digest_version,prompt_version=EXCLUDED.prompt_version,result_schema_version=EXCLUDED.result_schema_version,text=EXCLUDED.text,
         generated_at=EXCLUDED.generated_at,provider=EXCLUDED.provider,model=EXCLUDED.model,
-        edited_text=NULL,edited_result_schema_version=NULL,edited_at=NULL,edited_by=NULL,content_revision=1`,
+        edited_text=NULL,edited_result_schema_version=NULL,edited_at=NULL,edited_by=NULL,confirmed_source_digest=NULL,content_revision=1`,
         [
           board.id,
           job.id,

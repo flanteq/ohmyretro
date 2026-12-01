@@ -20,6 +20,30 @@ export const AI_PROTOCOL = 'ai-summary-v1';
 export const AI_DELETE_OPERATION = 'ai:delete_result';
 export const AI_EDIT_OPERATION = 'ai:edit_result';
 export const AI_REVERT_OPERATION = 'ai:revert_result';
+export const AI_CONFIRM_FRESHNESS_OPERATION = 'ai:confirm_result_freshness';
+export const validAiFreshnessContext = (value) =>
+  value?.freshnessConfirmationVersion === 1 &&
+  typeof value.currentSourceDigest === 'string' &&
+  /^[0-9a-f]{64}$/.test(value.currentSourceDigest);
+export function aiFreshnessTarget(value) {
+  const result = value?.savedResult || value;
+  if (
+    !validAiFreshnessContext(value) ||
+    !aiGenerationId(result?.generationId) ||
+    !aiRevision(result?.contentRevision) ||
+    result.contentRevision === '0' ||
+    !validLifecycle(value) ||
+    !aiRevision(boardGeneration(value))
+  )
+    return null;
+  return Object.freeze({
+    generationId: result.generationId,
+    contentRevision: result.contentRevision,
+    lifecycleGeneration: boardGeneration(value),
+    freshnessConfirmationVersion: 1,
+    currentSourceDigest: value.currentSourceDigest,
+  });
+}
 export const AI_SOURCE_FORMATS = [
   'plain_text',
   'limited_markdown_v1',
@@ -172,7 +196,7 @@ export function validAiSnapshot(value, boardId) {
 }
 export function aiPublicSnapshot(value) {
   if (!value) return null;
-  const { lastJobOutcome, quota, ...publicValue } = value;
+  const { lastJobOutcome, quota, currentSourceDigest, ...publicValue } = value;
   if (publicValue.savedResult) {
     const { provider, model, ...saved } = publicValue.savedResult;
     publicValue.savedResult = saved;
@@ -184,6 +208,7 @@ export function aiPublicSnapshot(value) {
     canDeleteResult: false,
     canEditResult: false,
     canRevertResult: false,
+    canConfirmFreshness: false,
   };
   return publicValue;
 }
@@ -331,6 +356,7 @@ export function createAiSummaryResource({
     source: null,
     sourceLoading: false,
     editorRecovery: null,
+    acceptedResultBinding: null,
   });
   const path = `/api/boards/${boardId}/ai-summary`;
   const deletedGenerations = new Set();
@@ -405,6 +431,7 @@ export function createAiSummaryResource({
     state.sourceLoading = false;
     state.source = null;
     state.editorRecovery = null;
+    state.acceptedResultBinding = null;
     ++authority;
     ++sendSequence;
     ++recoverySequence;
@@ -1001,7 +1028,7 @@ export function createAiSummaryResource({
             },
           )
         : await mutate(
-            `${path}/result/${intent.operation === AI_EDIT_OPERATION ? 'edit' : 'revert'}`,
+            `${path}/result/${intent.operation === AI_EDIT_OPERATION ? 'edit' : intent.operation === AI_CONFIRM_FRESHNESS_OPERATION ? 'confirm-freshness' : 'revert'}`,
             {
               actorId: actor.actorId,
               boardId,
@@ -1024,6 +1051,13 @@ export function createAiSummaryResource({
         if (!validAiEditReply(value, boardId, intent))
           throw new Error('PROTOCOL_MISMATCH');
         assertLifecycle(lifecycle.generation, value);
+        state.acceptedResultBinding = aiFreshnessTarget({
+          freshnessConfirmationVersion: 1,
+          currentSourceDigest: intent.payload.expectedSourceDigest,
+          lifecycleGeneration: value.lifecycleGeneration,
+          generationId: value.receipt.generationId,
+          contentRevision: value.receipt.contentRevision,
+        });
         state.editorRecovery = null;
         state.source = null;
         await read();
@@ -1048,6 +1082,10 @@ export function createAiSummaryResource({
     return false;
   }
   function editResult(source) {
+    if (!validAiFreshnessContext(source)) {
+      state.error = 'AI_FRESHNESS_UNAVAILABLE';
+      return false;
+    }
     if (
       !state.fresh ||
       !state.data?.capabilities.canEditResult ||
@@ -1066,10 +1104,66 @@ export function createAiSummaryResource({
           expectedContentRevision: source.contentRevision,
           sourceText: source.sourceText,
           sourceFormat: source.sourceFormat,
+          expectedSourceDigest: source.currentSourceDigest,
         },
         source.lifecycleGeneration,
       ),
     );
+  }
+  function confirmFreshness(target) {
+    if (!aiFreshnessTarget(target)) {
+      state.error = 'AI_FRESHNESS_UNAVAILABLE';
+      return false;
+    }
+    if (
+      !state.fresh ||
+      !state.data?.capabilities.canConfirmFreshness ||
+      state.data.activeJob ||
+      state.editorRecovery
+    )
+      return false;
+    return sendEditor(
+      createBoardIntent(
+        actor.actorId,
+        boardId,
+        AI_CONFIRM_FRESHNESS_OPERATION,
+        {
+          generationId: target.generationId,
+          expectedContentRevision: target.contentRevision,
+          expectedSourceDigest: target.currentSourceDigest,
+          confirmed: true,
+        },
+        target.lifecycleGeneration,
+      ),
+    );
+  }
+  async function refreshFreshnessBinding(target) {
+    if (
+      !current() ||
+      role() !== 'owner' ||
+      state.busy ||
+      state.editorRecovery ||
+      state.recovery
+    )
+      return null;
+    await read();
+    if (!current() || !state.fresh) return null;
+    const next = aiFreshnessTarget(state.data);
+    if (!next) {
+      state.error = 'AI_FRESHNESS_UNAVAILABLE';
+      return null;
+    }
+    if (
+      !target ||
+      generationKey(target.generationId) !== generationKey(next.generationId) ||
+      target.contentRevision !== next.contentRevision ||
+      !sameLifecycle(target.lifecycleGeneration, next.lifecycleGeneration)
+    ) {
+      state.error = 'AI_RESULT_CHANGED';
+      return null;
+    }
+    state.error = '';
+    return next;
   }
   function revertResult(source) {
     if (
@@ -1136,6 +1230,7 @@ export function createAiSummaryResource({
     state.source = null;
     state.editorRecovery = null;
     disposed = true;
+    state.acceptedResultBinding = null;
     stopSession();
     ++sequence;
     clearPreview();
@@ -1172,6 +1267,8 @@ export function createAiSummaryResource({
     deleteResult,
     readSource,
     editResult,
+    confirmFreshness,
+    refreshFreshnessBinding,
     revertResult,
     recoverEditor,
     retryEditor,

@@ -1,13 +1,15 @@
 <script setup>
-import { ref, computed, onBeforeUnmount } from 'vue';
+import { ref, computed, onBeforeUnmount, useId } from 'vue';
 import { useRouter } from 'vue-router';
 import Modal from './Modal.vue';
 import BoardCapacity from './BoardCapacity.vue';
 import { rememberCreatedBoard } from '../lib/board-creation';
+import { useModalDiscard } from '../lib/modal-discard';
 import Icon from './Icon.vue';
 import SelectMenu from './SelectMenu.vue';
 import VisibilityOptions from './VisibilityOptions.vue';
 import AnonymityOption from './AnonymityOption.vue';
+import HintTooltip from './HintTooltip.vue';
 import { createBoardApiScope } from '../lib/api';
 import { boardCommandApplied, boardCommandError } from '../lib/board-command';
 import {
@@ -29,6 +31,8 @@ import {
 defineProps({ capacity: { type: Object, required: true } });
 const emit = defineEmits(['close', 'refresh-capacity']);
 const router = useRouter();
+const passwordId = useId(),
+  passwordHintId = useId();
 const actorId = session.user.id;
 const actorSession = captureSession();
 const mutate = createBoardApiScope(actorId, () =>
@@ -51,6 +55,31 @@ function selectTemplate() {
   }));
 }
 selectTemplate();
+const formSnapshot = () =>
+  JSON.stringify({
+    template: template.value,
+    name: name.value,
+    password: password.value,
+    blindMode: blindMode.value,
+    anonymous: anonymous.value,
+    columns: columns.value,
+  });
+const initialForm = formSnapshot();
+const discard = useModalDiscard({
+  isCurrent: () => isSessionCurrent(actorSession),
+  isDirty: () => formSnapshot() !== initialForm,
+});
+const closeDisabled = computed(() => busy.value || discard.pending.value);
+async function close() {
+  if (
+    closeDisabled.value ||
+    !(await discard.allowClose()) ||
+    busy.value ||
+    !discard.isCurrent()
+  )
+    return;
+  emit('close');
+}
 async function create() {
   if (busy.value) return;
   const selected = columns.value
@@ -121,7 +150,10 @@ async function create() {
 }
 </script>
 <template>
-  <Modal :title="t('app.newBoard')" @close="emit('close')"
+  <Modal
+    :title="t('app.newBoard')"
+    :close-disabled="closeDisabled"
+    @close="close"
     ><form class="form-stack" @submit.prevent="create">
       <BoardCapacity
         :state="capacity"
@@ -187,22 +219,34 @@ async function create() {
       </fieldset>
       <VisibilityOptions v-model="blindMode" :disabled="busy" />
       <AnonymityOption v-model="anonymous" :disabled="busy" />
-      <label
-        >{{ t('app.access')
-        }}<input
+      <div class="form-field">
+        <div class="form-label-with-hint">
+          <label :for="passwordId">{{ t('app.access') }}</label>
+          <HintTooltip
+            :id="passwordHintId"
+            :label="t('app.access')"
+            :text="t('app.boardHint')"
+            :disabled="busy"
+          />
+        </div>
+        <input
+          :id="passwordId"
           v-model="password"
           type="password"
           :placeholder="t('app.optionalPassword')"
           autocomplete="new-password"
-      /></label>
-      <p class="hint">
-        {{ t('app.boardHint') }}
-        <span v-if="session.user.type === 'guest'">{{
-          t('app.expiration')
-        }}</span>
+        />
+      </div>
+      <p v-if="session.user.type === 'guest'" class="hint">
+        {{ t('app.expiration') }}
       </p>
       <div class="modal-actions">
-        <button type="button" class="button secondary" @click="emit('close')">
+        <button
+          type="button"
+          class="button secondary"
+          :disabled="closeDisabled"
+          @click="close"
+        >
           {{ t('app.cancel') }}</button
         ><button class="button primary" :disabled="busy">
           <Icon name="plus" />{{

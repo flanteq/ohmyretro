@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test';
+import { installComponentHost } from './component-host-fixture';
 
 // Author-only component fixture: real card/menu/drag/policy; no server writes.
 // Backend union, authorization and delivery are checked independently by QA.
@@ -49,6 +50,7 @@ test.beforeEach(async ({ page }) => {
   const currentErrors = [];
   errors.set(page, currentErrors);
   page.on('pageerror', (error) => currentErrors.push(error.message));
+  await installComponentHost(page, 'group');
   await page.goto('/board/r7g');
   await expect(card(page, 'source')).toBeVisible();
 });
@@ -129,7 +131,7 @@ for (const width of [1440, 390])
               name: 'Редактировать карточку',
               exact: true,
             }),
-          ).toBeVisible();
+          ).toHaveCount(0);
           await expect(
             page.getByRole('menuitem', {
               name: 'Сгруппировать с…',
@@ -148,42 +150,63 @@ for (const width of [1440, 390])
     });
   }
 
-test('G2 leaders retain move/group/detach across all phases without changing canonical wire', async ({
+test('G2 leaders retain canonical placement in active phases; closed locks content until owner reopen', async ({
   page,
 }) => {
   await expand(page);
-  for (const phase of [
-    'created',
-    'brainstorm',
-    'voting',
-    'discussion',
-    'closed',
-  ]) {
-    await configure(page, 'owner', phase);
-    for (const [id, column, target] of [
-      ['source', 'two', null],
-      ['source', 'two', 'target'],
-      ['child', 'two', null],
-      ['child', 'one', null],
-    ]) {
-      await beginDrag(page, id);
-      await point(page, column, target);
-      expect(
-        await page.evaluate(() => window.r7g.board.drag.state.target),
-      ).not.toBeNull();
-      await point(page, column, target, 'drop');
-      expect((await commands(page)).at(-1)).toEqual({
-        event: target ? 'card:group' : 'card:move',
-        payload: {
-          cardId: id,
-          fromColumn: 'one',
-          toColumn: column,
-          ...(target ? { toCard: target } : {}),
-        },
-      });
+  for (const phase of ['created', 'brainstorm', 'voting', 'discussion']) {
+    for (const role of ['owner', 'moderator']) {
+      await configure(page, role, phase);
+      for (const [id, column, target] of [
+        ['source', 'two', null],
+        ['source', 'two', 'target'],
+        ['child', 'two', null],
+        ['child', 'one', null],
+      ]) {
+        await beginDrag(page, id);
+        await point(page, column, target);
+        expect(
+          await page.evaluate(() => window.r7g.board.drag.state.target),
+        ).not.toBeNull();
+        await point(page, column, target, 'drop');
+        expect((await commands(page)).at(-1)).toEqual({
+          event: target ? 'card:group' : 'card:move',
+          payload: {
+            cardId: id,
+            fromColumn: 'one',
+            toColumn: column,
+            ...(target ? { toCard: target } : {}),
+          },
+        });
+      }
     }
   }
-  expect(await commands(page)).toHaveLength(20);
+  expect(await commands(page)).toHaveLength(32);
+  for (const role of ['owner', 'moderator', 'participant', 'readonly']) {
+    await configure(page, role, 'closed');
+    for (const id of ['source', 'child']) {
+      await expect(card(page, id)).toHaveAttribute('draggable', 'false');
+      await beginDrag(page, id);
+      await point(page, 'two', 'target', 'drop');
+      expect(
+        await page.evaluate(() => window.r7g.board.drag.state.cardId),
+      ).toBeNull();
+    }
+    expect(await commands(page)).toHaveLength(32);
+  }
+  await configure(page, 'owner', 'brainstorm');
+  await beginDrag(page, 'source');
+  await point(page, 'two', 'target', 'drop');
+  expect((await commands(page)).at(-1)).toEqual({
+    event: 'card:group',
+    payload: {
+      cardId: 'source',
+      fromColumn: 'one',
+      toColumn: 'two',
+      toCard: 'target',
+    },
+  });
+  expect(await commands(page)).toHaveLength(33);
 });
 
 test('G2 uses actual source author, mixed-family source ownership and fresh role/phase/locks at drop', async ({
@@ -249,6 +272,9 @@ test('brainstorm retains ordinary move and English menu; locks block new drag wi
   await configure(page, 'participant', 'brainstorm');
   await page.evaluate(() => (window.r7g.locale.value = 'en'));
   await menuTrigger(page, 'source').click();
+  await expect(
+    page.getByRole('menuitem', { name: 'Edit card', exact: true }),
+  ).toBeVisible();
   await expect(
     page.getByRole('menuitem', { name: 'Move to…', exact: true }),
   ).toBeVisible();

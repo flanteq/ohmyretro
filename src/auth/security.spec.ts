@@ -7,7 +7,7 @@ import type { IncomingMessage } from 'node:http';
 describe('R4 Origin, proxy and bounded request budgets', () => {
   it('uses the resolved capacity snapshot instead of ambient ENV', () => {
     expect(testSettings().limits).toMatchObject({
-      maxConcurrentBoards: 30,
+      maxConcurrentBoards: 20,
       maxUsersPerBoard: 50,
     });
     expect(

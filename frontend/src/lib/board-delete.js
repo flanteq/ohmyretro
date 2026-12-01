@@ -34,6 +34,7 @@ export function createBoardDeletion({
             t(guest ? 'app.confirmDelete' : 'app.trash.deleteTitle'),
             {
               message,
+              cancelLabel: t('app.doNotDelete'),
               confirmLabel: t(guest ? 'app.delete' : 'app.trash.move'),
               danger: true,
             },

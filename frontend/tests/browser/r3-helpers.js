@@ -37,9 +37,11 @@ export async function startBoard(page, id) {
 }
 export const cardByText = (page, text) =>
   page.locator('.retro-card').filter({
-    has: page
-      .locator('.card-text')
-      .filter({ hasText: new RegExp(`^${text}$`) }),
+    has: page.locator('.card-text').filter({
+      hasText: new RegExp(
+        `^${text.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`,
+      ),
+    }),
   });
 export async function addCard(page, text) {
   const column = page.locator('.retro-column').first();

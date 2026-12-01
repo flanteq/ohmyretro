@@ -1,12 +1,15 @@
 <script setup>
-import { ref, computed, onMounted, onBeforeUnmount } from 'vue';
+import { ref, computed, onMounted, onBeforeUnmount, useId } from 'vue';
 import { useRouter, onBeforeRouteLeave } from 'vue-router';
 import Modal from './Modal.vue';
 import Icon from './Icon.vue';
 import SelectMenu from './SelectMenu.vue';
 import VisibilityOptions from './VisibilityOptions.vue';
 import AnonymityOption from './AnonymityOption.vue';
-import { createBoardApiScope } from '../lib/api';
+import BoardCapacity from './BoardCapacity.vue';
+import HintTooltip from './HintTooltip.vue';
+import { createBoardCapacity } from '../lib/board-capacity';
+import { api, createBoardApiScope } from '../lib/api';
 import { createSeriesResource } from '../lib/retro-series';
 import { captureSession, isSessionCurrent, report } from '../lib/session';
 import { boardCommandApplied, boardCommandError } from '../lib/board-command';
@@ -15,14 +18,33 @@ import { validateText, validateBoardPassword } from '../lib/input-validation';
 import { t } from '../lib/i18n';
 import { COLUMN_COLORS } from '../../../src/columns/column-colors';
 import { capturedLifecycle } from '../lib/board-lifecycle';
-const props = defineProps({ boardId: { type: String, required: true } });
-const emit = defineEmits(['close', 'changed', 'denied']);
+import { useModalDiscard } from '../lib/modal-discard';
+const props = defineProps({
+  boardId: { type: String, required: true },
+  capacity: Object,
+});
+const emit = defineEmits(['close', 'changed', 'denied', 'refresh-capacity']);
 const router = useRouter(),
   actor = captureSession();
 let disposed = false,
   navigating = false,
   seeded = false;
 const current = () => !disposed && isSessionCurrent(actor);
+const passwordId = useId(),
+  passwordHintId = useId();
+const localCapacity = props.capacity
+  ? null
+  : createBoardCapacity({ request: api, isCurrent: current });
+const capacityState = computed(() => props.capacity || localCapacity.state);
+async function refreshCapacity() {
+  if (props.capacity) return emit('refresh-capacity');
+  if (localCapacity.state.loading) return;
+  try {
+    await localCapacity.read('/api/boards/my?view=all&page=1');
+  } catch {
+    /* Advisory availability must not block creation. */
+  }
+}
 const context = createSeriesResource({
   isCurrent: current,
   onDenied: () => emit('denied'),
@@ -41,6 +63,23 @@ const busy = ref(false),
   stale = ref(false),
   submitted = ref(null);
 const data = computed(() => context.state.data);
+const formSnapshot = () =>
+  JSON.stringify({
+    name: name.value,
+    seriesName: seriesName.value,
+    columns: columns.value,
+    password: password.value,
+    blindMode: blindMode.value,
+    anonymous: anonymous.value,
+  });
+let initialForm;
+const discard = useModalDiscard({
+  isCurrent: current,
+  isDirty: () => initialForm !== undefined && formSnapshot() !== initialForm,
+});
+const closeDisabled = computed(
+  () => busy.value || unknown.value || discard.pending.value,
+);
 const locked = computed(() => busy.value || unknown.value || expired.value);
 const canSubmit = computed(
   () =>
@@ -61,10 +100,19 @@ async function refresh() {
     columns.value = result.seed.columns.map((column) => ({ ...column }));
     anonymous.value = result.seed.anonymous === true;
     seeded = true;
+    initialForm = formSnapshot();
   }
 }
-function close() {
-  if (!busy.value && !unknown.value) emit('close');
+async function close() {
+  if (
+    closeDisabled.value ||
+    !(await discard.allowClose()) ||
+    busy.value ||
+    unknown.value ||
+    !discard.isCurrent()
+  )
+    return;
+  emit('close');
 }
 async function create() {
   if (busy.value || expired.value || (!unknown.value && !canSubmit.value))
@@ -153,7 +201,10 @@ async function create() {
     busy.value = false;
   }
 }
-onMounted(refresh);
+onMounted(() => {
+  refresh();
+  if (localCapacity) refreshCapacity();
+});
 onBeforeRouteLeave(() => navigating || (!busy.value && !unknown.value));
 function beforeUnload(event) {
   if (busy.value || unknown.value) {
@@ -167,6 +218,7 @@ onBeforeUnmount(() => {
   password.value = '';
   submitted.value = null;
   context.dispose();
+  localCapacity?.dispose();
   mutate.dispose();
   window.removeEventListener('beforeunload', beforeUnload);
 });
@@ -176,8 +228,15 @@ onBeforeUnmount(() => {
   <Modal
     :title="t('app.series.continue')"
     class="continue-retro-dialog"
+    :close-disabled="closeDisabled"
     @close="close"
   >
+    <BoardCapacity
+      :state="capacityState"
+      compact
+      class="continuation-capacity"
+      @refresh="refreshCapacity"
+    />
     <p v-if="context.state.loading" role="status">{{ t('app.loading') }}</p>
     <template v-else-if="context.state.error">
       <p role="status">{{ t('app.unavailable') }}</p>
@@ -274,14 +333,24 @@ onBeforeUnmount(() => {
           </fieldset>
           <VisibilityOptions v-model="blindMode" :disabled="locked" />
           <AnonymityOption v-model="anonymous" :disabled="locked" />
-          <label
-            >{{ t('app.access')
-            }}<input
+          <div class="form-field">
+            <div class="form-label-with-hint">
+              <label :for="passwordId">{{ t('app.access') }}</label>
+              <HintTooltip
+                :id="passwordHintId"
+                :label="t('app.access')"
+                :text="t('app.boardHint')"
+                :disabled="locked"
+              />
+            </div>
+            <input
+              :id="passwordId"
               v-model="password"
               type="password"
               :placeholder="t('app.optionalPassword')"
               autocomplete="new-password"
-          /></label>
+            />
+          </div>
         </fieldset>
         <p v-if="unknown || expired" class="action-item-notice" role="status">
           {{ t(expired ? 'app.series.expired' : 'app.series.unknown') }}
@@ -293,7 +362,7 @@ onBeforeUnmount(() => {
           <button
             type="button"
             class="button secondary"
-            :disabled="busy || unknown"
+            :disabled="closeDisabled"
             @click="close"
           >
             {{ t('app.cancel') }}

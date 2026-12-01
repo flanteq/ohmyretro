@@ -1,3 +1,4 @@
+import { nonemptyAiBoard } from '../../test/ai-generation-fixture';
 import { randomUUID } from 'node:crypto';
 import { captureContext } from './context';
 import { Test } from '@nestjs/testing';
@@ -94,7 +95,7 @@ r3Describe('R16b2 native HTTP contracts and existing permission seams', () => {
       );
       owner = await f.user('google');
       moderator = await f.user('google');
-      board = await f.board(owner, 'closed');
+      board = await nonemptyAiBoard(f, owner, 'closed');
       await f.boards.roleSet(board.id, moderator.sub, 'moderator', 'public');
     });
     afterEach(() => jest.restoreAllMocks());
@@ -408,7 +409,7 @@ r3Describe('R16b2 native HTTP contracts and existing permission seams', () => {
         kind: 'permanent',
         code: 'AI_GENERATION_FAILED',
       });
-      const second = await f.board(owner, 'closed');
+      const second = await nonemptyAiBoard(f, owner, 'closed');
       const quota = await send(
         `${base}${prefix}/api/boards/${second.id}/ai-summary/preview`,
         commandIntent(),

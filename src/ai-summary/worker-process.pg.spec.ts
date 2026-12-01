@@ -1,3 +1,4 @@
+import { nonemptyAiBoard } from '../../test/ai-generation-fixture';
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { createInterface } from 'node:readline';
 import { r3Describe, r3Fixture, commandIntent } from '../../test/r3-fixture';
@@ -69,7 +70,7 @@ r3Describe(
     });
     async function queued(personal = false) {
       const owner = await f.user('google'),
-        board = await f.board(owner, 'closed');
+        board = await nonemptyAiBoard(f, owner, 'closed');
       if (personal)
         await service.profilePut(owner, {
           expectedRevision: '0',

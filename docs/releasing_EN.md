@@ -7,14 +7,14 @@ The [release-image.yml](../.github/workflows/release-image.yml) workflow publish
 for example `v1.0.0`. A normal push to the main branch triggers neither an image
 build nor publication. The first supported platform is `linux/amd64`.
 
-The first publication is planned after the roadmap review. Preparing the workflow
-does not itself constitute a release; do not create a release tag in advance.
+Create the release tag after committing the version, changelog and verified
+sources. Preparing the workflow alone does not publish an image.
 
 ## What is checked
 
 Before the image is built, checks run for types, lint without automatic changes,
 server tests with all PostgreSQL suites, client tests, migration failure and
-recovery checks, and core browser regressions. Reports and failure traces are
+recovery checks, and the full public browser suite. Reports and failure traces are
 retained as artifacts for 14 days. The browser gate's coverage is described in
 the [development guide](development_EN.md). Load testing and external OAuth/LDAP
 providers are tested separately.

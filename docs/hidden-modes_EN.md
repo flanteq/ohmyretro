@@ -43,7 +43,7 @@ are hidden during preparation and idea collection; votes are hidden during
 those phases and voting. Automatic reveals at phase transitions remain in
 effect.
 
-A **Blind** badge next to the phase indicates active hiding. During idea
+A **Blind mode** badge next to the phase indicates active hiding. During idea
 collection it refers to cards, during voting to votes, and during preparation
 it shows the saved hidden modes. An explanation is available on hover and
 keyboard focus.

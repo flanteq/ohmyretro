@@ -14,6 +14,10 @@ Moderators, participants, and observers with current board access can read a
 saved summary. A personal API key does not grant permission to generate a
 summary for someone else's board. Guest boards do not support AI summaries.
 
+A new generation requires at least one card. Empty boards cannot be submitted
+for analysis: no job is created, no quota is consumed, and the board is not
+locked. Existing summaries remain available for viewing and manual actions.
+
 The summary and its section headings use the predominant language of the card
 texts. The interface or installation language does not determine this choice.
 If the cards have no identifiable natural language, column names provide the
@@ -32,6 +36,27 @@ In a subjective comparison of 12 summaries of one Russian-language retrospective
 (2026-11-26), **GPT-6 Sol** and **GPT-6 Luna** produced the best results.
 For **Cloudflare Workers AI, we recommend Gemma 4 26B — 8.5/10**.
 This evaluates specific responses, not a universal model ranking.
+
+The following 10 models were tested through the live Cloudflare Workers AI API
+in this comparison. The notes below generalize observations from those responses,
+not guaranteed model characteristics; results may differ with other data or
+repeated generations.
+
+| Model                       | Strengths and weaknesses                                                                                                                                                            |
+| --------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Gemma 4 26B**             | Clearly structures achievements and difficulties while retaining technical details. May omit significant caveats from the meeting.                                                  |
+| **Gemma SEA-LION v4 27B**   | Handles Russian text and significant caveats well. Conclusions may be too general, with few concrete suggestions.                                                                   |
+| **GPT-OSS 120B**            | Produces detailed summaries with useful observations and discussion questions. May distort technical statements and omit important limitations; length does not guarantee accuracy. |
+| **GLM 4.7 Flash**           | Provides substantive summaries of technical topics. May misinterpret individual statements and turn observations into inappropriate recommendations.                                |
+| **GPT-OSS 20B**             | Suggests concrete improvements. May confuse quantitative metrics with categories and recommend rechecking already verified results.                                                 |
+| **Mistral Small 3.1 24B**   | Covers problems and positive results in substance. May answer in English instead of the cards’ language.                                                                            |
+| **Llama 3.3 70B**           | Preserves Russian and the general mood of the meeting. May overgeneralize, losing concrete achievements, limitations, and practical suggestions.                                    |
+| **Llama 4 Scout**           | Identifies the main problems. May mix languages and omit significant achievements and limitations.                                                                                  |
+| **Llama 3.1 8B Fast**       | Retains individual points from the source. Tends to retell rather than synthesize, repeat text and headings, and give insufficient attention to positive results.                   |
+| **IBM Granite 4.0 H Micro** | Can identify process problems. Risks presenting identified problems as already resolved; mixed languages and unnatural phrasing are also possible.                                  |
+
+API compatibility does not guarantee summary quality: check facts, significant
+caveats, and the response language before using a summary in a report.
 
 **Anthropic API** has not been tested against the live service; support has
 been verified with mock tests.
@@ -110,6 +135,12 @@ items are not added to the request. Card text itself may contain names and
 other personal information, even on anonymous boards. Check the content and
 selected destination before sending.
 
+Data is sent as JSON with named fields: column order, actual card counts,
+group relationships and engagement counts are specified separately. Group
+counts include the parent and its children, with each participant's vote
+counted once per group. Changing the transfer format alone does not change
+the freshness of saved summaries or start another generation.
+
 ## Waiting, cancellation, and errors
 
 A queued job can be cancelled until sending begins. After that, including while
@@ -158,8 +189,9 @@ automatically after a failure.
 ## Freshness and reports
 
 One latest successful summary is stored. Changes to cards, columns, groups,
-or counts included in the request make it stale. Restoring exactly the original
-content restores freshness. Regeneration can also be requested without data
+or counts included in the request make it stale. Freshness is checked against
+the data at generation or the owner's latest confirmation. Restoring exactly
+that data restores freshness. Regeneration can also be requested without data
 changes, with fresh consent and the usual quota check.
 
 The previous text remains available during a new generation. Only successful
@@ -182,8 +214,10 @@ starts generation nor deletes saved summaries.
 AI suggestions do not create action items automatically and are not commitments
 accepted by the team.
 
-PDF and Markdown include only a saved, current summary, including during a new
-generation. Stale summaries are omitted. Export never starts generation and
+PDF and Markdown include a saved, current summary by default, including during
+a new generation. Clear “Include AI summary” in the export menu to omit it from
+the selected report while keeping it on the board. The checkbox appears only
+when a current summary is available. Stale summaries are omitted. Export never starts generation and
 retains the usual participation and current-access requirements.
 
 State refreshes during active processing, on returning to the page, and on
@@ -198,15 +232,28 @@ to the source view to edit Markdown. Other users can read the saved changes
 under their existing access permissions. To turn a list entry into a heading,
 first convert it to a paragraph.
 
+**Save** also confirms freshness against the board state shown to the owner.
+The owner is responsible for keeping the text consistent with the retrospective.
 Saving does not contact a provider or consume the daily generation quota.
-The edited version replaces the displayed text and, when current, the text in
+The edited version replaces the displayed text and the text in
 PDF and Markdown reports. A badge identifies a manually edited summary only
 in the summary dialog; reports do not include this notice.
-Editing does not make a stale summary current: changes to the board still
-require a new generation before the summary can appear in reports.
+
+A stale summary offers **Confirm freshness** without editing the text or
+generating again. This does not consume quota either. Saving and confirmation
+are owner-only, require no active job, and work in every meeting phase, even
+when AI features are disabled or no provider is configured. Later changes to
+the board data make the summary stale again.
+
+If the board data changes during viewing or editing, saving or confirmation
+is rejected. The draft stays in the editor: refresh the board data, review the
+text, and retry the action. Refreshing alone neither confirms freshness nor
+saves edits.
 
 The original AI response is retained. **Restore original** discards all manual
-changes after confirmation. A successful new generation replaces both the
+changes and the owner's freshness confirmation after confirmation of the action.
+The original is checked against the data at generation again and may be stale.
+A successful new generation replaces both the
 original and the edited version; a failed or cancelled generation keeps them.
 Concurrent changes from another tab require reloading the current summary
 before saving again.

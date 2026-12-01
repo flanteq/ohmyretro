@@ -1,3 +1,4 @@
+import { nonemptyAiBoard } from '../../test/ai-generation-fixture';
 import { createHash, randomUUID } from 'node:crypto';
 import type { PoolClient } from 'pg';
 import {
@@ -34,7 +35,7 @@ r3Describe('R16b4 page metadata and frozen saved-summary exports', () => {
   }, 30000);
   beforeEach(async () => {
     owner = await f.user('google');
-    board = await f.board(owner, 'closed');
+    board = await nonemptyAiBoard(f, owner, 'closed');
     service = new AiSummaryService(
       new AiSummaryRepository(f.pool, new SqlClock()),
       f.sessions,
@@ -158,6 +159,10 @@ r3Describe('R16b4 page metadata and frozen saved-summary exports', () => {
     );
   }
   it('keeps exact legacy canonical bytes: Unicode, escapes, microseconds, tie ordering and distinct family engagement', async () => {
+    await f.pool.query(
+      'DELETE FROM column_cards WHERE column_id=ANY($1::uuid[])',
+      [board.columns],
+    );
     const other = await f.user('google'),
       root = randomUUID(),
       child = randomUUID(),
@@ -230,7 +235,7 @@ r3Describe('R16b4 page metadata and frozen saved-summary exports', () => {
       'UPDATE boards SET commit_revision=9007199254740993 WHERE id=$1',
       [board.id],
     );
-    for (let n = 0; n < 13; n++) await f.board(owner, 'closed');
+    for (let n = 0; n < 13; n++) await nonemptyAiBoard(f, owner, 'closed');
     const db = await f.pool.connect();
     try {
       const spy = jest.spyOn(db, 'query');
@@ -290,6 +295,90 @@ r3Describe('R16b4 page metadata and frozen saved-summary exports', () => {
       ownerNotice: false,
     });
   });
+  it.each(['pdf', 'markdown'] as const)(
+    'includes the effective saved summary by default and omits it only for this %s download when disabled',
+    async (format) => {
+      await seed('ORIGINAL SAVED SUMMARY');
+      await f.pool.query(
+        `UPDATE board_ai_summaries SET edited_text='CURRENT EDITED SUMMARY',
+          edited_result_schema_version='text-sections-v1',edited_at=clock_timestamp(),edited_by=$2
+          WHERE board_id=$1`,
+        [board.id, owner.sub],
+      );
+      const before = (
+        await f.pool.query(
+          'SELECT text,edited_text,content_revision FROM board_ai_summaries WHERE board_id=$1',
+          [board.id],
+        )
+      ).rows;
+      const status = await exports.status(board.id, owner, signal());
+      expect(status.aiSummary).toEqual({
+        savedResultState: 'complete',
+        included: true,
+      });
+      const parsed = exportOptions({ format });
+      const legacy = { ...parsed };
+      delete legacy.includeAiSummary;
+      let baseline: unknown;
+      const selections: (typeof parsed)[] = [
+        parsed,
+        { ...parsed, includeAiSummary: true },
+        { ...parsed, includeAiSummary: false },
+        legacy,
+      ];
+      for (const selected of selections) {
+        const frozen = await exports.capture(
+          board.id,
+          owner,
+          selected,
+          signal(),
+        );
+        if (selected.includeAiSummary === false) {
+          expect(frozen.report).not.toHaveProperty('aiSummary');
+          expect(
+            renderMarkdown(frozen.report, selected).toString(),
+          ).not.toMatch(
+            /ИИ-сводка|CURRENT EDITED SUMMARY|ORIGINAL SAVED SUMMARY/,
+          );
+        } else {
+          expect(frozen.report.aiSummary).toMatchObject({
+            text: 'CURRENT EDITED SUMMARY',
+            edited: true,
+          });
+        }
+        const ordinary: Partial<typeof frozen.report> = { ...frozen.report };
+        delete ordinary.captured;
+        delete ordinary.aiSummary;
+        if (baseline) expect(ordinary).toEqual(baseline);
+        else baseline = ordinary;
+        expect(await exports.status(board.id, owner, signal())).toEqual(status);
+      }
+      expect(
+        (
+          await f.pool.query(
+            'SELECT text,edited_text,content_revision FROM board_ai_summaries WHERE board_id=$1',
+            [board.id],
+          )
+        ).rows,
+      ).toEqual(before);
+      expect(
+        (
+          await f.pool.query(
+            'SELECT 1 FROM ai_summary_jobs WHERE board_id=$1',
+            [board.id],
+          )
+        ).rowCount,
+      ).toBe(0);
+      expect(
+        (
+          await f.pool.query(
+            'SELECT 1 FROM ai_summary_daily_quota WHERE user_id=$1',
+            [owner.sub],
+          )
+        ).rowCount,
+      ).toBe(0);
+    },
+  );
   it('is complete again after exact source reversion, stale after vote/count changes, and exports no stale text', async () => {
     const card = await f.cardsRepo.createCard(
       owner,
@@ -304,9 +393,17 @@ r3Describe('R16b4 page metadata and frozen saved-summary exports', () => {
     expect((await exports.status(board.id, owner, signal())).aiSummary).toEqual(
       { savedResultState: 'stale', included: false },
     );
-    expect(
-      (await exports.capture(board.id, owner, options, signal())).report,
-    ).not.toHaveProperty('aiSummary');
+    for (const includeAiSummary of [true, false])
+      expect(
+        (
+          await exports.capture(
+            board.id,
+            owner,
+            { ...options, includeAiSummary },
+            signal(),
+          )
+        ).report,
+      ).not.toHaveProperty('aiSummary');
     await f.pool.query("UPDATE column_cards SET text='ORIGINAL' WHERE id=$1", [
       card.id,
     ]);
@@ -413,7 +510,12 @@ r3Describe('R16b4 page metadata and frozen saved-summary exports', () => {
       ).rows,
     ).toEqual(before);
   });
-  it('counts a complete summary in the existing report source cap before text fetch', async () => {
+  it('counts only an included complete summary in the report source cap before text fetch', async () => {
+    // This export-only fixture measures one participant name, without cards.
+    await f.pool.query(
+      'DELETE FROM column_cards WHERE column_id=ANY($1::uuid[])',
+      [board.columns],
+    );
     await seed('x'.repeat(131072));
     await f.pool.query(
       "UPDATE users SET name=repeat('r',2000000) WHERE id=$1",
@@ -421,6 +523,23 @@ r3Describe('R16b4 page metadata and frozen saved-summary exports', () => {
     );
     await expect(
       exports.capture(board.id, owner, options, signal()),
+    ).rejects.toThrow('EXPORT_TOO_LARGE');
+    const withoutSummary = { ...options, includeAiSummary: false };
+    expect(
+      (await exports.capture(board.id, owner, withoutSummary, signal())).report,
+    ).not.toHaveProperty('aiSummary');
+    expect((await exports.status(board.id, owner, signal())).aiSummary).toEqual(
+      {
+        savedResultState: 'complete',
+        included: true,
+      },
+    );
+    await f.pool.query(
+      "UPDATE users SET name=repeat('r',2100000) WHERE id=$1",
+      [owner.sub],
+    );
+    await expect(
+      exports.capture(board.id, owner, withoutSummary, signal()),
     ).rejects.toThrow('EXPORT_TOO_LARGE');
   });
   it('capture first: SHARE freezes old complete result; publication then invalidates handoff without sending', async () => {
@@ -547,7 +666,13 @@ r3Describe('R16b4 page metadata and frozen saved-summary exports', () => {
     }
   });
   it('revocation before handoff sends no saved text; anonymous export keeps authors/roster rules', async () => {
-    board = await f.board(owner, 'closed', 'synthetic-password', true);
+    board = await nonemptyAiBoard(
+      f,
+      owner,
+      'closed',
+      'synthetic-password',
+      true,
+    );
     await seed();
     const mod = await f.user('google');
     await f.boards.roleSet(board.id, mod.sub, 'moderator', 'protected');

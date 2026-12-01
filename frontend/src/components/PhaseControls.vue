@@ -107,10 +107,7 @@ function keyboard(event) {
   event.preventDefault();
   items[next]?.focus();
 }
-watch(
-  () => [state.board.phase, ready.value, myRole.value],
-  () => close(),
-);
+watch([() => state.board.phase, ready, myRole], () => close());
 onMounted(() => document.addEventListener('pointerdown', outside, true));
 onBeforeUnmount(() =>
   document.removeEventListener('pointerdown', outside, true),

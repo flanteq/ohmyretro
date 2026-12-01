@@ -1,3 +1,4 @@
+import { initialSchemaSql } from './initial-schema';
 import { unitHandle } from './auth-fixture';
 import { SessionService } from '../src/auth/session.service';
 import { registerPrincipal, testSettings, testRates } from './auth-fixture';
@@ -9,8 +10,6 @@ import type {
 } from '../src/auth/auth.context';
 import type { RetroPhase } from '../src/boards/boards.policy';
 import { randomBytes, randomUUID } from 'node:crypto';
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
 import { Pool, PoolClient } from 'pg';
 import type { BoardRow } from '../src/boards/boards.types';
 import type { BoardTransaction } from '../src/boards/board-transaction';
@@ -31,21 +30,8 @@ import { ActionItemsService } from '../src/action-items/service';
 
 export const r3Enabled = process.env.RUN_R3_PG_TESTS === '1';
 export const r3Describe = r3Enabled ? describe : describe.skip;
-export const migration004 = () =>
-  readFileSync(
-    join(__dirname, '../migrations/004_board_integrity.sql'),
-    'utf8',
-  );
-
 export async function r3Fixture(
-  upgrade = true,
-  unifiedParticipation = true,
-  cancellationClock = true,
-  series = true,
-  visibility = true,
-  utc = true,
   settingsOptions: Parameters<typeof testSettings>[0] = {},
-  trash = true,
 ) {
   let target: URL;
   try {
@@ -98,75 +84,7 @@ export async function r3Fixture(
   const pool = new Pool({ ...config, max: 10 });
   const observer = new Pool({ ...config, max: 4 });
   try {
-    for (const name of [
-      '001_init.sql',
-      '002_board_phase.sql',
-      '003_reset_inactive_timers.sql',
-    ])
-      await pool.query(
-        readFileSync(join(__dirname, '../migrations', name), 'utf8'),
-      );
-    if (upgrade) {
-      const db = await pool.connect();
-      try {
-        await db.query<Record<string, unknown>>('BEGIN');
-        await db.query(migration004());
-        await db.query<Record<string, unknown>>('COMMIT');
-      } catch (error) {
-        await db.query<Record<string, unknown>>('ROLLBACK');
-        throw error;
-      } finally {
-        db.release();
-      }
-    }
-    if (upgrade)
-      await pool.query(
-        readFileSync(
-          join(__dirname, '../migrations/005_board_sync.sql'),
-          'utf8',
-        ),
-      );
-    for (const name of [
-      '006_auth_identity.sql',
-      '007_auth_sessions.sql',
-      '008_avatar_metadata.sql',
-      '009_board_admissions.sql',
-      '010_board_participation.sql',
-      '011_action_items.sql',
-      ...(unifiedParticipation
-        ? [
-            '012_board_member_qualification.sql',
-            ...(cancellationClock ? ['013_action_item_cancellation.sql'] : []),
-            ...(series ? ['014_retro_series.sql'] : []),
-          ]
-        : []),
-      ...(visibility ? ['015_board_visibility.sql'] : []),
-      ...(visibility ? ['016_board_anonymity.sql'] : []),
-      ...(upgrade &&
-      unifiedParticipation &&
-      cancellationClock &&
-      series &&
-      visibility &&
-      utc
-        ? ['017_absolute_time_utc.sql']
-        : []),
-      '018_user_preferences.sql',
-      '019_add_palette_presets.sql',
-      '020_ai_summary_queue.sql',
-      ...(trash &&
-      upgrade &&
-      unifiedParticipation &&
-      cancellationClock &&
-      series &&
-      visibility
-        ? ['021_board_trash.sql']
-        : []),
-      '022_ai_summary_configurable_quota.sql',
-      '023_ai_summary_manual_edits.sql',
-    ])
-      await pool.query(
-        readFileSync(join(__dirname, '../migrations', name), 'utf8'),
-      );
+    await pool.query(initialSchemaSql());
   } catch (error) {
     await pool.end();
     await observer.end();
@@ -176,7 +94,10 @@ export async function r3Fixture(
     await admin.end();
     throw error;
   }
-  const settings = testSettings(settingsOptions);
+  const settings = testSettings({
+    ...settingsOptions,
+    boards: { maxConcurrent: 100, ...settingsOptions.boards },
+  });
   const sessions = new SessionService(pool, settings);
   const boards = new BoardsRepository(pool, settings.config);
   const cardsRepo = new CardsRepository(pool);

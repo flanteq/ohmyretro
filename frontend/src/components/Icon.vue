@@ -51,6 +51,8 @@ import {
   PartyPopper,
   Projector,
   TriangleAlert,
+  Volume2,
+  VolumeX,
 } from '@lucide/vue';
 defineProps({
   name: { type: String, default: 'plus' },
@@ -108,6 +110,8 @@ const icons = {
   heart: Heart,
   celebrate: PartyPopper,
   warning: TriangleAlert,
+  volume: Volume2,
+  'volume-off': VolumeX,
 };
 </script>
 <template>

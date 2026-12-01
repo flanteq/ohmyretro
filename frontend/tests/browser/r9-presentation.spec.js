@@ -11,6 +11,11 @@ test.beforeEach(({ page }) => {
 test.afterEach(() => expect(pageErrors).toEqual([]));
 const card = (page, id) => page.locator(`[data-card-id="${id}"]`);
 async function click(page, locator) {
+  await expect(
+    page.locator(
+      '.controls-slot-enter-active, .controls-slot-leave-active, .sidebar-enter-active, .sidebar-leave-active',
+    ),
+  ).toHaveCount(0);
   await locator.scrollIntoViewIfNeeded();
   await page.evaluate(
     () =>
@@ -532,7 +537,9 @@ test('R9 remote start keeps an existing confirmation mounted, Stop restores it a
     // and reopened as a second confirmation when native close() suspended it.
     await expect(remove).toBeDisabled();
     await expect(comment).toHaveValue('Existing parent comment draft');
-    await dialog.getByRole('button', { name: 'Отмена', exact: true }).click();
+    await dialog
+      .getByRole('button', { name: 'Не удалять', exact: true })
+      .click();
     await expect(dialog).toHaveCount(0);
     await expect(remove).toBeEnabled();
     await expect(

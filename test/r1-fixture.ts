@@ -1,3 +1,4 @@
+import { initialSchemaSql } from './initial-schema';
 import { SessionService } from '../src/auth/session.service';
 import { registerPrincipal, testSettings, testRates } from './auth-fixture';
 import { stub, gatewayInternals, FixtureSocket } from './test-types';
@@ -8,8 +9,6 @@ import type {
 } from '../src/auth/auth.context';
 import type { RetroPhase } from '../src/boards/boards.policy';
 import { randomBytes, randomUUID } from 'node:crypto';
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
 import { Pool } from 'pg';
 import { BoardsRepository } from '../src/boards/boards.repository';
 import { BoardsService } from '../src/boards/boards.service';
@@ -26,13 +25,7 @@ import { TimerRepository } from '../src/timer/timer.repository';
 
 export const r1Enabled = process.env.RUN_R1_PG_TESTS === '1';
 export const r1Describe = r1Enabled ? describe : describe.skip;
-export const migration004 = () =>
-  readFileSync(
-    join(__dirname, '../migrations/004_board_integrity.sql'),
-    'utf8',
-  );
-
-export async function r1Fixture(upgrade = true) {
+export async function r1Fixture() {
   let target: URL;
   try {
     target = new URL(process.env.CREATE_R1_TEST_DATABASE_URL || '');
@@ -84,56 +77,7 @@ export async function r1Fixture(upgrade = true) {
   const pool = new Pool({ ...config, max: 10 });
   const observer = new Pool({ ...config, max: 4 });
   try {
-    for (const name of [
-      '001_init.sql',
-      '002_board_phase.sql',
-      '003_reset_inactive_timers.sql',
-    ])
-      await pool.query(
-        readFileSync(join(__dirname, '../migrations', name), 'utf8'),
-      );
-    if (upgrade) {
-      const db = await pool.connect();
-      try {
-        await db.query<Record<string, unknown>>('BEGIN');
-        await db.query(migration004());
-        await db.query<Record<string, unknown>>('COMMIT');
-      } catch (error) {
-        await db.query<Record<string, unknown>>('ROLLBACK');
-        throw error;
-      } finally {
-        db.release();
-      }
-    }
-    if (upgrade)
-      await pool.query(
-        readFileSync(
-          join(__dirname, '../migrations/005_board_sync.sql'),
-          'utf8',
-        ),
-      );
-    for (const name of [
-      '006_auth_identity.sql',
-      '007_auth_sessions.sql',
-      '008_avatar_metadata.sql',
-      '009_board_admissions.sql',
-      '010_board_participation.sql',
-      '011_action_items.sql',
-      '012_board_member_qualification.sql',
-      '013_action_item_cancellation.sql',
-      '014_retro_series.sql',
-      '015_board_visibility.sql',
-      '016_board_anonymity.sql',
-      '018_user_preferences.sql',
-      '019_add_palette_presets.sql',
-      '020_ai_summary_queue.sql',
-      ...(upgrade ? ['021_board_trash.sql'] : []),
-      '022_ai_summary_configurable_quota.sql',
-      '023_ai_summary_manual_edits.sql',
-    ])
-      await pool.query(
-        readFileSync(join(__dirname, '../migrations', name), 'utf8'),
-      );
+    await pool.query(initialSchemaSql());
   } catch (error) {
     await pool.end();
     await observer.end();
@@ -143,7 +87,7 @@ export async function r1Fixture(upgrade = true) {
     await admin.end();
     throw error;
   }
-  const settings = testSettings();
+  const settings = testSettings({ boards: { maxConcurrent: 100 } });
   const sessions = new SessionService(pool, settings);
   const boards = new BoardsRepository(pool);
   const cardsRepo = new CardsRepository(pool);

@@ -3,12 +3,23 @@ export const aiSummaryMessages = {
     title: 'ИИ-сводка',
     editResult: 'Редактировать',
     saveEdit: 'Сохранить',
+    saveFreshnessHint: 'Сохранение подтверждает актуальность сводки.',
+    confirmFreshness: 'Подтвердить актуальность',
+    reloadBoardData: 'Обновить данные доски',
+    freshnessReloaded:
+      'Данные доски обновлены. Проверьте сводку перед повторным действием.',
+    freshnessChanged:
+      'Данные доски изменились. Обновите данные доски, проверьте сводку и повторите действие.',
+    freshnessUnavailable:
+      'Не удалось проверить данные доски. Сохранение с подтверждением актуальности недоступно. Обновите приложение и повторите попытку.',
+    freshnessRecovery:
+      'Результат подтверждения пока неизвестен. Проверьте его или повторите тот же запрос. Новая генерация не запускается.',
     cancelEdit: 'Отмена',
     manuallyEdited: 'Изменено вручную',
     revert: 'Вернуть ИИ-оригинал',
     revertTitle: 'Вернуть исходную ИИ-сводку?',
     revertMessage:
-      'Все ручные изменения будут удалены. Сохранится исходный ответ ИИ. Это действие нельзя отменить.',
+      'Ручные изменения и подтверждение актуальности будут сброшены. Сохранится исходный ответ ИИ с исходной проверкой актуальности. Это действие нельзя отменить.',
     discardTitle: 'Не сохранять изменения?',
     discardMessage: 'Несохранённые изменения будут потеряны.',
     discardUnknown:
@@ -147,6 +158,7 @@ export const aiSummaryMessages = {
       'Не удалось обновить состояние. Последние данные могут быть неактуальны.',
     unavailable:
       'ИИ-сводка недоступна. Повторите запрос или проверьте настройки.',
+    emptyBoard: 'На доске нет карточек для анализа.',
     recipient: 'Адрес сервиса',
     upstreamUnknown: 'Конечный upstream определяется настроенным сервисом.',
     data: 'Данные',
@@ -189,12 +201,23 @@ export const aiSummaryMessages = {
     title: 'AI Summary',
     editResult: 'Edit summary',
     saveEdit: 'Save',
+    saveFreshnessHint: 'Saving confirms that the summary is up to date.',
+    confirmFreshness: 'Confirm freshness',
+    reloadBoardData: 'Reload board data',
+    freshnessReloaded:
+      'Board data reloaded. Review the summary before trying again.',
+    freshnessChanged:
+      'Board data changed. Reload board data, review the summary and try again.',
+    freshnessUnavailable:
+      'Board data could not be verified. Saving with freshness confirmation is unavailable. Update the application and try again.',
+    freshnessRecovery:
+      'The confirmation outcome is still unknown. Check it or retry the same request. No new generation will start.',
     cancelEdit: 'Cancel',
     manuallyEdited: 'Manually edited',
     revert: 'Restore AI original',
     revertTitle: 'Restore the original AI summary?',
     revertMessage:
-      'All manual changes will be removed. The original AI response will be restored. This action cannot be undone.',
+      'Manual changes and freshness confirmation will be reset. The original AI response and its original freshness check will be restored. This action cannot be undone.',
     discardTitle: 'Discard changes?',
     discardMessage: 'Your unsaved changes will be lost.',
     discardUnknown:
@@ -331,6 +354,7 @@ export const aiSummaryMessages = {
     failedRead: 'Could not refresh status. The last data may be outdated.',
     unavailable:
       'AI Summary is unavailable. Retry the request or check your settings.',
+    emptyBoard: 'This board has no cards to analyze.',
     recipient: 'Service address',
     upstreamUnknown: 'The configured service determines the final upstream.',
     data: 'Data',
@@ -373,6 +397,10 @@ export const aiSummaryMessages = {
 };
 
 export function aiErrorMessage(code, t) {
+  if (code === 'AI_EMPTY_BOARD') return t('app.aiSummary.emptyBoard');
+  if (code === 'AI_SOURCE_CHANGED') return t('app.aiSummary.freshnessChanged');
+  if (code === 'AI_FRESHNESS_UNAVAILABLE')
+    return t('app.aiSummary.freshnessUnavailable');
   if (code === 'AI_DOCUMENT_INVALID') return t('app.aiSummary.documentInvalid');
   if (code === 'AI_RESULT_NOT_FOUND') return t('app.aiSummary.resultMissing');
   if (code === 'AI_MODEL_REQUIRED') return t('app.aiSummary.modelHint');

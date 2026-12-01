@@ -1,5 +1,3 @@
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { r3Describe, r3Fixture, commandIntent } from '../../../test/r3-fixture';
 import { testRates } from '../../../test/auth-fixture';
@@ -208,17 +206,8 @@ r3Describe(
         'BOARD_NOT_FOUND',
       );
     });
-    it('adds schema21 over a populated schema20 without rewriting old rows or superseded history', async () => {
-      const legacy = await r3Fixture(
-        true,
-        true,
-        true,
-        true,
-        true,
-        true,
-        {},
-        false,
-      );
+    it('keeps initial generation defaults and preserves superseded lineage', async () => {
+      const legacy = await r3Fixture();
       try {
         const owner = await legacy.user('google'),
           a = await legacy.board(owner, 'closed');
@@ -276,12 +265,7 @@ r3Describe(
         'members',(SELECT jsonb_agg(to_jsonb(t) ORDER BY board_id,user_id) FROM board_members t)) AS data`)
           ).rows[0].data;
         const before = await snapshot();
-        await legacy.pool.query(
-          readFileSync(
-            join(__dirname, '../../../migrations/021_board_trash.sql'),
-            'utf8',
-          ),
-        );
+
         expect(await snapshot()).toEqual(before);
         expect(
           (

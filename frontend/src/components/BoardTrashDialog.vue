@@ -110,6 +110,7 @@ onBeforeUnmount(() => {
   <Modal
     :title="t('app.trash.title')"
     class="board-trash-dialog"
+    :close-disabled="resource.locked()"
     @close="close"
   >
     <div class="board-trash-intro">

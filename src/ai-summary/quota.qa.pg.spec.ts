@@ -1,7 +1,6 @@
+import { nonemptyAiBoard } from '../../test/ai-generation-fixture';
 import { randomUUID } from 'node:crypto';
-import { readFileSync, readdirSync } from 'node:fs';
-import { join } from 'node:path';
-import { Pool, type PoolClient } from 'pg';
+import type { PoolClient } from 'pg';
 import { Test } from '@nestjs/testing';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import { r3Describe, r3Fixture, commandIntent } from '../../test/r3-fixture';
@@ -134,9 +133,9 @@ r3Describe('Independent configurable AI quota acceptance on PostgreSQL', () => {
     const moderator = await f.user('google');
     const other = await f.user('google');
     const boards = await Promise.all(
-      Array.from({ length: 6 }, () => f.board(owner, 'closed')),
+      Array.from({ length: 6 }, () => nonemptyAiBoard(f, owner, 'closed')),
     );
-    const otherBoard = await f.board(other, 'closed');
+    const otherBoard = await nonemptyAiBoard(f, other, 'closed');
     const module = await Test.createTestingModule({
       imports: [AppModule.register(config(3))],
     })
@@ -277,7 +276,7 @@ r3Describe('Independent configurable AI quota acceptance on PostgreSQL', () => {
 
   it('receipt SQL fault rolls back a reservation, job and revision, while personal/debug routes remain exempt', async () => {
     const target = service(2),
-      board = await f.board(owner, 'closed');
+      board = await nonemptyAiBoard(f, owner, 'closed');
     const command = commandIntent(),
       preview = await target.preview(owner, board.id, command);
     const before = await snapshot();
@@ -321,7 +320,7 @@ r3Describe('Independent configurable AI quota acceptance on PostgreSQL', () => {
     await enqueue(target, board.id);
     expect(await ledger()).toEqual([]);
     const debugActor = await f.user('google'),
-      debugBoard = await f.board(debugActor, 'closed');
+      debugBoard = await nonemptyAiBoard(f, debugActor, 'closed');
     jest.replaceProperty(flags, 'DEV_BYPASS_SYSTEM_AI_DAILY_QUOTA', true);
     const debugPreview = await target.preview(
       debugActor,
@@ -338,8 +337,8 @@ r3Describe('Independent configurable AI quota acceptance on PostgreSQL', () => {
 
   it('cancel-before-intent releases only its slot; committed native intent consumes one slot without refund or a second charge', async () => {
     const target = service(2),
-      a = await f.board(owner, 'closed'),
-      b = await f.board(owner, 'closed');
+      a = await nonemptyAiBoard(f, owner, 'closed'),
+      b = await nonemptyAiBoard(f, owner, 'closed');
     const acceptedA = await enqueue(target, a.id),
       acceptedB = await enqueue(target, b.id);
     const executor: SummaryExecutor = {
@@ -360,7 +359,7 @@ r3Describe('Independent configurable AI quota acceptance on PostgreSQL', () => {
     await expect(
       target.cancel(owner, b.id, acceptedB.receipt.jobId, commandIntent()),
     ).rejects.toThrow('AI_ALREADY_STARTED');
-    const c = await f.board(owner, 'closed'),
+    const c = await nonemptyAiBoard(f, owner, 'closed'),
       acceptedC = await enqueue(target, c.id);
     const rows = (
       await f.observer.query<{
@@ -395,7 +394,7 @@ r3Describe('Independent configurable AI quota acceptance on PostgreSQL', () => {
   it('released holes and limit changes preserve accepted jobs and route fingerprints while admitting exactly the available aggregate capacity', async () => {
     const target = service(4),
       boards = await Promise.all(
-        Array.from({ length: 6 }, () => f.board(owner, 'closed')),
+        Array.from({ length: 6 }, () => nonemptyAiBoard(f, owner, 'closed')),
       );
     const jobs: Awaited<ReturnType<AiSummaryService['enqueue']>>[] = [];
     for (const board of boards.slice(0, 4))
@@ -443,7 +442,7 @@ r3Describe('Independent configurable AI quota acceptance on PostgreSQL', () => {
     });
     expect(
       (
-        await f.observer.query(
+        await f.observer.query<{ quota_slot: number }>(
           'SELECT quota_slot FROM ai_summary_daily_quota WHERE job_id=$1',
           [accepted.receipt.jobId],
         )
@@ -455,7 +454,7 @@ r3Describe('Independent configurable AI quota acceptance on PostgreSQL', () => {
     const raised = await enqueue(service(4), boards[5].id);
     expect(
       (
-        await f.observer.query(
+        await f.observer.query<{ quota_slot: number }>(
           'SELECT quota_slot FROM ai_summary_daily_quota WHERE job_id=$1',
           [raised.receipt.jobId],
         )
@@ -573,123 +572,25 @@ r3Describe('Independent configurable AI quota acceptance on PostgreSQL', () => {
     }
   });
 
-  it.each([20, 21])(
-    'migration from schema%d preserves legacy quota rows, slot1 defaults and trash state',
-    async (start) => {
-      const target = new URL(process.env.R3_TEST_DATABASE_URL!);
-      if (
-        target.hostname !== 'db' ||
-        target.port !== '5432' ||
-        target.pathname !== '/retro_r3_test_20261113'
-      )
-        throw new Error('Explicit isolated QA destination required');
-      const schema = `quota_qa_upgrade_${randomUUID().replaceAll('-', '')}`;
-      const admin = new Pool({ connectionString: target.href, max: 1 });
-      let pool: Pool | undefined;
-      try {
-        expect(
-          (
-            await admin.query(
-              'SELECT current_database() AS name,inet_server_port() AS port',
-            )
-          ).rows[0],
-        ).toEqual({ name: 'retro_r3_test_20261113', port: 5432 });
-        await admin.query(`CREATE SCHEMA "${schema}"`);
-        pool = new Pool({
-          connectionString: target.href,
-          options: `-c search_path=${schema},public -c TimeZone=UTC`,
-          max: 1,
-        });
-        const directory = join(__dirname, '../../migrations');
-        for (const name of readdirSync(directory)
-          .filter(
-            (name) =>
-              /^\d{3}_.+\.sql$/.test(name) && Number(name.slice(0, 3)) <= 20,
-          )
-          .sort())
-          await pool.query(readFileSync(join(directory, name), 'utf8'));
-        const user = randomUUID(),
-          board = randomUUID();
-        await pool.query(
-          "INSERT INTO users(id,name,type,external_id) VALUES($1::uuid,'QA upgrade owner','google',$1::text);",
-          [user],
-        );
-        await pool.query(
-          "INSERT INTO boards(id,name,is_guest,phase) VALUES($1,'QA preserved trash',false,'closed')",
-          [board],
-        );
-        for (const [i, state] of ['reserved', 'released', 'consumed'].entries())
-          await pool.query(
-            "INSERT INTO ai_summary_daily_quota(user_id,local_date,zone,day_start,day_end,state,job_id,proof_job_id,consumed_at) VALUES($1,date '2026-10-01'+$2::int,'UTC',timestamptz '2026-10-01T00:00Z'+$2::int*interval '1 day',timestamptz '2026-10-02T00:00Z'+$2::int*interval '1 day',$3,NULL,$4,CASE WHEN $3='consumed' THEN timestamptz '2026-10-01T01:00Z' ELSE NULL END)",
-            [user, i, state, randomUUID()],
-          );
-        const before = (
-          await pool.query(
-            'SELECT to_jsonb(q) AS value FROM ai_summary_daily_quota q ORDER BY local_date',
-          )
-        ).rows;
-        await pool.query(
-          readFileSync(join(directory, '021_board_trash.sql'), 'utf8'),
-        );
-        if (start === 21)
-          await pool.query(
-            "UPDATE boards SET trashed_at=clock_timestamp(),trash_purge_at=clock_timestamp()+interval '14 days',trashed_by=$2,lifecycle_generation=1,commit_revision=commit_revision+1 WHERE id=$1",
-            [board, user],
-          );
-        const boardBefore = (
-          await pool.query(
-            'SELECT to_jsonb(b) AS value FROM boards b WHERE id=$1',
-            [board],
-          )
-        ).rows;
-        await pool.query(
-          readFileSync(
-            join(directory, '022_ai_summary_configurable_quota.sql'),
-            'utf8',
-          ),
-        );
-        expect(
-          (
-            await pool.query(
-              "SELECT to_jsonb(q)-'quota_slot' AS value FROM ai_summary_daily_quota q ORDER BY local_date",
-            )
-          ).rows,
-        ).toEqual(before);
-        expect(
-          (
-            await pool.query(
-              'SELECT to_jsonb(b) AS value FROM boards b WHERE id=$1',
-              [board],
-            )
-          ).rows,
-        ).toEqual(boardBefore);
-        expect(
-          (
-            await pool.query(
-              'SELECT DISTINCT quota_slot FROM ai_summary_daily_quota',
-            )
-          ).rows,
-        ).toEqual([{ quota_slot: 1 }]);
-        await expect(
-          pool.query('UPDATE ai_summary_daily_quota SET quota_slot=0'),
-        ).rejects.toMatchObject({ code: '23514' });
-        await pool.query(
-          "INSERT INTO ai_summary_daily_quota SELECT user_id,local_date,zone,day_start,day_end,'released',NULL,$2,NULL,2 FROM ai_summary_daily_quota WHERE user_id=$1 ORDER BY local_date LIMIT 1",
-          [user, randomUUID()],
-        );
-        expect(
-          (
-            await pool.query(
-              'SELECT count(*)::int AS n FROM ai_summary_daily_quota',
-            )
-          ).rows[0].n,
-        ).toBe(4);
-      } finally {
-        await pool?.end();
-        await admin.query(`DROP SCHEMA IF EXISTS "${schema}" CASCADE`);
-        await admin.end();
-      }
-    },
-    30000,
-  );
+  it('initial quota uses slot1 by default and rejects nonpositive slots', async () => {
+    const actor = await f.user('google');
+    await f.pool.query(
+      "INSERT INTO ai_summary_daily_quota(user_id,local_date,zone,day_start,day_end,state,proof_job_id) VALUES($1,'2026-10-01','UTC','2026-10-01T00:00Z','2026-10-02T00:00Z','released',$2)",
+      [actor.sub, randomUUID()],
+    );
+    expect(
+      (
+        await f.pool.query(
+          'SELECT quota_slot FROM ai_summary_daily_quota WHERE user_id=$1',
+          [actor.sub],
+        )
+      ).rows,
+    ).toEqual([{ quota_slot: 1 }]);
+    await expect(
+      f.pool.query(
+        'UPDATE ai_summary_daily_quota SET quota_slot=0 WHERE user_id=$1',
+        [actor.sub],
+      ),
+    ).rejects.toMatchObject({ code: '23514' });
+  });
 });

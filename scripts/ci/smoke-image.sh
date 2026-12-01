@@ -21,7 +21,13 @@ cleanup() {
 }
 trap cleanup EXIT
 docker image inspect "$RELEASE_IMAGE" --format '{{.Os}}/{{.Architecture}}' | grep -qx 'linux/amd64'
-docker network create --internal "$network" >/dev/null
+# Optional test-harness subnet for hosts with exhausted automatic Docker pools.
+# This is not application configuration; the operator checks host-route overlap.
+if [ -n "${IMAGE_SMOKE_SUBNET:-}" ]; then
+  docker network create --internal --subnet "$IMAGE_SMOKE_SUBNET" "$network" >/dev/null
+else
+  docker network create --internal "$network" >/dev/null
+fi
 # Disposable tmpfs: no host data, anonymous PG volume or production connection.
 docker run -d --name "$db" --network "$network" --network-alias db \
   --tmpfs /var/lib/postgresql/data:rw --env POSTGRES_HOST_AUTH_METHOD=trust \

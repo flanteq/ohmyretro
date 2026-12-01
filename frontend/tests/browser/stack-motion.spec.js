@@ -84,7 +84,7 @@ test('sidebar radii match columns on desktop and mobile, and stacks open and clo
     expect(widths[0]).toBeCloseTo(widths[1], 0);
     await controls.click();
     await people.click();
-    await expect(page.locator('.board-sidebar')).toHaveCount(0);
+    await expect(page.locator('.people-sidebar')).toHaveCount(0);
   }
   await page.setViewportSize({ width: 1600, height: 950 });
   const parent = page.locator(`[data-card-id="${parentId}"]`);

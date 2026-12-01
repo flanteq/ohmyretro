@@ -5,6 +5,7 @@ import { AI_PROTOCOL } from './types';
 type SavedRead = {
   digestVersion: string;
   sourceDigest: string;
+  confirmedSourceDigest?: string | null;
   generatedAt: string;
   context: ContextRows | null;
 };
@@ -21,8 +22,9 @@ export type OwnerOutcome = 'failed' | 'cancelled' | 'expired' | 'stopped';
 export function savedReadSql(board: string): string {
   return `(SELECT json_build_object(
     'digestVersion',s.digest_version,'sourceDigest',s.source_digest,
+    'confirmedSourceDigest',s.confirmed_source_digest,
     'generatedAt',to_char(s.generated_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
-    'context',CASE WHEN s.digest_version='cards-counts-v2' THEN ${contextSql(board)} ELSE NULL END)
+    'context',CASE WHEN s.confirmed_source_digest IS NOT NULL OR s.digest_version='cards-counts-v2' THEN ${contextSql(board)} ELSE NULL END)
     FROM board_ai_summaries s WHERE s.board_id=${board})`;
 }
 
@@ -42,10 +44,15 @@ export function savedState(
   saved: SavedRead | null,
 ): 'complete' | 'stale' | null {
   if (!saved) return null;
-  if (saved.digestVersion !== 'cards-counts-v2' || !saved.context)
+  if (
+    (!saved.confirmedSourceDigest &&
+      saved.digestVersion !== 'cards-counts-v2') ||
+    !saved.context
+  )
     return 'stale';
   try {
-    return canonicalizeContext(saved.context).digest === saved.sourceDigest
+    return canonicalizeContext(saved.context).digest ===
+      (saved.confirmedSourceDigest ?? saved.sourceDigest)
       ? 'complete'
       : 'stale';
   } catch {

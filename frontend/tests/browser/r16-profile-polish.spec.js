@@ -208,7 +208,7 @@ for (const [language, provider] of [
     await page
       .locator('.confirmation-dialog')
       .getByRole('button', {
-        name: language === 'ru' ? 'Отмена' : 'Cancel',
+        name: language === 'ru' ? 'Не удалять' : 'Do not delete',
         exact: true,
       })
       .click();

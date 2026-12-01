@@ -1,9 +1,8 @@
+import { initialSchemaSql } from '../../test/initial-schema';
 import { SessionService } from '../auth/session.service';
 import { registerPrincipal, testSettings } from '../../test/auth-fixture';
 import { stub } from '../../test/test-types';
 import { randomBytes, randomUUID } from 'node:crypto';
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
 import * as bcrypt from 'bcrypt';
 import { Pool, PoolClient } from 'pg';
 import { AuthUser } from '../auth/auth.context';
@@ -128,28 +127,7 @@ postgresDescribe('CreateBoard with isolated PostgreSQL', () => {
     schemaCreated = true;
     pool = createPool();
     observer = createPool();
-    for (const migration of [
-      '001_init.sql',
-      '002_board_phase.sql',
-      '003_reset_inactive_timers.sql',
-      '004_board_integrity.sql',
-      '005_board_sync.sql',
-      '006_auth_identity.sql',
-      '007_auth_sessions.sql',
-      '008_avatar_metadata.sql',
-      '009_board_admissions.sql',
-      '010_board_participation.sql',
-      '011_action_items.sql',
-      '012_board_member_qualification.sql',
-      '013_action_item_cancellation.sql',
-      '014_retro_series.sql',
-      '015_board_visibility.sql',
-      '016_board_anonymity.sql',
-    ]) {
-      await pool.query(
-        readFileSync(join(__dirname, '../../migrations', migration), 'utf8'),
-      );
-    }
+    await pool.query(initialSchemaSql(false));
     await pool.query<{ text: string }>(`
       CREATE TABLE be01a_failure (stage text);
       INSERT INTO be01a_failure VALUES (NULL);
@@ -293,6 +271,7 @@ postgresDescribe('CreateBoard with isolated PostgreSQL', () => {
       'anonymous',
       'boardId',
       'createdAt',
+      'lifecycleGeneration',
       'url',
     ]);
     expect(result.anonymous).toBe(false);

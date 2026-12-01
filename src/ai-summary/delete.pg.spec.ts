@@ -1,3 +1,4 @@
+import { nonemptyAiBoard } from '../../test/ai-generation-fixture';
 import { randomUUID } from 'node:crypto';
 import type { PoolClient } from 'pg';
 import {
@@ -198,7 +199,7 @@ r3Describe(
         'DELETE FROM board_command_receipts; DELETE FROM boards; DELETE FROM ai_summary_daily_quota; DELETE FROM user_ai_profiles; DELETE FROM auth_sessions; DELETE FROM users',
       );
       owner = await f.user('google');
-      board = await f.board(owner, 'closed');
+      board = await nonemptyAiBoard(f, owner, 'closed');
       service = createService();
       exports = new ExportRepository(f.pool, f.sessions, f.service);
     });

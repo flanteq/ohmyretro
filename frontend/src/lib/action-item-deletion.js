@@ -106,6 +106,7 @@ export function createActionItemDeletion({
       confirming.value = true;
       confirmationId = target.id;
       const accepted = await confirm(t('app.actionItems.deleteTitle'), {
+        cancelLabel: t('app.doNotDelete'),
         message: t('app.actionItems.deleteItemMessage').replace(
           '{title}',
           target.title,

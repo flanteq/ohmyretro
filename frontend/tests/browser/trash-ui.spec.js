@@ -449,7 +449,7 @@ test('lost ACK locks close and retries the exact command after recovery', async 
   await expect.poll(() => mock.commands.length).toBe(2);
   await page.keyboard.press('Escape');
   await expect(dialog).toBeVisible();
-  await dialog.locator('.modal-header button').click();
+  await expect(dialog.locator('.modal-header button')).toBeDisabled();
   await expect(dialog).toBeVisible();
   await dialog.getByRole('button', { name: 'Try again', exact: true }).click();
   await expect(dialog).toContainText('Board restored.');

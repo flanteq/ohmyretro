@@ -104,6 +104,7 @@ export function businessInput(input: object): Record<string, unknown> {
   );
 }
 const SAFE_CODES = new Set([
+  'TIMER_ALREADY_EXPIRED',
   'BOARD_CUE_STALE',
   'BOARD_LIFECYCLE_STALE',
   'BOARD_TRASH_FORBIDDEN',

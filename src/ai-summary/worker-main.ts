@@ -1,3 +1,9 @@
+import { resolve } from 'node:path';
+import {
+  loadManifest,
+  verifyLedger,
+  type MigrationLedgerRow,
+} from '../../scripts/migrate.cjs';
 import { Pool } from 'pg';
 import { loadConfig, parseConfigArgs } from '../../scripts/app-config.cjs';
 import { databaseConfig } from '../../scripts/pg-client.cjs';
@@ -36,12 +42,16 @@ export async function workerMain(
   process.once('SIGINT', stop);
   signal?.addEventListener('abort', stop, { once: true });
   try {
-    const version = (
-      await pool.query<{ version: number }>(
-        'SELECT COALESCE(max(version),0)::int AS version FROM public.schema_migrations',
-      )
-    ).rows[0].version;
-    if (version !== 23) throw new Error('AI_WORKER_SCHEMA_MISMATCH');
+    try {
+      const files = await loadManifest(resolve(__dirname, '../../migrations'));
+      const { rows } = await pool.query<MigrationLedgerRow>(
+        'SELECT version,name,checksum,kind,applied_at FROM public.schema_migrations ORDER BY version',
+      );
+      verifyLedger(rows, files);
+      if (rows.length !== files.length) throw new Error('incomplete schema');
+    } catch {
+      throw new Error('AI_WORKER_SCHEMA_MISMATCH');
+    }
     const service = new AiSummaryService(
       new AiSummaryRepository(pool, new SqlClock()),
       sessions,

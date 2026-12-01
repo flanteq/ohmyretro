@@ -287,7 +287,7 @@ for (const role of ['owner', 'moderator'])
           animations: 'disabled',
         });
         await dialog
-          .getByRole('button', { name: 'Отмена', exact: true })
+          .getByRole('button', { name: 'Назад', exact: true })
           .click();
         expect(mock.writes).toEqual([]);
         if (phase === 'discussion')

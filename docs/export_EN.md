@@ -8,8 +8,10 @@ Collapsed cards and comments are included too. A separate section contains
 [action items](action-items_EN.md), including manually created items and those
 whose source card was deleted. There is no abbreviated report.
 
-If the board has a saved, current [AI summary](ai-summary_EN.md), it appears before
-the columns with its creation time. During a new generation, the previous
+If the board has a saved, current [AI summary](ai-summary_EN.md), the export
+menu shows an enabled-by-default “Include AI summary” checkbox. Clear it to
+download a report without the summary while keeping it on the board.
+An included summary appears before the columns with its creation time. During a new generation, the previous
 current summary is included. Stale summaries are omitted. Export does not
 contact an AI provider; disabling new generations or stopping the worker does
 not prevent inclusion of an already saved, current summary.
@@ -25,7 +27,8 @@ into accepted action items.
 1. On My boards, click the download icon on a completed retrospective's card.
    Alternatively, open the board and use the export menu in its toolbar.
 2. Clear “Include authors” if needed. Card and comment author attribution is
-   enabled by default.
+   enabled by default. If a current summary is available, you can also clear
+   “Include AI summary”.
 3. Choose PDF or Markdown. Download starts after the document is generated.
    Preparation can be cancelled.
 

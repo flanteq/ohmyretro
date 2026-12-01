@@ -259,8 +259,15 @@ test('OFF, nonclosed stale result can be deleted without generation admission', 
   await expect(viewer(page).locator('.ai-summary-text')).toHaveCount(0);
   expect(mock.mutations).toHaveLength(1);
   expect(mock.previews).toEqual([]);
+  const content = viewer(page).locator('.ai-summary-content');
+  await expect(content).toHaveAttribute('aria-busy', 'false');
+  await expect(viewer(page).locator('.modal-header button')).toBeEnabled();
+  await expect(content).toBeFocused();
   await page.keyboard.press('Escape');
-  await page.locator('.tile-actions button[aria-label="Действия"]').click();
+  await expect(viewer(page)).toHaveCount(0);
+  const actions = page.locator('.tile-actions button[aria-label="Действия"]');
+  await expect(actions).toBeFocused();
+  await actions.click();
   await expect(
     page.getByRole('menuitem', { name: 'ИИ-сводка', exact: true }),
   ).toHaveCount(0);
@@ -332,6 +339,10 @@ test('confirmation retains G1 when G2 appears before confirmation', async ({
   expect(mock.snapshot().savedResult.generationId).not.toBe(g1);
   await confirmDelete(page);
   await expect(page.locator('.tile-ai-status')).toHaveCount(0);
+  const content = viewer(page).locator('.ai-summary-content');
+  await expect(content).toHaveAttribute('aria-busy', 'false');
+  await expect(viewer(page).locator('.modal-header button')).toBeEnabled();
+  await expect(content).toBeFocused();
   await page.keyboard.press('Escape');
   await expect(viewer(page)).toHaveCount(0);
   await expect(
@@ -408,7 +419,7 @@ test('active job admission after confirmation is rejected and disables deletion'
   await expect(deleteButton(page)).toBeDisabled();
   await expect(viewer(page).locator('.ai-summary-text')).toBeVisible();
   await expect(viewer(page)).toContainText(
-    'Во время ожидания и генерации переоткрытие недоступно.',
+    'После создания запроса на ИИ-сводку доску нельзя переоткрыть до завершения выполнения или отмены запроса.',
   );
   expect(mock.errors).toEqual([]);
 });

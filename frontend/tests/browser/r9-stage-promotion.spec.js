@@ -23,6 +23,11 @@ async function add(page, text) {
   return card.getAttribute('data-card-id');
 }
 async function rightSettled(page) {
+  await expect(
+    page.locator(
+      '.controls-slot-enter-active, .controls-slot-leave-active, .sidebar-enter-active, .sidebar-leave-active',
+    ),
+  ).toHaveCount(0);
   await expect
     .poll(() =>
       // Participants have no right-slot DOM until a real promotion.
@@ -52,11 +57,16 @@ async function setNormalControls(page, open) {
   if ((await trigger.getAttribute('aria-expanded')) !== String(open))
     await trigger.click();
   await expect(trigger).toHaveAttribute('aria-expanded', String(open));
+  await rightSettled(page);
   if (open) await expect(page.locator('#board-controls')).toBeVisible();
   else await expect(page.locator('#board-controls')).toBeHidden();
 }
+const ownerWires = new WeakMap();
 async function changeRole(owner, role) {
   await ensurePeopleOpen(owner);
+  await rightSettled(owner);
+  const wire = ownerWires.get(owner);
+  const before = wire.commands.length;
   const row = owner
     .locator('.participant-entry')
     .filter({ hasText: 'Promotion viewer' });
@@ -65,6 +75,17 @@ async function changeRole(owner, role) {
     await trigger.click();
   await expect(row.locator('.participant-role-menu')).toBeVisible();
   await row.getByRole('menuitemradio', { name: role, exact: true }).click();
+  await expect
+    .poll(() =>
+      wire.received.some(
+        (entry) =>
+          entry.command?.event === 'role:set' &&
+          wire.commands.indexOf(entry.command) >= before &&
+          entry.response?.ok &&
+          entry.response?.status === 'applied',
+      ),
+    )
+    .toBe(true);
   await expect(row.locator('.participant-role')).toHaveText(role);
   await expect(row.locator('.participant-role-menu')).toHaveCount(0);
 }
@@ -88,10 +109,10 @@ async function cardsClosed(page) {
 }
 async function closeCards(page) {
   await cardsOpened(page);
-  await page
-    .locator('.presentation-picker')
-    .getByRole('button', { name: 'Закрыть', exact: true })
-    .click();
+  await page.locator('[data-presentation-panel="cards"]').click();
+  await expect(
+    page.locator('[data-presentation-panel="cards"]'),
+  ).toHaveAttribute('aria-expanded', 'false');
   await cardsClosed(page);
 }
 async function reconnect(wire, page) {
@@ -111,6 +132,7 @@ for (const width of [1440, 390]) {
   }) => {
     test.setTimeout(150000);
     await owner.setViewportSize({ width, height: 1000 });
+    ownerWires.set(owner, await interceptBoard(owner));
     expect((await guestLoginRequest(owner, 'Promotion owner')).ok()).toBe(true);
     const response = await boardPost(owner, '/api/boards', {
       data: {

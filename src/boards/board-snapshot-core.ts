@@ -24,6 +24,7 @@ function allowlisted(state: State) {
     'id',
     'hide_ideas',
     'hide_votes',
+    'timer_auto_transition',
     'name',
     'created_at',
     'phase',

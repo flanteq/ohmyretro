@@ -1,6 +1,7 @@
 import type { AiProxy } from '../../scripts/ai-summary-config.cjs';
 import { NativeSummaryExecutor } from './executor';
 import {
+  AI_FIXTURE_INPUT,
   AI_FIXTURE_TEXT,
   fixturePermit,
   fixtureRoute,
@@ -13,6 +14,18 @@ import {
 } from '../../test/ai-transport-fixtures';
 
 describe('R16b3 real local HTTP/TLS/CONNECT/SOCKS transport', () => {
+  it('rejects malformed canonical input before DNS, sockets or any send', async () => {
+    const resolve = jest.fn(() => Promise.resolve(['127.0.0.1']));
+    const base = 'https://provider.test/v1';
+    const executor = new NativeSummaryExecutor(
+      fixtureTransportConfig(base),
+      resolve,
+    );
+    await expect(executor.preflight(fixtureRoute(base), '[]')).rejects.toThrow(
+      'AI_CONTEXT_INVALID',
+    );
+    expect(resolve).not.toHaveBeenCalled();
+  });
   it.each([
     ['127.0.0.1', '8.8.8.8'],
     ['8.8.8.8', '127.0.0.1'],
@@ -42,7 +55,7 @@ describe('R16b3 real local HTTP/TLS/CONNECT/SOCKS transport', () => {
           fixtureRoute(base, 'openai-compatible', {
             transportMode: 'global_proxy',
           }),
-          '[]',
+          AI_FIXTURE_INPUT,
         ),
       ).rejects.toThrow('AI_ENDPOINT_FORBIDDEN');
     },
@@ -96,6 +109,28 @@ describe('R16b3 real local HTTP/TLS/CONNECT/SOCKS transport', () => {
     });
     expect(JSON.stringify(server.captured)).not.toContain('synthetic-api-key');
     expect(
+      JSON.parse(
+        (
+          server.captured[0].body as {
+            messages: { role: string; content: string }[];
+          }
+        ).messages.find((message) => message.role === 'user')!.content,
+      ),
+    ).toEqual({
+      schemaVersion: 'summary-provider-input-v1',
+      columns: [{ id: 'column', name: 'Плюсы', position: 0, cardCount: 1 }],
+      cards: [
+        {
+          id: 'card',
+          createdAt: '2026-11-26T00:00:00.123456Z',
+          text: 'Полезная идея',
+          columnId: 'column',
+          parentId: null,
+        },
+      ],
+      engagement: [{ cardId: 'card', voteCount: 2, commentCount: 1 }],
+    });
+    expect(
       await executor.execute(permit, new AbortController().signal, preparation),
     ).toMatchObject({ kind: 'permanent' });
   });
@@ -139,7 +174,7 @@ describe('R16b3 real local HTTP/TLS/CONNECT/SOCKS transport', () => {
     await expect(
       executor.preflight(
         fixtureRoute(base, 'openai-compatible', { authMode: 'bearer' }),
-        '[]',
+        AI_FIXTURE_INPUT,
       ),
     ).rejects.toThrow('AI_TRANSPORT_FORBIDDEN');
     expect(server.captured).toHaveLength(1);
@@ -378,7 +413,11 @@ describe('R16b3 real local HTTP/TLS/CONNECT/SOCKS transport', () => {
         }),
     );
     const abort = new AbortController(),
-      pending = executor.preflight(fixtureRoute(base), '[]', abort.signal);
+      pending = executor.preflight(
+        fixtureRoute(base),
+        AI_FIXTURE_INPUT,
+        abort.signal,
+      );
     await entered.wait;
     abort.abort();
     await expect(pending).rejects.toThrow();

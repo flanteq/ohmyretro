@@ -36,6 +36,10 @@ connects. The usual active-board and connection limits apply.
 
 ## History and access
 
+The **Series meetings** dialog shows a separate **Series: …** line.
+The **Refresh** button sits beside it near the top and refreshes
+the current history page.
+
 History shows accessible meetings in the series. Passwords and permissions are
 checked separately for each board: participating in a new meeting does not
 unlock protected previous boards or their action items. Deleted and

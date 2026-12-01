@@ -12,6 +12,7 @@ import {
 import Modal from './Modal.vue';
 import AiSummaryContent from './AiSummaryContent.vue';
 import Icon from './Icon.vue';
+import HintTooltip from './HintTooltip.vue';
 import { t, locale } from '../lib/i18n';
 import { aiErrorMessage } from '../lib/ai-summary-i18n';
 import { boardTime } from '../lib/board-command';
@@ -21,7 +22,12 @@ import {
   confirmation,
   dismissConfirmation,
 } from '../lib/confirmation';
-import { AI_DELETE_OPERATION } from '../lib/ai-summary';
+import {
+  AI_DELETE_OPERATION,
+  AI_CONFIRM_FRESHNESS_OPERATION,
+  aiFreshnessTarget,
+  validAiFreshnessContext,
+} from '../lib/ai-summary';
 import {
   literalSummaryDocument,
   literalEditorText,
@@ -39,6 +45,10 @@ const props = defineProps({
 });
 const emit = defineEmits(['close']);
 const state = props.resource.state;
+const confirmationPending = ref(false);
+const closeDisabled = computed(
+  () => state.busy || state.sourceLoading || confirmationPending.value,
+);
 const consenting = ref(false),
   now = ref(boardTime());
 let clock,
@@ -54,6 +64,7 @@ const viewerContent = ref(null),
   compactViewer = ref(false),
   readingRoom = ref(null);
 const scrollHintId = useId();
+const emptyBoardHintId = useId();
 const m = (key) => t(`app.aiSummary.${key}`);
 const editing = ref(false),
   codeMode = ref(false),
@@ -76,6 +87,22 @@ const editDirty = computed(() =>
       editError.value),
   ),
 );
+const seenFreshnessTarget = ref(null),
+  bindingRefreshing = ref(false),
+  freshnessNotice = ref('');
+watch(
+  () => state.data,
+  (value) => {
+    // Background reads must never certify a board state the owner did not
+    // deliberately accept as the basis for this action.
+    if (!seenFreshnessTarget.value)
+      seenFreshnessTarget.value = aiFreshnessTarget(value);
+  },
+  { immediate: true },
+);
+const freshnessRecovery = computed(
+  () => state.editorRecovery?.operation === AI_CONFIRM_FRESHNESS_OPERATION,
+);
 const editLocked = computed(
   () =>
     state.busy ||
@@ -83,6 +110,7 @@ const editLocked = computed(
     Boolean(state.editorRecovery) ||
     !state.fresh ||
     !state.data?.capabilities.canEditResult ||
+    !validAiFreshnessContext(editTarget.value) ||
     (editTarget.value &&
       editTarget.value.lifecycleGeneration !==
         props.resource.lifecycleGeneration) ||
@@ -102,6 +130,7 @@ function setVisualBase() {
   editorKey.value++;
 }
 async function beginEdit() {
+  freshnessNotice.value = '';
   if (
     props.role !== 'owner' ||
     state.busy ||
@@ -193,16 +222,20 @@ function discardEdit() {
   editorWarning.value = '';
 }
 async function confirmDiscard() {
+  if (confirmationPending.value || viewerDisposed) return false;
   if (!editDirty.value && !state.editorRecovery) return true;
+  confirmationPending.value = true;
   const pending = confirmAction(m('discardTitle'), {
+    cancelLabel: t('app.keepEditing'),
     message: state.editorRecovery ? m('discardUnknown') : m('discardMessage'),
     confirmLabel: m('discard'),
     danger: true,
   });
   const own = (editConfirmation = confirmation.value);
   const accepted = await pending;
+  confirmationPending.value = false;
   if (editConfirmation === own) editConfirmation = null;
-  return accepted && props.resource.isCurrent();
+  return accepted && !viewerDisposed && props.resource.isCurrent();
 }
 async function cancelEdit() {
   if (state.busy || !(await confirmDiscard())) return;
@@ -217,20 +250,49 @@ async function saveEdit() {
     !editText.value.trim()
   )
     return;
+  freshnessNotice.value = '';
   if (
     await props.resource.editResult({
       ...editTarget.value,
       sourceText: editText.value,
       sourceFormat: editFormat.value,
     })
-  )
+  ) {
     discardEdit();
+    seenFreshnessTarget.value = state.acceptedResultBinding;
+  }
 }
 async function recoverEdit(action) {
-  if (await props.resource[action]()) discardEdit();
+  if (await props.resource[action]()) {
+    discardEdit();
+    seenFreshnessTarget.value =
+      state.acceptedResultBinding || aiFreshnessTarget(state.data);
+  }
+}
+async function confirmFreshness() {
+  if (viewerDisposed || bindingRefreshing.value) return;
+  freshnessNotice.value = '';
+  if (await props.resource.confirmFreshness(seenFreshnessTarget.value))
+    seenFreshnessTarget.value = state.acceptedResultBinding;
+}
+async function refreshFreshnessBinding() {
+  if (viewerDisposed || bindingRefreshing.value) return;
+  bindingRefreshing.value = true;
+  const target = editing.value ? editTarget.value : seenFreshnessTarget.value;
+  try {
+    const binding = await props.resource.refreshFreshnessBinding(target);
+    if (!binding || viewerDisposed || props.role !== 'owner') return;
+    if (editing.value) editTarget.value = { ...editTarget.value, ...binding };
+    else seenFreshnessTarget.value = binding;
+    freshnessNotice.value = m('freshnessReloaded');
+  } finally {
+    bindingRefreshing.value = false;
+  }
 }
 async function revertEdit() {
   if (
+    viewerDisposed ||
+    confirmationPending.value ||
     props.role !== 'owner' ||
     !state.data?.capabilities.canRevertResult ||
     state.busy ||
@@ -239,7 +301,8 @@ async function revertEdit() {
   )
     return;
   const source = await props.resource.readSource();
-  if (!source || !props.resource.isCurrent()) return;
+  if (!source || viewerDisposed || !props.resource.isCurrent()) return;
+  confirmationPending.value = true;
   const pending = confirmAction(m('revertTitle'), {
     message: m('revertMessage'),
     confirmLabel: m('revert'),
@@ -247,9 +310,16 @@ async function revertEdit() {
   });
   const own = (editConfirmation = confirmation.value);
   const accepted = await pending;
+  confirmationPending.value = false;
   if (editConfirmation === own) editConfirmation = null;
-  if (accepted && props.resource.isCurrent() && props.role === 'owner')
-    await props.resource.revertResult(source);
+  if (
+    accepted &&
+    !viewerDisposed &&
+    props.resource.isCurrent() &&
+    props.role === 'owner'
+  )
+    if (await props.resource.revertResult(source))
+      seenFreshnessTarget.value = aiFreshnessTarget(state.data);
 }
 const savedViewer = computed(
   () => !consenting.value && Boolean(state.data?.savedResult),
@@ -258,7 +328,9 @@ function fixedHeight(element, flexibleChild) {
   const style = getComputedStyle(element);
   const number = (value) => Number.parseFloat(value) || 0;
   const children = [...element.children].filter(
-    (child) => child.getClientRects().length,
+    (child) =>
+      child.getClientRects().length &&
+      getComputedStyle(child).position !== 'fixed',
   );
   return (
     number(style.paddingTop) +
@@ -418,6 +490,8 @@ async function deleteSavedResult() {
   const targetContentRevision = state.data?.savedResult?.contentRevision;
   const targetLifecycle = props.resource.lifecycleGeneration;
   if (
+    viewerDisposed ||
+    confirmationPending.value ||
     props.role !== 'owner' ||
     !state.fresh ||
     !state.data?.capabilities.canDeleteResult ||
@@ -425,15 +499,23 @@ async function deleteSavedResult() {
     state.recovery
   )
     return;
+  confirmationPending.value = true;
   const pending = confirmAction(m('deleteConfirmTitle'), {
+    cancelLabel: t('app.doNotDelete'),
     message: m('deleteConfirmMessage'),
     confirmLabel: m('deleteResult'),
     danger: true,
   });
   const own = (deleteConfirmation = confirmation.value);
   const accepted = await pending;
+  confirmationPending.value = false;
   if (deleteConfirmation === own) deleteConfirmation = null;
-  if (!accepted || !props.resource.isCurrent() || props.role !== 'owner')
+  if (
+    !accepted ||
+    viewerDisposed ||
+    !props.resource.isCurrent() ||
+    props.role !== 'owner'
+  )
     return;
   const deleted = await props.resource.deleteResult(
     target,
@@ -475,10 +557,14 @@ function clearDeleteConfirmation() {
   deleteConfirmation = null;
 }
 async function close() {
+  if (closeDisabled.value || viewerDisposed || !props.resource.isCurrent())
+    return;
   if (
-    (editing.value || state.editorRecovery) &&
+    (editing.value || (state.editorRecovery && !freshnessRecovery.value)) &&
     (state.busy || !(await confirmDiscard()))
   )
+    return;
+  if (closeDisabled.value || viewerDisposed || !props.resource.isCurrent())
     return;
   props.resource.discardEditorRecovery();
   discardEdit();
@@ -493,6 +579,8 @@ watch(
       dismissConfirmation();
     editConfirmation = null;
     discardEdit();
+    seenFreshnessTarget.value = null;
+    freshnessNotice.value = '';
     consenting.value = false;
     props.resource.authorityChanged();
     props.resource.read();
@@ -523,6 +611,7 @@ onBeforeUnmount(() => {
   <Modal
     :title="consenting ? m('confirmTitle') : m('title')"
     class="ai-summary-dialog"
+    :close-disabled="closeDisabled"
     :class="{
       'ai-consent-dialog': consenting,
       'ai-saved-viewer': savedViewer,
@@ -539,7 +628,7 @@ onBeforeUnmount(() => {
       :aria-busy="state.busy || state.previewBusy"
     >
       <div v-if="state.editorRecovery" class="ai-notice" role="status">
-        <p>{{ m('editRecovery') }}</p>
+        <p>{{ m(freshnessRecovery ? 'freshnessRecovery' : 'editRecovery') }}</p>
         <div class="ai-actions">
           <button
             type="button"
@@ -698,6 +787,14 @@ onBeforeUnmount(() => {
         <p v-if="state.data?.activeJob" class="ai-notice" role="status">
           {{ m('freezeHint') }}
         </p>
+        <p class="hint">{{ m('saveFreshnessHint') }}</p>
+        <p
+          v-if="!validAiFreshnessContext(editTarget)"
+          class="ai-notice"
+          role="status"
+        >
+          {{ m('freshnessUnavailable') }}
+        </p>
         <div class="ai-actions ai-viewer-actions">
           <button
             type="button"
@@ -711,7 +808,10 @@ onBeforeUnmount(() => {
             type="button"
             class="button primary"
             :disabled="
-              editLocked || Boolean(editError) || !editDirty || !editText.trim()
+              editLocked ||
+              Boolean(editError) ||
+              (!editDirty && state.data?.savedResult?.state !== 'stale') ||
+              !editText.trim()
             "
             @click="saveEdit"
           >
@@ -881,10 +981,32 @@ onBeforeUnmount(() => {
           v-if="
             showDeleteResult ||
             showGenerate ||
+            state.data?.capabilities.canConfirmFreshness ||
             state.data?.capabilities.canEditResult
           "
           class="ai-actions ai-viewer-actions"
         >
+          <button
+            v-if="
+              role === 'owner' &&
+              state.data?.savedResult?.state === 'stale' &&
+              !state.data.activeJob &&
+              state.data.capabilities.canConfirmFreshness
+            "
+            type="button"
+            class="button secondary ai-confirm-freshness"
+            :disabled="
+              state.busy ||
+              !state.fresh ||
+              bindingRefreshing ||
+              !seenFreshnessTarget ||
+              Boolean(state.recovery) ||
+              Boolean(state.editorRecovery)
+            "
+            @click="confirmFreshness"
+          >
+            {{ m('confirmFreshness') }}
+          </button>
           <button
             v-if="role === 'owner' && state.data?.capabilities.canEditResult"
             type="button"
@@ -933,8 +1055,71 @@ onBeforeUnmount(() => {
           >
             {{ m('deleteResult') }}
           </button>
+          <HintTooltip
+            v-if="
+              showGenerate &&
+              state.data.capabilities.unavailableReason === 'AI_EMPTY_BOARD'
+            "
+            :id="emptyBoardHintId"
+            :label="m(state.data.savedResult ? 'regenerate' : 'create')"
+            :text="m('emptyBoard')"
+          >
+            <template
+              #trigger="{
+                setTrigger,
+                describedBy,
+                onPointerEnter,
+                onPointerLeave,
+                onFocus,
+                onBlur,
+              }"
+            >
+              <span
+                :ref="setTrigger"
+                class="ai-empty-request-hint"
+                role="button"
+                tabindex="0"
+                aria-disabled="true"
+                :aria-label="
+                  m(state.data.savedResult ? 'regenerate' : 'create')
+                "
+                :aria-describedby="describedBy"
+                @pointerenter="onPointerEnter"
+                @pointerleave="onPointerLeave"
+                @focus="onFocus"
+                @blur="onBlur"
+                @pointerdown="
+                  (event) => {
+                    if (event.pointerType === 'touch') {
+                      event.currentTarget.focus();
+                      onFocus();
+                    }
+                  }
+                "
+                @keydown.enter.prevent
+                @keydown.space.prevent
+                @click.prevent
+              >
+                <button
+                  class="button primary"
+                  type="button"
+                  data-ai-owner
+                  aria-hidden="true"
+                  tabindex="-1"
+                  :disabled="
+                    !state.fresh ||
+                    !state.data.capabilities.canGenerate ||
+                    state.busy ||
+                    Boolean(state.editorRecovery)
+                  "
+                >
+                  {{ m(state.data.savedResult ? 'regenerate' : 'create') }}
+                </button>
+              </span>
+            </template>
+          </HintTooltip>
           <button
-            v-if="showGenerate"
+            v-else-if="showGenerate"
             class="button primary"
             type="button"
             data-ai-owner
@@ -953,13 +1138,17 @@ onBeforeUnmount(() => {
           v-if="
             role === 'owner' &&
             state.data?.capabilities.unavailableReason &&
+            state.data.capabilities.unavailableReason !== 'AI_EMPTY_BOARD' &&
             !state.data.activeJob
           "
           ><p class="hint">
             {{ aiErrorMessage(state.data.capabilities.unavailableReason, t) }}
           </p>
           <RouterLink
-            v-if="!state.data.capabilities.canGenerate"
+            v-if="
+              !state.data.capabilities.canGenerate &&
+              state.data.capabilities.unavailableReason !== 'AI_EMPTY_BOARD'
+            "
             class="text-button"
             to="/profile"
             >{{ m('configuring') }}</RouterLink
@@ -977,22 +1166,38 @@ onBeforeUnmount(() => {
         {{ m('nextAvailable') }}: {{ quotaTime(quota.nextAvailableAt) }} ·
         {{ quota.timeZone }} ({{ m('applicationZone') }})
       </p>
-      <p v-if="state.error" class="ai-notice" role="status">
-        {{
+      <p v-if="freshnessNotice && !state.error" class="hint" role="status">
+        {{ freshnessNotice }}
+      </p>
+      <p v-if="state.error" class="ai-notice read-retry-notice" role="status">
+        <span>{{
           state.recovery
             ? recoveryMessage
             : !state.fresh
               ? m('failedRead')
               : aiErrorMessage(state.error, t)
-        }}
+        }}</span>
         <button
           v-if="!consenting && !state.recovery"
-          class="text-button"
+          class="button secondary data-read-button"
           type="button"
-          :disabled="state.loading"
-          @click="resource.read"
+          :disabled="
+            state.loading ||
+            bindingRefreshing ||
+            state.busy ||
+            Boolean(state.editorRecovery)
+          "
+          @click="
+            state.error === 'AI_SOURCE_CHANGED'
+              ? refreshFreshnessBinding()
+              : resource.read()
+          "
         >
-          {{ t('app.retry') }}
+          <Icon name="refresh" :size="16" />{{
+            state.error === 'AI_SOURCE_CHANGED'
+              ? m('reloadBoardData')
+              : t('app.retry')
+          }}
         </button>
       </p>
     </div>

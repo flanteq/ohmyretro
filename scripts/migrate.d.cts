@@ -24,7 +24,5 @@ export function verifyLedger(
 export function runMigrations(options: {
   config: AppConfig;
   directory?: string;
-  baseline?: boolean;
-  preflight?: boolean;
   log?: (message: string) => void;
 }): Promise<void>;

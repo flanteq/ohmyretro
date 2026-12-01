@@ -25,6 +25,8 @@ const source = () => ({
   sourceFormat: 'limited_markdown_v1',
   edited: false,
   editedAt: null,
+  freshnessConfirmationVersion: 1,
+  currentSourceDigest: 'a'.repeat(64),
 });
 const snapshot = (contentRevision = '9007199254740993') => ({
   protocol: 'ai-summary-v1',
@@ -131,6 +133,7 @@ describe('manual summary source and exact in-memory mutation recovery', () => {
       expectedContentRevision: '9007199254740993',
       sourceText: 'Changed text',
       sourceFormat: 'limited_markdown_v1',
+      expectedSourceDigest: 'a'.repeat(64),
     });
     expect(storage.setItem).not.toHaveBeenCalled();
     expect(resource.state.data.savedResult.state).toBe('stale');

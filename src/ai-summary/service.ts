@@ -80,7 +80,10 @@ type DeleteReceipt = ReceiptBase & {
   operation: 'ai:delete_result';
   refs: { generationId: string; boardId: string };
 };
-type EditOperation = 'ai:edit_result' | 'ai:revert_result';
+type EditOperation =
+  | 'ai:edit_result'
+  | 'ai:revert_result'
+  | 'ai:confirm_result_freshness';
 type EditReceipt = ReceiptBase & {
   operation: EditOperation;
   refs: { generationId: string; contentRevision: string; boardId: string };
@@ -287,6 +290,18 @@ export class AiSummaryService implements OnApplicationBootstrap {
     if (!this.crypto.available)
       throw new AiSummaryError('AI_CRYPTO_UNAVAILABLE');
   }
+  private async assertHasCards(db: PoolClient, boardId: string) {
+    if (
+      !(
+        await db.query(
+          `SELECT 1 FROM column_cards c JOIN board_columns col ON col.id=c.column_id
+         WHERE col.board_id=$1 LIMIT 1`,
+          [boardId],
+        )
+      ).rowCount
+    )
+      throw new AiSummaryError('AI_EMPTY_BOARD');
+  }
   policy(source: 'server_default' | 'user_override'): QuotaPolicy {
     return source === 'user_override'
       ? 'personal_exempt'
@@ -304,7 +319,7 @@ export class AiSummaryService implements OnApplicationBootstrap {
   ): Promise<ReceiptFor<Operation> | null> {
     const row = (
       await db.query<Receipt>(
-        `SELECT * FROM board_command_receipts WHERE actor_id=$1 AND scope=$2 AND operation IN ('ai:enqueue','ai:cancel','ai:delete_result','ai:edit_result','ai:revert_result') AND command_id=$3`,
+        `SELECT * FROM board_command_receipts WHERE actor_id=$1 AND scope=$2 AND operation IN ('ai:enqueue','ai:cancel','ai:delete_result','ai:edit_result','ai:revert_result','ai:confirm_result_freshness') AND command_id=$3`,
         [user.sub, board, input.commandId],
       )
     ).rows[0];
@@ -392,15 +407,19 @@ export class AiSummaryService implements OnApplicationBootstrap {
         [board.id],
       )
     ).rows[0];
+    const currentSourceDigest = saved
+      ? await this.currentSourceDigest(db, board.id)
+      : null;
     let state: 'complete' | 'stale' = 'stale';
-    if (saved && saved.digest_version === 'cards-counts-v2') {
-      try {
-        if ((await captureContext(db, board.id)).digest === saved.source_digest)
-          state = 'complete';
-      } catch {
-        /* Unsupported/oversized current context is stale. */
-      }
-    }
+    if (
+      saved &&
+      (saved.confirmed_source_digest != null ||
+        saved.digest_version === 'cards-counts-v2') &&
+      currentSourceDigest !== null &&
+      currentSourceDigest ===
+        (saved.confirmed_source_digest ?? saved.source_digest)
+    )
+      state = 'complete';
     const isOwner = role === 'owner';
     let ownerQuota: ReturnType<AiSummaryService['quotaState']> | undefined;
     let canGenerate = false;
@@ -409,6 +428,7 @@ export class AiSummaryService implements OnApplicationBootstrap {
       try {
         this.enabled(board, user);
         if (active) throw new AiSummaryError('AI_GENERATION_ACTIVE');
+        await this.assertHasCards(db, board.id);
         const p = await this.repo.profile(db, user.sub);
         const r = this.routes.resolve(user.sub, p).route;
         const q = await this.quota.inspect(db, user.sub, this.policy(r.source));
@@ -438,6 +458,9 @@ export class AiSummaryService implements OnApplicationBootstrap {
       boardId: board.id,
       revision: board.commit_revision,
       lifecycleGeneration: lifecycleGeneration(board),
+      ...(isOwner
+        ? { freshnessConfirmationVersion: 1, currentSourceDigest }
+        : {}),
       status: active
         ? active.state === 'waiting'
           ? 'queued'
@@ -477,6 +500,15 @@ export class AiSummaryService implements OnApplicationBootstrap {
           }
         : null,
       capabilities: {
+        canConfirmFreshness: !!(
+          isOwner &&
+          saved &&
+          state === 'stale' &&
+          currentSourceDigest &&
+          !active &&
+          !board.is_guest &&
+          user.type !== 'guest'
+        ),
         canEditResult: !!(
           isOwner &&
           saved &&
@@ -487,7 +519,8 @@ export class AiSummaryService implements OnApplicationBootstrap {
         canRevertResult: !!(
           isOwner &&
           saved &&
-          saved.edited_text !== null &&
+          (saved.edited_text !== null ||
+            saved.confirmed_source_digest !== null) &&
           !active &&
           !board.is_guest &&
           user.type !== 'guest'
@@ -546,9 +579,10 @@ export class AiSummaryService implements OnApplicationBootstrap {
       await this.reconcile(db, board);
       this.enabled(board, user);
       validateUnseen(input, new Date(await this.repo.clock.now(db)).getTime());
-      const profile = await this.repo.profile(db, user.sub);
       if (await this.repo.job(db, id))
         throw new AiSummaryError('AI_GENERATION_ACTIVE');
+      await this.assertHasCards(db, id);
+      const profile = await this.repo.profile(db, user.sub);
       const { route } = this.routes.resolve(user.sub, profile);
       const context = await captureContext(db, id);
       const policy = this.policy(route.source);
@@ -696,9 +730,10 @@ export class AiSummaryService implements OnApplicationBootstrap {
           existing.changed,
         );
       this.enabled(board, user);
-      const profile = await this.repo.profile(db, user.sub);
       if (await this.repo.job(db, id))
         throw new AiSummaryError('AI_GENERATION_ACTIVE');
+      await this.assertHasCards(db, id);
+      const profile = await this.repo.profile(db, user.sub);
       const { route, credentials } = this.routes.resolve(
           user.sub,
           profile,
@@ -895,7 +930,7 @@ export class AiSummaryService implements OnApplicationBootstrap {
       const { board } = await this.board(db, id, user, true);
       const receipt = (
         await db.query<Receipt>(
-          `SELECT * FROM board_command_receipts WHERE actor_id=$1 AND scope=$2 AND operation IN ('ai:enqueue','ai:cancel','ai:delete_result','ai:edit_result','ai:revert_result') AND command_id=$3`,
+          `SELECT * FROM board_command_receipts WHERE actor_id=$1 AND scope=$2 AND operation IN ('ai:enqueue','ai:cancel','ai:delete_result','ai:edit_result','ai:revert_result','ai:confirm_result_freshness') AND command_id=$3`,
           [user.sub, id, commandId],
         )
       ).rows[0];
@@ -913,7 +948,8 @@ export class AiSummaryService implements OnApplicationBootstrap {
         throw new Error('COMMAND_EXPIRED');
       if (
         receipt.operation === 'ai:edit_result' ||
-        receipt.operation === 'ai:revert_result'
+        receipt.operation === 'ai:revert_result' ||
+        receipt.operation === 'ai:confirm_result_freshness'
       ) {
         if (board.is_guest || user.type === 'guest')
           throw new AiSummaryError('AI_GUEST_FORBIDDEN');
@@ -972,6 +1008,16 @@ export class AiSummaryService implements OnApplicationBootstrap {
       ? { generationId: s.generation_id, contentRevision: s.content_revision }
       : null;
   }
+  private async currentSourceDigest(
+    db: PoolClient,
+    id: string,
+  ): Promise<string | null> {
+    try {
+      return (await captureContext(db, id)).digest;
+    } catch {
+      return null;
+    }
+  }
   source(user: AuthUser, id: string) {
     uuid(id, 'boardId');
     id = id.toLowerCase();
@@ -991,6 +1037,8 @@ export class AiSummaryService implements OnApplicationBootstrap {
         boardId: id,
         revision: board.commit_revision,
         lifecycleGeneration: lifecycleGeneration(board),
+        freshnessConfirmationVersion: 1,
+        currentSourceDigest: await this.currentSourceDigest(db, id),
         generationId: s.generation_id,
         contentRevision: s.content_revision,
         sourceText: s.edited_text ?? s.text,
@@ -1008,6 +1056,9 @@ export class AiSummaryService implements OnApplicationBootstrap {
   revertResult(user: AuthUser, id: string, raw: unknown) {
     return this.mutateResult(user, id, raw, 'ai:revert_result');
   }
+  confirmFreshness(user: AuthUser, id: string, raw: unknown) {
+    return this.mutateResult(user, id, raw, 'ai:confirm_result_freshness');
+  }
   private mutateResult(
     user: AuthUser,
     id: string,
@@ -1017,6 +1068,7 @@ export class AiSummaryService implements OnApplicationBootstrap {
     const input = commandInput(raw, [
       'generationId',
       'expectedContentRevision',
+      ...(op !== 'ai:revert_result' ? ['expectedSourceDigest'] : []),
       ...(op === 'ai:edit_result'
         ? ['sourceText', 'sourceFormat']
         : ['confirmed']),
@@ -1028,7 +1080,16 @@ export class AiSummaryService implements OnApplicationBootstrap {
     this.contentRevision(input.expectedContentRevision);
     if (typeof input.expectedLifecycleGeneration !== 'string')
       throw new InputError();
-    if (op === 'ai:revert_result' && input.confirmed !== true)
+    if (op !== 'ai:revert_result') {
+      if (input.expectedSourceDigest === undefined)
+        throw new AiSummaryError('AI_SOURCE_CHANGED');
+      if (
+        typeof input.expectedSourceDigest !== 'string' ||
+        !/^[0-9a-f]{64}$/.test(input.expectedSourceDigest)
+      )
+        throw new InputError();
+    }
+    if (op !== 'ai:edit_result' && input.confirmed !== true)
       throw new InputError();
     if (op === 'ai:edit_result') {
       if (
@@ -1085,25 +1146,49 @@ export class AiSummaryService implements OnApplicationBootstrap {
         saved.content_revision !== input.expectedContentRevision
       )
         throw new AiSummaryError('AI_RESULT_CHANGED');
-      const changed =
-        op === 'ai:revert_result'
-          ? saved.edited_text !== null
-          : (saved.edited_text ?? saved.text) !== input.sourceText ||
-            sourceFormat(
-              saved.edited_result_schema_version ?? saved.result_schema_version,
-            ) !== input.sourceFormat;
+      const reverting = op === 'ai:revert_result';
+      let digest: string | null = null;
+      if (!reverting) {
+        digest = (await captureContext(db, id)).digest;
+        if (digest !== input.expectedSourceDigest)
+          throw new AiSummaryError('AI_SOURCE_CHANGED');
+      }
+      const overlayChanged =
+        op === 'ai:edit_result' &&
+        ((saved.edited_text ?? saved.text) !== input.sourceText ||
+          sourceFormat(
+            saved.edited_result_schema_version ?? saved.result_schema_version,
+          ) !== input.sourceFormat);
+      const effectiveDigest =
+        saved.confirmed_source_digest ??
+        (saved.digest_version === 'cards-counts-v2'
+          ? saved.source_digest
+          : null);
+      const confirmationChanged = !reverting && effectiveDigest !== digest;
+      const changed = reverting
+        ? saved.edited_text !== null || saved.confirmed_source_digest !== null
+        : overlayChanged || confirmationChanged;
       let contentRevision = saved.content_revision;
       if (changed) {
-        const edit = op === 'ai:edit_result';
         const row = (
           await db.query<{ content_revision: string }>(
-            `UPDATE board_ai_summaries SET edited_text=$2,edited_result_schema_version=$3,edited_at=CASE WHEN $4 THEN clock_timestamp() ELSE NULL END,edited_by=$5,content_revision=content_revision+1 WHERE board_id=$1 RETURNING content_revision`,
+            `UPDATE board_ai_summaries SET
+              edited_text=CASE WHEN $2 THEN NULL WHEN $3 THEN $4 ELSE edited_text END,
+              edited_result_schema_version=CASE WHEN $2 THEN NULL WHEN $3 THEN $5 ELSE edited_result_schema_version END,
+              edited_at=CASE WHEN $2 THEN NULL WHEN $3 THEN clock_timestamp() ELSE edited_at END,
+              edited_by=CASE WHEN $2 THEN NULL WHEN $3 THEN $6 ELSE edited_by END,
+              confirmed_source_digest=$7,content_revision=content_revision+1
+              WHERE board_id=$1 RETURNING content_revision`,
             [
               id,
-              edit ? input.sourceText : null,
-              edit ? sourceSchema(input.sourceFormat as SourceFormat) : null,
-              edit,
-              edit ? user.sub : null,
+              reverting,
+              overlayChanged,
+              overlayChanged ? input.sourceText : null,
+              overlayChanged
+                ? sourceSchema(input.sourceFormat as SourceFormat)
+                : null,
+              overlayChanged ? user.sub : null,
+              digest,
             ],
           )
         ).rows[0];
@@ -1174,7 +1259,7 @@ export class AiSummaryService implements OnApplicationBootstrap {
       ...(parsed.expectedContentRevision === undefined
         ? {}
         : {
-            expectedContentRevision: parsed.expectedContentRevision as string,
+            expectedContentRevision: parsed.expectedContentRevision,
           }),
       confirmed: true,
     };

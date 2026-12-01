@@ -37,11 +37,13 @@ test('expired timers advance once, survive new repository instances and respect 
       await timers.start(board.id, 7);
       return board.id;
     }
+    const expiredStarts = new Map();
     async function expire(id) {
-      await pool.query(
-        "UPDATE board_timer SET started_at = NOW() - INTERVAL '8 minutes' WHERE board_id = $1",
+      const { rows } = await pool.query(
+        "UPDATE board_timer SET started_at = NOW() - INTERVAL '8 minutes' WHERE board_id = $1 RETURNING started_at",
         [id],
       );
+      expiredStarts.set(id, rows[0].started_at.toISOString());
     }
     const expected = new Map();
     for (const [phase, next] of [
@@ -77,13 +79,21 @@ test('expired timers advance once, survive new repository instances and respect 
       expected,
     );
     for (const board of changed)
-      expect(board.timers).toEqual({
+      expect({
+        ...board.timers,
+        started_at: new Date(board.timers.started_at).toISOString(),
+      }).toEqual({
         duration_minutes: 7,
-        started_at: null,
+        started_at: expiredStarts.get(board.id),
         is_running: false,
       });
     expect(await boards.advanceExpiredTimers()).toEqual([]);
     expect((await boards.getBoardById(stopped)).phase).toBe('brainstorm');
+    expect((await boards.getBoardById(stopped)).timers).toEqual({
+      duration_minutes: 7,
+      started_at: null,
+      is_running: false,
+    });
     expect((await boards.getBoardById(future)).phase).toBe('brainstorm');
     const concurrent = await create('brainstorm');
     await expire(concurrent);
@@ -166,6 +176,7 @@ test('server advances phases for both clients and with no board viewers, stoppin
       .getByPlaceholder('Ваше имя')
       .fill('Automatic timer participant');
     await visitor.getByRole('button', { name: 'Продолжить как гость' }).click();
+    await expect(visitor).toHaveURL(/\/myboards$/);
     await visitor.goto(url);
     await expect(visitor.locator('.board-page')).toHaveAttribute(
       'data-connection',
@@ -178,18 +189,22 @@ test('server advances phases for both clients and with no board viewers, stoppin
     async function start() {
       if ((await settings.getAttribute('aria-expanded')) !== 'true')
         await settings.click();
-      await expect(page.locator('.timer-flow-hint')).toBeVisible();
+      await expect(page.locator('.timer-auto-transition input')).toBeChecked();
+      await expect(page.locator('.timer-auto-transition input')).toBeEnabled();
       await page
         .getByRole('spinbutton', { name: 'Минуты', exact: true })
         .fill('3');
       await page
         .getByRole('button', { name: 'Запустить', exact: true })
         .click();
-      await expect(page.locator('.timer-pill')).not.toHaveClass(/is-stopped/);
+      await expect(page.locator('.timer-pill')).toHaveAttribute(
+        'data-timer-state',
+        'running',
+      );
     }
     async function expire() {
       await pool.query(
-        "UPDATE board_timer SET started_at = NOW() - INTERVAL '4 minutes' WHERE board_id = $1",
+        "UPDATE board_timer SET started_at = NOW() - INTERVAL '3 minutes 5 seconds' WHERE board_id = $1",
         [boardId],
       );
     }
@@ -197,8 +212,11 @@ test('server advances phases for both clients and with no board viewers, stoppin
     await expire();
     for (const client of [page, visitor]) {
       await expect(client.locator('.phase-label')).toHaveText('Голосование');
-      await expect(client.locator('.timer-pill')).toHaveClass(/is-stopped/);
-      await expect(client.locator('.timer-pill')).toHaveText('3:00');
+      await expect(client.locator('.timer-pill')).toHaveAttribute(
+        'data-timer-state',
+        'expired',
+      );
+      await expect(client.locator('.timer-pill')).toHaveText('0:00');
     }
     await start();
     await page.goto('/myboards');
@@ -218,8 +236,32 @@ test('server advances phases for both clients and with no board viewers, stoppin
     for (const client of [page, visitor]) {
       await client.goto(url);
       await expect(client.locator('.phase-label')).toHaveText('Обсуждение');
-      await expect(client.locator('.timer-pill')).toHaveClass(/is-stopped/);
+      await expect(client.locator('.timer-pill')).toHaveAttribute(
+        'data-timer-state',
+        'expired',
+      );
     }
+    // Current policy permits authoring only during collection. Return through
+    // the real phase menu before checking that timer expiry cancels the lease.
+    await card.locator('.card-menu > button').click();
+    await expect(
+      page.getByRole('menuitem', {
+        name: 'Редактировать карточку',
+        exact: true,
+      }),
+    ).toHaveCount(0);
+    await page.keyboard.press('Escape');
+    await settings.click();
+    await expect(
+      page.locator('.controls-slot-enter-active, .controls-slot-leave-active'),
+    ).toHaveCount(0);
+    await page
+      .getByRole('button', { name: 'Другие переходы', exact: true })
+      .click();
+    await page
+      .getByRole('menuitem', { name: 'Сбор идей', exact: true })
+      .click();
+    await expect(page.locator('.phase-label')).toHaveText('Сбор идей');
     await start();
     await settings.click();
     await card.locator('.card-menu > button').click();
@@ -232,8 +274,30 @@ test('server advances phases for both clients and with no board viewers, stoppin
     await expect(visitor.locator('.card-edit-badge')).toBeVisible();
     await expire();
     for (const client of [page, visitor]) {
+      await expect(client.locator('.phase-label')).toHaveText('Голосование');
+      await expect(client.locator('.timer-pill')).toHaveAttribute(
+        'data-timer-state',
+        'expired',
+      );
+      await expect(
+        client.locator('.card-edit-form, .card-edit-badge'),
+      ).toHaveCount(0);
+      await expect(client.locator('.card-text')).toHaveText('Saved thought');
+    }
+    await settings.click();
+    await expect(
+      page.locator('.controls-slot-enter-active, .controls-slot-leave-active'),
+    ).toHaveCount(0);
+    await page.locator('#board-controls .phase-next').click();
+    await expect(page.locator('.phase-label')).toHaveText('Обсуждение');
+    await start();
+    await expire();
+    for (const client of [page, visitor]) {
       await expect(client.locator('.phase-label')).toHaveText('Завершено');
-      await expect(client.locator('.timer-pill')).toHaveClass(/is-stopped/);
+      await expect(client.locator('.timer-pill')).toHaveAttribute(
+        'data-timer-state',
+        'expired',
+      );
       await expect(
         client.locator('.card-edit-form, .card-edit-badge'),
       ).toHaveCount(0);

@@ -42,6 +42,11 @@ async function add(page, text) {
   return card.getAttribute('data-card-id');
 }
 async function rightSettled(page) {
+  await expect(
+    page.locator(
+      '.controls-slot-enter-active, .controls-slot-leave-active, .sidebar-enter-active, .sidebar-leave-active',
+    ),
+  ).toHaveCount(0);
   await expect
     .poll(() =>
       page.locator('.board-right-content').evaluate((node) => node.inert),
@@ -60,10 +65,13 @@ async function rightSettled(page) {
     .toBe(false);
 }
 async function openCards(page) {
-  if (!(await page.locator('.presentation-picker').isVisible()))
-    await page.locator('[data-presentation-panel="cards"]').click();
-  await expect(page.locator('.presentation-picker')).toBeVisible();
   await rightSettled(page);
+  const trigger = page.locator('[data-presentation-panel="cards"]');
+  if ((await trigger.getAttribute('aria-expanded')) !== 'true')
+    await trigger.click();
+  await rightSettled(page);
+  await expect(trigger).toHaveAttribute('aria-expanded', 'true');
+  await expect(page.locator('.presentation-picker')).toBeVisible();
 }
 for (const width of [1440, 390]) {
   test(`R9 extensions: pinned draft/follow, fixed slot, readonly social at ${width}px`, async ({
@@ -142,6 +150,7 @@ for (const width of [1440, 390]) {
         await expect(owner.locator('.people-sidebar')).toHaveCount(0);
       }
       await owner.locator('.controls-toggle').click();
+      await rightSettled(owner);
       await owner
         .getByRole('button', { name: 'Другие переходы', exact: true })
         .click();
@@ -150,6 +159,7 @@ for (const width of [1440, 390]) {
         .click();
       await expect(owner.locator('.phase-label')).toHaveText('Обсуждение');
       await owner.locator('.controls-toggle').click();
+      await rightSettled(owner);
       await item(owner, alpha).locator('.card-menu > button').click();
       await owner
         .getByRole('menuitem', { name: 'Презентация', exact: true })
@@ -554,7 +564,11 @@ for (const width of [1440, 390]) {
             stageLeft: stage.left,
             stageRight: stage.right,
             positions: [...node.children]
-              .map((particle) => particle.offsetLeft / layer.width)
+              .map(
+                (particle) =>
+                  (particle.offsetLeft + particle.offsetWidth / 2) /
+                  layer.width,
+              )
               .sort((a, b) => a - b),
             pointerEvents: getComputedStyle(node).pointerEvents,
           };
@@ -651,6 +665,7 @@ test('R9 new phase confirmation replaces a suspended delete intent, cancel/accep
       .getByRole('menuitemradio', { name: 'Модератор', exact: true })
       .click();
     await owner.locator('.controls-toggle').click();
+    await rightSettled(owner);
     await owner
       .getByRole('button', { name: 'Другие переходы', exact: true })
       .click();
@@ -684,11 +699,12 @@ test('R9 new phase confirmation replaces a suspended delete intent, cancel/accep
       await priorPhaseNative.evaluate((node) => node.isConnected && node.open),
     ).toBe(true);
     await priorPhaseDialog
-      .getByRole('button', { name: 'Отмена', exact: true })
+      .getByRole('button', { name: 'Назад', exact: true })
       .click();
     await expect(owner.locator('dialog.confirmation-dialog')).toHaveCount(0);
     await expect(owner.locator('.phase-label')).toHaveText('Обсуждение');
     await owner.locator('.controls-toggle').click();
+    await rightSettled(owner);
     await item(owner, other).locator('.card-menu > button').click();
     await owner.getByRole('menuitem', { name: 'Удалить', exact: true }).click();
     const oldDialog = owner.getByRole('dialog', {
@@ -717,7 +733,7 @@ test('R9 new phase confirmation replaces a suspended delete intent, cancel/accep
     const cancelledNative = await phaseDialog.elementHandle();
     expect(await oldNative.evaluate((node) => node.isConnected)).toBe(false);
     await phaseDialog
-      .getByRole('button', { name: 'Отмена', exact: true })
+      .getByRole('button', { name: 'Назад', exact: true })
       .click();
     await expect(owner.locator('dialog.confirmation-dialog')).toHaveCount(0);
     expect(await cancelledNative.evaluate((node) => node.isConnected)).toBe(

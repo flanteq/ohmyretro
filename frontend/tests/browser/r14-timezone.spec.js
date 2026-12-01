@@ -62,7 +62,9 @@ async function fixture(page, { delayedUi = false, theme = 'light' } = {}) {
       pagination: { total: items.length, page: 1, pages: 1 },
     });
     let body;
-    if (path === '/api/auth/me')
+    if (path === '/api/boards/trash')
+      body = { items: [], pagination: { total: 0, page: 1, pages: 1 } };
+    else if (path === '/api/auth/me')
       body = {
         sessionId: 'r14-calendar-session',
         user: { sub: actorId, name: 'Example', type: 'ldap' },

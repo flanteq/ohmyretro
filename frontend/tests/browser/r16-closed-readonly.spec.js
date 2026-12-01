@@ -295,12 +295,15 @@ for (const role of ['owner', 'moderator', 'participant'])
       await page
         .getByRole('menuitem', { name: 'Создать задачу', exact: true })
         .click();
-      await expect(page.getByRole('dialog')).toBeVisible();
-      await expect(
-        page.getByRole('dialog').locator('input').first(),
-      ).toBeEnabled();
+      const taskEditor = page.locator('dialog.action-items-editor'),
+        taskList = page.locator(
+          'dialog.action-items-dialog:not(.action-items-editor)',
+        );
+      await expect(taskEditor).toBeVisible();
+      await expect(taskEditor.locator('input').first()).toBeEnabled();
       await page.keyboard.press('Escape');
-      await expect(page.getByRole('dialog')).toHaveCount(0);
+      await expect(taskEditor).toHaveCount(0);
+      await expect(taskList).toHaveCount(0);
       await page.locator('.board-toolbar-export button').first().click();
       await expect(
         page.getByRole('menuitem', { name: 'Markdown', exact: true }),

@@ -1,6 +1,5 @@
+import { nonemptyAiBoard } from '../../test/ai-generation-fixture';
 import { randomUUID } from 'node:crypto';
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
 import type { PoolClient } from 'pg';
 import { r3Describe, r3Fixture, commandIntent } from '../../test/r3-fixture';
 import { registerPrincipal } from '../../test/auth-fixture';
@@ -62,7 +61,12 @@ r3Describe(
     ) => s.enqueue(actor, boardId, await intent(s, boardId, actor));
     const ledger = async () =>
       (
-        await f.pool.query(
+        await f.pool.query<{
+          quota_slot: number;
+          state: string;
+          job_id: string | null;
+          proof_job_id: string | null;
+        }>(
           'SELECT * FROM ai_summary_daily_quota ORDER BY user_id,local_date,quota_slot',
         )
       ).rows;
@@ -101,7 +105,7 @@ r3Describe(
       const second = await registerPrincipal({ ...owner }, f.pool, f.sessions);
       expect(second.session).not.toEqual(owner.session);
       const boards = await Promise.all(
-        Array.from({ length: 7 }, () => f.board(owner, 'closed')),
+        Array.from({ length: 7 }, () => nonemptyAiBoard(f, owner, 'closed')),
       );
       const commands = await Promise.all(
         boards.map((b, i) => intent(s, b.id, i % 2 ? second : owner)),
@@ -115,7 +119,7 @@ r3Describe(
       expect(
         attempts
           .filter((r) => r.status === 'rejected')
-          .map((r) => (r as PromiseRejectedResult).reason.message),
+          .map((r) => (r.reason as Error).message),
       ).toEqual(Array(4).fill('AI_DAILY_QUOTA_EXCEEDED'));
       expect(await inspect(s)).toMatchObject({
         limit: 3,
@@ -137,7 +141,11 @@ r3Describe(
       );
       expect(await ledger()).toHaveLength(3);
       const another = await f.user('google');
-      await enqueue(s, (await f.board(another, 'closed')).id, another);
+      await enqueue(
+        s,
+        (await nonemptyAiBoard(f, another, 'closed')).id,
+        another,
+      );
       expect(await ledger()).toHaveLength(4);
       const idle = boards.find((_, i) => attempts[i].status === 'rejected')!;
       expect((await s.read(owner, idle.id)).quota).toMatchObject({
@@ -147,12 +155,15 @@ r3Describe(
       });
       expect(await s.read(another, idle.id)).not.toHaveProperty('quota');
       expect(
-        (await f.pool.query('SELECT count(*)::int AS n FROM ai_summary_jobs'))
-          .rows[0].n,
+        (
+          await f.pool.query<{ n: number }>(
+            'SELECT count(*)::int AS n FROM ai_summary_jobs',
+          )
+        ).rows[0].n,
       ).toBe(4);
       expect(
         (
-          await f.pool.query(
+          await f.pool.query<{ n: number }>(
             "SELECT count(*)::int AS n FROM board_command_receipts WHERE operation='ai:enqueue'",
           )
         ).rows[0].n,
@@ -162,7 +173,7 @@ r3Describe(
     it('reuses released holes, preserves high occupied slots after lowering, and leaves route identity/accepted jobs unchanged', async () => {
       const s = service();
       const boards = await Promise.all(
-        Array.from({ length: 3 }, () => f.board(owner, 'closed')),
+        Array.from({ length: 3 }, () => nonemptyAiBoard(f, owner, 'closed')),
       );
       const jobs: Awaited<ReturnType<AiSummaryService['enqueue']>>[] = [];
       for (const board of boards) jobs.push(await enqueue(s, board.id));
@@ -213,7 +224,7 @@ r3Describe(
     it('retains one charge through retries across midnight and cancellation affects only pre-intent reservations', async () => {
       const s = service(2);
       const boards = await Promise.all(
-        Array.from({ length: 2 }, () => f.board(owner, 'closed')),
+        Array.from({ length: 2 }, () => nonemptyAiBoard(f, owner, 'closed')),
       );
       const first = await enqueue(s, boards[0].id);
       await enqueue(s, boards[1].id);
@@ -261,12 +272,13 @@ r3Describe(
 
     it('rolls back reservation, job, receipt and revision together on a post-reservation rejection', async () => {
       const s = service(),
-        board = await f.board(owner, 'closed');
+        board = await nonemptyAiBoard(f, owner, 'closed');
       const input = await intent(s, board.id);
       const before = (
-        await f.pool.query('SELECT commit_revision FROM boards WHERE id=$1', [
-          board.id,
-        ])
+        await f.pool.query<{ commit_revision: string }>(
+          'SELECT commit_revision FROM boards WHERE id=$1',
+          [board.id],
+        )
       ).rows[0];
       jest
         .spyOn(s.repo, 'bump')
@@ -283,9 +295,10 @@ r3Describe(
       ).toBe(0);
       expect(
         (
-          await f.pool.query('SELECT commit_revision FROM boards WHERE id=$1', [
-            board.id,
-          ])
+          await f.pool.query<{ commit_revision: string }>(
+            'SELECT commit_revision FROM boards WHERE id=$1',
+            [board.id],
+          )
         ).rows[0],
       ).toEqual(before);
     });
@@ -293,7 +306,7 @@ r3Describe(
     it('releases reserved orphans after board deletion but preserves consumed proof and other slots', async () => {
       const s = service(),
         boards = await Promise.all(
-          Array.from({ length: 3 }, () => f.board(owner, 'closed')),
+          Array.from({ length: 3 }, () => nonemptyAiBoard(f, owner, 'closed')),
         );
       const first = await enqueue(s, boards[0].id);
       await new AiSummaryWorker(s, executor).runOne();
@@ -362,17 +375,17 @@ r3Describe(
           3600000,
       ).toBe(hours);
       const check = await s.repo.transaction((db) =>
-        localDay(db, instant as string, 'America/New_York'),
+        localDay(db, instant, 'America/New_York'),
       );
       expect(check).toEqual(q.bounds);
     });
 
     it('leaves personal and debug policies exempt from configured quota and numeric metadata', async () => {
       const s = service(1),
-        board = await f.board(owner, 'closed');
+        board = await nonemptyAiBoard(f, owner, 'closed');
       await enqueue(s, board.id);
       const before = await ledger();
-      const other = await f.board(owner, 'closed');
+      const other = await nonemptyAiBoard(f, owner, 'closed');
       jest.replaceProperty(flags, 'DEV_BYPASS_SYSTEM_AI_DAILY_QUOTA', true);
       expect((await s.preview(owner, other.id, commandIntent())).quota).toEqual(
         { kind: 'dev_bypass', available: true },
@@ -390,7 +403,7 @@ r3Describe(
         transportMode: 'direct',
         apiKey: { operation: 'keep' },
       });
-      const personal = await f.board(owner, 'closed');
+      const personal = await nonemptyAiBoard(f, owner, 'closed');
       expect(
         (await s.preview(owner, personal.id, commandIntent())).quota,
       ).toEqual({ kind: 'personal_exempt', available: true });
@@ -399,23 +412,10 @@ r3Describe(
     });
 
     it.each([false, true])(
-      'preserves populated 020→21→22 and trash data before 22 (trash=%s)',
+      'preserves current quota proof rows, slot defaults and trash data (trash=%s)',
       async (trashed) => {
-        const legacy = await r3Fixture(
-          true,
-          true,
-          true,
-          true,
-          true,
-          true,
-          {},
-          false,
-        );
+        const legacy = await r3Fixture();
         try {
-          // Build the historical 020 state in this disposable schema only.
-          await legacy.pool.query(
-            'ALTER TABLE ai_summary_daily_quota DROP CONSTRAINT ai_summary_daily_quota_pkey, DROP COLUMN quota_slot, ADD PRIMARY KEY(user_id,local_date)',
-          );
           const actor = await legacy.user('google');
           for (const [date, state] of [
             ['2026-11-24', 'released'],
@@ -429,13 +429,10 @@ r3Describe(
             );
           const before = (
             await legacy.pool.query(
-              'SELECT to_jsonb(q) AS value FROM ai_summary_daily_quota q ORDER BY local_date',
+              "SELECT to_jsonb(q)-'quota_slot' AS value FROM ai_summary_daily_quota q ORDER BY local_date",
             )
           ).rows;
-          const migration = (name: string) =>
-            readFileSync(join(__dirname, '../../migrations', name), 'utf8');
-          await legacy.pool.query(migration('021_board_trash.sql'));
-          const board = await legacy.board(actor, 'closed');
+          const board = await nonemptyAiBoard(legacy, actor, 'closed');
           if (trashed)
             await legacy.pool.query(
               "UPDATE boards SET trashed_at=clock_timestamp(),trash_purge_at=clock_timestamp()+interval '14 days',trashed_by=$2,lifecycle_generation=1,commit_revision=commit_revision+1 WHERE id=$1",
@@ -447,9 +444,7 @@ r3Describe(
               [board.id],
             )
           ).rows;
-          await legacy.pool.query(
-            migration('022_ai_summary_configurable_quota.sql'),
-          );
+
           expect(
             (
               await legacy.pool.query(

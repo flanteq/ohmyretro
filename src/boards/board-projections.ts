@@ -18,6 +18,7 @@ const BOARD = [
   'anonymous',
   'hide_ideas',
   'hide_votes',
+  'timer_auto_transition',
   'id',
   'name',
   'created_at',
@@ -527,6 +528,7 @@ export function projectEvent(event: string, value: unknown): unknown {
     case 'event:board:delete':
       return fields(value, ['boardId', 'reason', 'lifecycleGeneration']);
     case 'state:board:visibility':
+    case 'state:board:timer-settings':
     case 'state:board:phase':
       return projectBoard(source);
     case 'state:likes:limit':

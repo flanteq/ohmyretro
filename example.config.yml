@@ -42,7 +42,7 @@ auth:
       # caFile: directory-ca-chain.pem
 boards:
   trashRetentionDays: 14
-  maxConcurrent: 30
+  maxConcurrent: 20
   maxConnectionsPerBoard: 50
 ai:
   summary:

@@ -173,6 +173,7 @@ r3Describe('R8 HTTP contract with real auth/session/SQL/projections', () => {
       'anonymous',
       'createdAt',
       'id',
+      'lifecycleGeneration',
       'name',
       'phase',
     ]);

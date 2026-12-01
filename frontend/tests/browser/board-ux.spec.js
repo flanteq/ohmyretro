@@ -1,4 +1,5 @@
 import { boardPost } from './board-api';
+import { interceptBoard, parseSocketPacket } from './r3-helpers';
 import { test, expect } from '@playwright/test';
 import pg from 'pg';
 
@@ -8,11 +9,11 @@ async function login(page, name) {
   await page.getByRole('button', { name: 'Продолжить как гость' }).click();
   await expect(page).toHaveURL(/\/myboards$/);
 }
-async function openBoard(page) {
+async function openBoard(page, name = 'UX regression') {
   await login(page, 'UX owner');
   const response = await boardPost(page, '/api/boards', {
     data: {
-      board_name: 'UX regression',
+      board_name: name,
       columns: ['0', '1', '2'],
       column_names: ['Good', 'Improve', 'Next'],
       column_colors: ['blue', 'coral', 'violet'],
@@ -101,7 +102,10 @@ test('board toolbar aligns its actions and sorting dropdown changes cards and re
   const trigger = toolbar.getByRole('button', { name: /^Сортировка:/ });
   const menu = toolbar.getByRole('menu', { name: 'Сортировка', exact: true });
   const cards = page.locator('.retro-column').first().locator('.card-text');
-  await expect(page.locator('.board-heading button')).toHaveCount(0);
+  await expect(page.locator('.board-heading .board-name-cue')).toHaveText(
+    'UX regression',
+  );
+  await expect(page.locator('.board-heading .controls-toggle')).toHaveCount(0);
   await expect(toolbar.getByRole('combobox')).toHaveCount(0);
   await toolbar
     .getByRole('button', { name: 'Управление', exact: true })
@@ -129,16 +133,21 @@ test('board toolbar aligns its actions and sorting dropdown changes cards and re
         '.participants-toggle, .timer-pill, .sort-trigger, .board-toolbar-actions > button',
       )
       .evaluateAll((elements) =>
-        elements.map((el) => {
-          const box = el.getBoundingClientRect();
-          return {
-            height: box.height,
-            center: box.y + box.height / 2,
-            x: box.x,
-          };
-        }),
+        elements
+          .map((el) => {
+            const box = el.getBoundingClientRect();
+            return {
+              height: box.height,
+              center: box.y + box.height / 2,
+              x: box.x,
+            };
+          })
+          .filter((box) => box.height > 0),
       );
-    expect(boxes.map((box) => box.height)).toEqual([32, 32, 32, 32, 32]);
+    expect(boxes).toHaveLength(page.viewportSize().width < 760 ? 4 : 6);
+    expect(boxes.map((box) => box.height)).toEqual(
+      Array(boxes.length).fill(32),
+    );
     for (const box of boxes)
       expect(Math.abs(box.center - boxes[0].center)).toBeLessThanOrEqual(1);
     for (let index = 1; index < boxes.length; index++)
@@ -220,6 +229,392 @@ test('board toolbar aligns its actions and sorting dropdown changes cards and re
   });
 });
 
+test('phase menu survives an unchanged late snapshot and closes for real phase, readiness and role changes', async ({
+  page,
+  browser,
+}) => {
+  const wire = await interceptBoard(page);
+  let heldVotingSnapshot = false;
+  wire.filter = (entry) => {
+    if (
+      !heldVotingSnapshot &&
+      entry.event === 'board:state' &&
+      entry.payload.board?.phase === 'voting'
+    ) {
+      heldVotingSnapshot = true;
+      return 'hold';
+    }
+  };
+  const delivered = new Set();
+  page.on('websocket', (socket) =>
+    socket.on('framereceived', (frame) => {
+      const packet = parseSocketPacket(frame.payload);
+      if (packet?.event === 'board:state')
+        delivered.add(packet.payload.requestId);
+    }),
+  );
+  const boardId = await openBoard(page, 'Late phase snapshot');
+  await page.getByRole('button', { name: 'Управление', exact: true }).click();
+  const controls = page.locator('.phase-controls');
+  const menu = controls.getByRole('menu');
+  const trigger = controls.getByRole('button', {
+    name: 'Другие переходы',
+    exact: true,
+  });
+  await controls.locator('.phase-next').click();
+  await expect(page.locator('.phase-label')).toHaveText('Голосование');
+  await expect.poll(() => wire.held.length).toBe(1);
+  await expect(trigger).toBeEnabled();
+  await trigger.click();
+  await expect(menu.getByRole('menuitem')).toHaveText([
+    'Сбор идей',
+    'Завершить ретро',
+  ]);
+  await expect(menu.getByRole('menuitem').first()).toBeFocused();
+  wire.held[0].release();
+  await expect
+    .poll(() => delivered.has(wire.held[0].payload.requestId))
+    .toBe(true);
+  // Observe a rendered frame after native delivery, rather than waiting a fixed delay.
+  await page.evaluate(
+    () =>
+      new Promise((resolve) =>
+        requestAnimationFrame(() => requestAnimationFrame(resolve)),
+      ),
+  );
+  await expect(menu.getByRole('menuitem')).toHaveText([
+    'Сбор идей',
+    'Завершить ретро',
+  ]);
+  await expect(menu.getByRole('menuitem').first()).toBeFocused();
+  wire.disconnect();
+  await expect(menu).toHaveCount(0);
+  await expect(page.locator('.board-page')).toHaveAttribute(
+    'data-connection',
+    'connected',
+  );
+  await expect(trigger).toBeEnabled();
+  await trigger.click();
+  await expect(menu).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(menu).toHaveCount(0);
+
+  const moderatorContext = await browser.newContext({
+    viewport: { width: 1440, height: 950 },
+  });
+  try {
+    const moderator = await moderatorContext.newPage();
+    await login(moderator, 'Phase moderator');
+    await moderator.goto(`/board/${boardId}`);
+    await expect(moderator.locator('.board-page')).toHaveAttribute(
+      'data-connection',
+      'connected',
+    );
+    const people = page.locator('.participants-toggle');
+    if ((await people.getAttribute('aria-expanded')) !== 'true')
+      await people.click();
+    const row = page
+      .locator('.participant-entry')
+      .filter({ hasText: 'Phase moderator' });
+    const setRole = async (label) => {
+      await row.locator('.participant-trigger').click();
+      await row
+        .getByRole('menuitemradio', { name: label, exact: true })
+        .click();
+      await expect(row.locator('.participant-role')).toHaveText(label);
+    };
+    await setRole('Модератор');
+    await moderator
+      .getByRole('button', { name: 'Управление', exact: true })
+      .click();
+    const moderatorControls = moderator.locator('.phase-controls');
+    const moderatorMenu = moderatorControls.getByRole('menu');
+    const moderatorTrigger = moderatorControls.getByRole('button', {
+      name: 'Другие переходы',
+      exact: true,
+    });
+    await moderatorTrigger.click();
+    await expect(moderatorMenu.getByRole('menuitem').first()).toBeFocused();
+    const ownerControls = page.locator('.controls-toggle');
+    if ((await ownerControls.getAttribute('aria-expanded')) !== 'true')
+      await ownerControls.click();
+    await page.locator('.phase-controls .phase-next').click();
+    await expect(moderator.locator('.phase-label')).toHaveText('Обсуждение');
+    await expect(moderatorMenu).toHaveCount(0);
+    await moderatorTrigger.click();
+    await expect(moderatorMenu.getByRole('menuitem').first()).toBeFocused();
+    if ((await people.getAttribute('aria-expanded')) !== 'true')
+      await people.click();
+    await setRole('Участник');
+    await expect(moderatorControls).toHaveCount(0);
+    await expect(moderatorMenu).toHaveCount(0);
+  } finally {
+    await moderatorContext.close();
+  }
+});
+
+test('participant role menu preserves an equal late users snapshot and closes for actual guard changes', async ({
+  page,
+  browser,
+  baseURL,
+}, testInfo) => {
+  test.setTimeout(90000);
+  await page.setViewportSize({ width: 1440, height: 950 });
+  const errors = [];
+  page.on('pageerror', (error) => errors.push(error.message));
+  const wire = await interceptBoard(page);
+  const delivered = new Set();
+  page.on('websocket', (socket) =>
+    socket.on('framereceived', (frame) => {
+      const packet = parseSocketPacket(frame.payload);
+      if (packet?.event === 'board:state')
+        delivered.add(packet.payload.requestId);
+    }),
+  );
+  const boardId = await openBoard(page, 'Late participant role snapshot');
+  await add(page, 0, 'Presentation guard target');
+  const peerName = 'Role snapshot peer';
+  const peerContext = await browser.newContext({
+    baseURL,
+    viewport: { width: 1440, height: 950 },
+  });
+  const subjectContext = await browser.newContext({
+    baseURL,
+    viewport: { width: 1440, height: 950 },
+  });
+  const moderatorContext = await browser.newContext({
+    baseURL,
+    viewport: { width: 1440, height: 950 },
+  });
+  const remoteModerator = await moderatorContext.newPage();
+  remoteModerator.on('pageerror', (error) => errors.push(error.message));
+  const moderatorWire = await interceptBoard(remoteModerator);
+  const frames = (target) =>
+    target.evaluate(
+      () =>
+        new Promise((resolve) =>
+          requestAnimationFrame(() => requestAnimationFrame(resolve)),
+        ),
+    );
+  const roleRow = (target, name = peerName) =>
+    target.locator('.participant-entry').filter({ hasText: name });
+  const openRole = async (target, name = peerName) => {
+    const people = target.locator('.participants-toggle');
+    if ((await people.getAttribute('aria-expanded')) !== 'true')
+      await people.click();
+    await expect(
+      target.locator('.sidebar-enter-active, .sidebar-leave-active'),
+    ).toHaveCount(0);
+    await roleRow(target, name).locator('.participant-trigger').click();
+    await expect(roleRow(target, name).getByRole('menu')).toBeVisible();
+  };
+  const changeRole = async (target, transport, label, name = peerName) => {
+    const acknowledgements = () =>
+      transport.received.filter(
+        (entry) => entry.response && entry.command?.event === 'role:set',
+      ).length;
+    const before = acknowledgements();
+    await openRole(target, name);
+    await roleRow(target, name)
+      .getByRole('menuitemradio', { name: label, exact: true })
+      .click();
+    await expect.poll(acknowledgements).toBe(before + 1);
+    await expect(roleRow(target, name).locator('.participant-role')).toHaveText(
+      label,
+    );
+    await expect(roleRow(target, name).getByRole('menu')).toHaveCount(0);
+    // Exclude the command's own asynchronous close before opening another menu.
+    await frames(target);
+  };
+  try {
+    const peer = await peerContext.newPage();
+    peer.on('pageerror', (error) => errors.push(error.message));
+    await login(peer, peerName);
+    await peer.goto(`/board/${boardId}`);
+    await expect(peer.locator('.board-page')).toHaveAttribute(
+      'data-connection',
+      'connected',
+    );
+    const moderatorName = 'Role snapshot moderator';
+    await login(remoteModerator, moderatorName);
+    await remoteModerator.goto(`/board/${boardId}`);
+    await expect(remoteModerator.locator('.board-page')).toHaveAttribute(
+      'data-connection',
+      'connected',
+    );
+    await expect(roleRow(page).locator('.participant-role')).toHaveText(
+      'Участник',
+    );
+    await changeRole(page, wire, 'Модератор', moderatorName);
+    let captured = false;
+    wire.filter = (entry) => {
+      if (
+        !captured &&
+        entry.event === 'board:state' &&
+        entry.payload.users?.some(
+          (user) => user.name === peerName && user.role === 'readonly',
+        )
+      ) {
+        captured = true;
+        return 'hold';
+      }
+    };
+    await changeRole(page, wire, 'Наблюдатель');
+    await expect.poll(() => wire.held.length).toBe(1);
+    await page.evaluate(() => {
+      window.roleMenuScrollEvents = [];
+      document.addEventListener(
+        'scroll',
+        (event) =>
+          window.roleMenuScrollEvents.push({
+            tag: event.target.tagName,
+            className: event.target.className,
+            top: event.target.scrollTop,
+          }),
+        true,
+      );
+    });
+    const inspect = () =>
+      page.evaluate(() => {
+        const roles = {
+          Владелец: 'owner',
+          Модератор: 'moderator',
+          Участник: 'participant',
+          Наблюдатель: 'readonly',
+        };
+        return {
+          idRoles: [...document.querySelectorAll('.participant-entry')]
+            .map((entry) => [
+              entry.dataset.userId,
+              roles[
+                entry.querySelector('.participant-role').textContent.trim()
+              ],
+            ])
+            .sort((a, b) => a[0].localeCompare(b[0])),
+          connection: document.querySelector('.board-page').dataset.connection,
+          presenting: document
+            .querySelector('.board-page')
+            .classList.contains('is-presenting'),
+          scroll: {
+            x: scrollX,
+            y: scrollY,
+            list: document.querySelector('.participant-list').scrollTop,
+          },
+          scrollEvents: window.roleMenuScrollEvents,
+        };
+      });
+    const row = roleRow(page);
+    const selected = row.getByRole('menuitemradio', {
+      name: 'Наблюдатель',
+      exact: true,
+    });
+    await openRole(page);
+    await expect(selected).toBeFocused();
+    await frames(page);
+    const before = await inspect();
+    const held = wire.held[0];
+    expect(
+      held.payload.users
+        .map((user) => [user.id, user.role])
+        .sort((a, b) => a[0].localeCompare(b[0])),
+    ).toEqual(before.idRoles);
+    held.release();
+    await expect.poll(() => delivered.has(held.payload.requestId)).toBe(true);
+    await frames(page);
+    const after = await inspect();
+    expect(after).toEqual(before);
+    await expect(row.getByRole('menu')).toBeVisible();
+    await expect(selected).toBeChecked();
+    await expect(selected).toBeFocused();
+    await testInfo.attach('native-equal-role-snapshot', {
+      contentType: 'application/json',
+      body: JSON.stringify({
+        requestId: held.payload.requestId,
+        before,
+        after,
+      }),
+    });
+
+    // Another actor performs the mutation: this client must close via its guard.
+    await changeRole(remoteModerator, moderatorWire, 'Участник');
+    await expect(row.getByRole('menu')).toHaveCount(0);
+    await expect(row.locator('.participant-trigger')).toBeFocused();
+    await openRole(page);
+    wire.disconnect();
+    await expect(page.locator('.board-page')).not.toHaveAttribute(
+      'data-connection',
+      'connected',
+    );
+    await expect(row.getByRole('menu')).toHaveCount(0);
+    await expect(page.locator('.board-page')).toHaveAttribute(
+      'data-connection',
+      'connected',
+    );
+    await expect(row.locator('.participant-trigger')).toBeEnabled();
+
+    await changeRole(page, wire, 'Модератор');
+    const controls = remoteModerator.locator('.controls-toggle');
+    if ((await controls.getAttribute('aria-expanded')) !== 'true')
+      await controls.click();
+    await expect(
+      remoteModerator.locator('.sidebar-enter-active, .sidebar-leave-active'),
+    ).toHaveCount(0);
+    await remoteModerator
+      .getByRole('button', { name: 'Другие переходы', exact: true })
+      .click();
+    await remoteModerator
+      .getByRole('menuitem', { name: 'Обсуждение', exact: true })
+      .click();
+    await expect(peer.locator('.phase-label')).toHaveText('Обсуждение');
+    await expect(page.locator('.phase-label')).toHaveText('Обсуждение');
+    await openRole(page);
+    await peer.locator('.retro-card .card-menu > button').first().click();
+    await peer
+      .getByRole('menuitem', { name: 'Презентация', exact: true })
+      .click();
+    await expect(page.locator('.board-page')).toHaveClass(/is-presenting/);
+    await expect(page.locator('.participant-role-menu')).toHaveCount(0);
+    await expect
+      .poll(() =>
+        page.evaluate(
+          (peerId) => {
+            const active = document.activeElement;
+            return (
+              active?.id === 'presentation-heading' ||
+              active ===
+                document.querySelector(
+                  `[data-user-id="${peerId}"] .participant-trigger`,
+                )
+            );
+          },
+          held.payload.users.find((user) => user.name === peerName).id,
+        ),
+      )
+      .toBe(true);
+    await peer.locator('.presentation-picker .presentation-stop').click();
+    await expect(page.locator('.board-page')).not.toHaveClass(/is-presenting/);
+    await expect(peer.locator('.board-page')).not.toHaveClass(/is-presenting/);
+
+    const subject = await subjectContext.newPage();
+    subject.on('pageerror', (error) => errors.push(error.message));
+    const subjectName = 'Role fallback subject';
+    await login(subject, subjectName);
+    await subject.goto(`/board/${boardId}`);
+    await expect(
+      roleRow(peer, subjectName).locator('.participant-role'),
+    ).toHaveText('Участник');
+    await openRole(peer, subjectName);
+    await changeRole(page, wire, 'Участник');
+    await expect(peer.locator('.participant-role-menu')).toHaveCount(0);
+    await expect(peer.locator('.participants-panel h2')).toBeFocused();
+    expect(errors).toEqual([]);
+  } finally {
+    await moderatorContext.close();
+    await subjectContext.close();
+    await peerContext.close();
+  }
+});
+
 test('phase split button follows the flow and offers only alternative transitions in its menu', async ({
   page,
 }) => {
@@ -279,7 +674,7 @@ test('phase split button follows the flow and offers only alternative transition
   await next.click();
   await page
     .getByRole('dialog')
-    .getByRole('button', { name: 'Отмена', exact: true })
+    .getByRole('button', { name: 'Назад', exact: true })
     .click();
   await expect(page.locator('.phase-label')).toHaveText('Обсуждение');
   await next.click();
@@ -675,10 +1070,17 @@ test('participants appear once and roles change from a row menu during brainstor
     await page.locator('.participants-panel h2').click();
     await expect(row.getByRole('menu')).toHaveCount(0);
     await trigger.click();
-    await page
+    // The role popup can cover the neighbouring row; use the exposed sidebar
+    // gutter beside that row to exercise a real outside pointer dismissal.
+    const ownerBounds = await page
       .locator('.participant-row')
       .filter({ hasText: 'UX owner' })
-      .click();
+      .boundingBox();
+    const panelBounds = await page.locator('.participants-panel').boundingBox();
+    await page.mouse.click(
+      panelBounds.x + 4,
+      ownerBounds.y + ownerBounds.height / 2,
+    );
     await expect(row.getByRole('menu')).toHaveCount(0);
     await trigger.click();
     await page.locator('.board-title-line').click();
@@ -1142,13 +1544,7 @@ test('participant rows stay opaque during card and comment commands', async ({
   browserName,
 }) => {
   await page.setViewportSize({ width: 1600, height: 950 });
-  const boardId = await openBoard(page);
-  await seed(page, boardId, async (pool) => {
-    await pool.query('UPDATE boards SET name = $1 WHERE id = $2', [
-      'Test',
-      boardId,
-    ]);
-  });
+  await openBoard(page, 'Test');
   const visitorContext = await browser.newContext();
   try {
     const visitor = await visitorContext.newPage();
@@ -1316,7 +1712,7 @@ test('card action menus close outside and on dots, and HTML confirmations cancel
   });
   await expect(dialog).toBeVisible();
   await expect(
-    dialog.getByRole('button', { name: 'Отмена', exact: true }),
+    dialog.getByRole('button', { name: 'Не удалять', exact: true }),
   ).toBeFocused();
   await page.keyboard.press('Escape');
   await expect(dialog).toHaveCount(0);
@@ -1325,11 +1721,10 @@ test('card action menus close outside and on dots, and HTML confirmations cancel
   await trigger.click();
   await page.getByRole('menuitem', { name: 'Удалить', exact: true }).click();
   await page.mouse.click(5, 5);
-  await expect(dialog).toHaveCount(0);
+  await expect(dialog).toBeVisible();
+  await expect(dialog.locator('.modal-header button')).toHaveCount(0);
   await expect(card).toBeVisible();
-  await trigger.click();
-  await page.getByRole('menuitem', { name: 'Удалить', exact: true }).click();
-  await dialog.getByRole('button', { name: 'Отмена', exact: true }).click();
+  await dialog.getByRole('button', { name: 'Не удалять', exact: true }).click();
   await expect(card).toBeVisible();
   await card.getByRole('button', { name: 'Показать комментарии' }).click();
   await card
@@ -1341,7 +1736,7 @@ test('card action menus close outside and on dots, and HTML confirmations cancel
   await comment.getByRole('button', { name: 'Удалить', exact: true }).click();
   await page
     .getByRole('dialog')
-    .getByRole('button', { name: 'Отмена', exact: true })
+    .getByRole('button', { name: 'Не удалять', exact: true })
     .click();
   await expect(comment).toBeVisible();
   await comment.getByRole('button', { name: 'Удалить', exact: true }).click();
@@ -1362,7 +1757,7 @@ test('card action menus close outside and on dots, and HTML confirmations cancel
   await page.getByRole('menuitem', { name: 'Удалить', exact: true }).click();
   await page
     .getByRole('dialog')
-    .getByRole('button', { name: 'Отмена', exact: true })
+    .getByRole('button', { name: 'Не удалять', exact: true })
     .click();
   await expect(tile).toBeVisible();
   await tile.getByRole('button', { name: 'Действия', exact: true }).click();
@@ -1428,14 +1823,17 @@ test('template and color dropdowns work inside the creation dialog and profile l
   await expect(dialog).toBeVisible();
   await expect(template).toBeFocused();
   await dialog.getByRole('button', { name: 'Отмена', exact: true }).click();
+  await page
+    .locator('.confirmation-dialog')
+    .getByRole('button', { name: 'Не сохранять', exact: true })
+    .click();
   await page.goto('/profile');
   await expect(page.locator('select')).toHaveCount(0);
   const language = page
     .locator('.profile-language')
-    .getByRole('button', { name: 'Язык', exact: true });
+    .getByRole('button', { name: /^Язык:/ });
   await language.click();
   await page
-    .locator('.profile-language')
     .getByRole('menuitemradio', { name: 'English', exact: true })
     .click();
   await expect(page.locator('html')).toHaveAttribute('lang', 'en');

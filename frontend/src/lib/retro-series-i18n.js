@@ -38,7 +38,7 @@ export const retroSeriesMessages = {
       'Исходные обязательства из доступных предыдущих встреч этой серии.',
     noInherited: 'Нет доступных незавершённых задач прошлых встреч.',
     sourceMeeting: 'Исходная встреча',
-    refresh: 'Обновить данные',
+    refresh: 'Обновить',
     noHistory: 'Нет доступных встреч серии.',
     search: 'Название доски',
     searchPlaceholder: 'Поиск по названию доски…',
@@ -124,7 +124,7 @@ export const retroSeriesMessages = {
     noInherited:
       'No accessible unfinished action items from previous meetings.',
     sourceMeeting: 'Source meeting',
-    refresh: 'Refresh details',
+    refresh: 'Refresh',
     noHistory: 'No accessible series meetings.',
     search: 'Board title',
     searchPlaceholder: 'Search by board title…',

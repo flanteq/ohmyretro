@@ -46,11 +46,31 @@ cards. Selecting another card changes it for the whole team without ending the
 presentation or resetting the timer. The **Previously shown** marker helps navigation
 but does not prevent selecting a card again.
 
-Everyone sees the current phase timer. A presenter can open the usual settings
+The timer is always visible to everyone in the board toolbar and during
+presentations.
+A clock with a play or stop marker shows its state. Before the first start and
+after a manual stop it shows `--:--`. When time runs out, `0:00` remains for one
+minute, then changes to `--:--` unless a new timer starts. The indicator does not
+open settings. A presenter can open the usual settings
 and change the timer while keeping the presentation active. One panel is open
 on the right: either cards or settings. Switching between panels preserves
 their space, so the presented card does not move. Explicitly closing a panel
 releases that space.
+
+Owners and moderators can turn off **Automatic phase transitions** in the
+timer controls. When disabled, expiry keeps the current phase and presentation,
+which is useful for discussing individual topics. When enabled, expiry advances
+the meeting to the next phase, or finishes it after discussion. The next phase's
+timer never starts automatically. This shared board setting survives reloads.
+Changes apply to a timer that has not expired; an ended timer is neither restarted
+nor used to advance the phase retroactively.
+
+During the final ten seconds, a short tone sounds once per second. The control
+beside the indicator lets each participant, including observers, mute their own
+sound. This personal preference is saved in the current browser. A click or tap
+may be required to enable browser audio; the control indicates when audio is not
+yet available. Sounds are not guaranteed in a hidden tab or on a sleeping device,
+and missed sounds are never replayed when returning.
 
 ## Reactions and asking to speak
 

@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createSSRApp, nextTick, ref } from 'vue';
 import { renderToString } from 'vue/server-renderer';
 const harness = vi.hoisted(() => ({
+  api: vi.fn(),
   mutate: vi.fn(),
   push: vi.fn(),
   report: vi.fn(),
@@ -11,6 +12,7 @@ vi.mock('vue-router', () => ({
   onBeforeRouteLeave: vi.fn(),
 }));
 vi.mock('../src/lib/api', () => ({
+  api: harness.api,
   createBoardApiScope: () =>
     Object.assign(harness.mutate, { dispose: vi.fn() }),
 }));
@@ -103,6 +105,7 @@ async function form(component, props) {
   return { html, setup: instance.setupState };
 }
 beforeEach(() => {
+  harness.api.mockReset();
   harness.mutate.mockReset().mockResolvedValue({
     ok: true,
     status: 'applied',

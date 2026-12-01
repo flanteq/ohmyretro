@@ -20,6 +20,8 @@ async function setup(page, options = {}) {
     if (route.request().method() !== 'GET') return route.fallback();
     const value = fixture.snapshot();
     value.lifecycleGeneration = '0';
+    value.freshnessConfirmationVersion = 1;
+    value.currentSourceDigest = 'a'.repeat(64);
     value.savedResult = {
       ...value.savedResult,
       contentRevision: content,
@@ -46,6 +48,8 @@ async function setup(page, options = {}) {
         sourceFormat: format,
         edited,
         editedAt: edited ? '2026-11-28T12:00:00Z' : null,
+        freshnessConfirmationVersion: 1,
+        currentSourceDigest: 'a'.repeat(64),
       },
     }),
   );
@@ -174,6 +178,9 @@ test('conflict retains the draft and Escape asks before discarding', async ({
   await page.getByRole('button', { name: 'Save', exact: true }).click();
   await expect(code).toHaveValue('My unsaved private draft');
   await expect(page.getByText(/saved summary changed/)).toBeVisible();
+  await expect(
+    page.getByRole('button', { name: 'Save', exact: true }),
+  ).toBeEnabled();
   await page.keyboard.press('Escape');
   await expect(
     page.getByRole('dialog', { name: 'Discard changes?' }),
@@ -289,6 +296,10 @@ for (const width of [1280, 390, 320]) {
       ),
     ).toBeVisible();
     await expect(cancel).toBeEnabled();
+    if (width === 320)
+      await expect(page.locator('.ai-summary-dialog')).toHaveClass(
+        /ai-saved-compact/,
+      );
     const geometry = await page
       .locator('.ai-edit-result')
       .evaluate((section) => {

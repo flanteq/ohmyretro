@@ -387,7 +387,10 @@ test('profile photo cropping and upload for an authenticated account', async ({
   });
   await expect(page.getByRole('dialog')).toBeVisible();
   await expect(page.locator('canvas')).toBeVisible();
-  await page.getByRole('button', { name: 'Сохранить', exact: true }).click();
+  await page
+    .getByRole('dialog')
+    .getByRole('button', { name: 'Сохранить', exact: true })
+    .click();
   await expect(page.getByRole('dialog')).toHaveCount(0);
   await expect(page.locator('.profile-identity img')).toHaveAttribute(
     'src',

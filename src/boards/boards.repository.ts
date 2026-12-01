@@ -653,7 +653,7 @@ export class BoardsRepository {
             hide_ideas = CASE WHEN $2::board_phase IN ('voting','discussion','closed') THEN false ELSE hide_ideas END,
             hide_votes = CASE WHEN $2::board_phase IN ('discussion','closed') THEN false ELSE hide_votes END
           WHERE id = $1 AND ($3::board_phase IS NULL OR phase = $3)
-          RETURNING id, name, phase, max_likes, created_at, is_guest, expires_at,hide_ideas,hide_votes,anonymous
+          RETURNING id, name, phase, max_likes, created_at, is_guest, expires_at,hide_ideas,hide_votes,anonymous,timer_auto_transition
         `,
         [boardId, phase, expectedPhase ?? null],
       );
@@ -706,7 +706,7 @@ export class BoardsRepository {
       // Runtime grace may expire while the SQL board lock is waiting.
       if (shouldAdvance && !shouldAdvance()) return [];
       const { rows: timers } = await client.query<BoardTimerRow>(
-        `UPDATE board_timer SET is_running = false, started_at = NULL
+        `UPDATE board_timer SET is_running = false
          WHERE board_id = ANY($1::uuid[]) AND is_running AND started_at IS NOT NULL
            AND started_at + duration_minutes * INTERVAL '1 minute' <= clock_timestamp()
          RETURNING board_id, duration_minutes, started_at, is_running`,
@@ -715,15 +715,15 @@ export class BoardsRepository {
       if (!timers.length) return [];
       const { rows: boards } = await client.query<BoardPhaseState>(
         `UPDATE boards SET commit_revision=commit_revision+1,
-           hide_ideas=false,
-           hide_votes=CASE WHEN phase IN ('voting','discussion') THEN false ELSE hide_votes END,
-           phase = CASE phase
+           hide_ideas=CASE WHEN timer_auto_transition THEN false ELSE hide_ideas END,
+           hide_votes=CASE WHEN timer_auto_transition AND phase IN ('voting','discussion') THEN false ELSE hide_votes END,
+           phase = CASE WHEN NOT timer_auto_transition THEN phase ELSE CASE phase
            WHEN 'brainstorm' THEN 'voting'::board_phase
            WHEN 'voting' THEN 'discussion'::board_phase
            WHEN 'discussion' THEN 'closed'::board_phase
-         END
+         END END
          WHERE id = ANY($1::uuid[])
-         RETURNING id, name, phase, max_likes, created_at, is_guest, expires_at,hide_ideas,hide_votes,anonymous, commit_revision`,
+         RETURNING id, name, phase, max_likes, created_at, is_guest, expires_at,hide_ideas,hide_votes,anonymous,timer_auto_transition, commit_revision`,
         [timers.map((timer) => timer.board_id)],
       );
       const byBoard = new Map(
