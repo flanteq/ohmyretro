@@ -630,6 +630,13 @@ export class AiSummaryService implements OnApplicationBootstrap {
     unavailableReason: string | null,
     previousQuota: ReturnType<AiSummaryService['quotaState']> | undefined,
   ) {
+    if (unavailableReason)
+      return {
+        system: { route: null, errorCode: null },
+        profiles: [],
+        defaultProfileId: null,
+        unavailableReason,
+      };
     const profiles = await this.profiles.list(db, user.sub, 'generative');
     let route: ReturnType<RouteResolver['publicRoute']> | null = null;
     let errorCode: string | null = null;
@@ -638,14 +645,12 @@ export class AiSummaryService implements OnApplicationBootstrap {
       route = this.routes.publicRoute(
         this.routes.resolve(user.sub, null).route,
       );
-      if (!unavailableReason) {
-        const policy = this.policy('server_default');
-        quota =
-          previousQuota?.kind === policy
-            ? previousQuota
-            : this.quotaState(await this.quota.inspect(db, user.sub, policy));
-        if (!quota.available) errorCode = 'AI_DAILY_QUOTA_EXCEEDED';
-      }
+      const policy = this.policy('server_default');
+      quota =
+        previousQuota?.kind === policy
+          ? previousQuota
+          : this.quotaState(await this.quota.inspect(db, user.sub, policy));
+      if (!quota.available) errorCode = 'AI_DAILY_QUOTA_EXCEEDED';
     } catch (error) {
       errorCode =
         error instanceof AiSummaryError ? error.message : 'AI_UNAVAILABLE';

@@ -70,6 +70,9 @@ r3Describe('Persisted-card prerequisite for new AI generations', () => {
     const profile = jest
       .spyOn(service.repo, 'profile')
       .mockRejectedValue(Error('profile must not be read'));
+    const profiles = jest
+      .spyOn(service.profiles, 'list')
+      .mockRejectedValue(Error('named profiles must not be read'));
     const route = jest
       .spyOn(service.routes, 'resolve')
       .mockImplementation(() => {
@@ -80,9 +83,16 @@ r3Describe('Persisted-card prerequisite for new AI generations', () => {
       .mockRejectedValue(Error('quota must not be read'));
     expect(await service.read(owner, board.id)).toMatchObject({
       capabilities: { canGenerate: false, unavailableReason: 'AI_EMPTY_BOARD' },
+      routeOptions: {
+        system: { route: null, errorCode: null },
+        profiles: [],
+        defaultProfileId: null,
+        unavailableReason: 'AI_EMPTY_BOARD',
+      },
     });
     expect(errorStatus('AI_EMPTY_BOARD')).toBe(409);
     expect(profile).not.toHaveBeenCalled();
+    expect(profiles).not.toHaveBeenCalled();
     expect(route).not.toHaveBeenCalled();
     expect(quota).not.toHaveBeenCalled();
     expect(await state()).toEqual(before);
