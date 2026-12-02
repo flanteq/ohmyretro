@@ -71,9 +71,12 @@ jobs:
           node scripts/ci/check-test-results.cjs test-results/server.json
       - name: Client regressions
         run: |
-          pnpm exec vitest run --config frontend/vite.config.mjs --reporter=json --outputFile=test-results/client.json
-          node scripts/ci/check-test-results.cjs test-results/client.json
+          report="$PWD/test-results/client.json"
+          pnpm exec vitest run --config frontend/vite.config.mjs --reporter=json --outputFile="$report"
+          node scripts/ci/check-test-results.cjs "$report"
       - name: Full migration failure and recovery checks
+        env:
+          R2_TEST_DATABASE_URL: ${{ env.R2_MIGRATION_TEST_DATABASE_URL }}
         run: pnpm run test:migrations
       - name: Build server and client
         run: pnpm run build
