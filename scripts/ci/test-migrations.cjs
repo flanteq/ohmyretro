@@ -58,10 +58,10 @@ function child(url, directory) {
     }),
   };
 }
-async function waitFor(pool, sql) {
+async function waitFor(pool, sql, params) {
   const end = Date.now() + 15000;
   while (Date.now() < end) {
-    if (Number((await pool.query(sql)).rows[0].n)) return;
+    if (Number((await pool.query(sql, params)).rows[0].n)) return;
     await new Promise((resolve) => setTimeout(resolve, 25));
   }
   throw Error('MIGRATION_TEST_WAIT_TIMEOUT');
@@ -79,38 +79,53 @@ async function main() {
     connectionString: target.href,
     max: 2,
     connectionTimeoutMillis: 5000,
+    statement_timeout: 20000,
   });
-  assert.equal(
-    (await admin.query('SELECT current_database() AS name')).rows[0].name,
-    target.pathname.slice(1),
-  );
   async function fixture(title, test) {
     const name = `retro_migration_${randomBytes(8).toString('hex')}`;
     const url = new URL(target);
     url.pathname = `/${name}`;
     const directory = await fs.mkdtemp(join(tmpdir(), 'migration-'));
-    await admin.query(`CREATE DATABASE "${name}" STRATEGY FILE_COPY`);
-    const pool = new Pool({
-      connectionString: url.href,
-      max: 4,
-      connectionTimeoutMillis: 5000,
-      statement_timeout: 20000,
-    });
-    const config = testConfigForDatabase(url.href);
+    let databaseCreated = false;
+    let pool;
     try {
+      await admin.query(`CREATE DATABASE "${name}" STRATEGY FILE_COPY`);
+      databaseCreated = true;
+      pool = new Pool({
+        connectionString: url.href,
+        max: 4,
+        connectionTimeoutMillis: 5000,
+        statement_timeout: 20000,
+      });
+      const config = testConfigForDatabase(url.href);
       for (const file of await manifest())
         await fs.copyFile(join(source, file.name), join(directory, file.name));
       const run = () => runMigrations({ config, directory });
       await test({ pool, directory, run, url: url.href });
-      count++;
-      console.log(`PASS ${title}`);
     } finally {
-      await pool.end();
-      await admin.query(`DROP DATABASE "${name}" WITH (FORCE)`);
-      await fs.rm(directory, { recursive: true, force: true });
+      try {
+        await pool?.end();
+        if (databaseCreated) {
+          // Pool.end() can finish before PostgreSQL sees its idle clients disconnect.
+          await waitFor(
+            admin,
+            'SELECT (NOT EXISTS (SELECT 1 FROM pg_stat_activity WHERE datname = $1))::int AS n',
+            [name],
+          );
+          await admin.query(`DROP DATABASE "${name}"`);
+        }
+      } finally {
+        await fs.rm(directory, { recursive: true, force: true });
+      }
     }
+    count++;
+    console.log(`PASS ${title}`);
   }
   try {
+    assert.equal(
+      (await admin.query('SELECT current_database() AS name')).rows[0].name,
+      target.pathname.slice(1),
+    );
     await fixture(
       'fresh final schema, sparse preferences, UTC/defaults, six palettes and exact repeat',
       async ({ pool, run }) => {

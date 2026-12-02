@@ -1,5 +1,9 @@
-# Project-scoped team settings. Model, reasoning, provider and authentication
-# inherit the user's existing Codex configuration.
+# OhMyRetro project-scoped team settings.
+# Individual specialists override the model in .codex/agents/.
+# Provider and authentication inherit the user's Codex configuration.
+
+model = "gpt-6.2-sol"
+
 [agents]
 enabled = true
 max_concurrent_threads_per_session = 3

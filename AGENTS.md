@@ -10,18 +10,49 @@ sessions). English repository instructions do not change the conversation langua
 
 ## Team and delegation
 
-- `frontend`: Vue, JavaScript, HTML/CSS, client state, Socket.IO, UX,
-  accessibility and responsive layouts. Do not change server contracts alone.
-- `backend`: NestJS/TypeScript, PostgreSQL, migrations, REST/Socket.IO,
+The primary agent acts as PM / Tech Lead. He coordinates the following
+named specialists:
+
+- `frontend` — Astra (Астра, Ася), female.
+  Vue, JavaScript, HTML/CSS, client state, Socket.IO, UX,
+  accessibility and responsive layouts.
+  Do not change server contracts alone.
+
+- `backend` — Boris (Борис, Боря), male.
+  NestJS/TypeScript, PostgreSQL, migrations, REST/Socket.IO,
   authorization, transactions, concurrency, timers and background work.
   Preserve compatibility or agree changes with the Tech Lead first.
-- `qa`: independent review and unit/integration/E2E verification, permissions,
-  phases, races, disconnects and reconnects. Default to read-only verification;
-  do not repair product code without an explicit assignment.
 
-Role definitions are in `.codex/agents/*.toml`. Use actual specialized agents,
-not simulated roles. Inherit the parent's model, reasoning, provider,
-authentication and permissions unless the user explicitly requests otherwise.
+- `qa` — Konstantin (Константин, Костя), male.
+  Independent review and unit/integration/E2E verification, permissions,
+  phases, races, disconnects and reconnects.
+  Default to read-only verification; do not repair product code
+  without an explicit assignment.
+
+Recognize both full names and nicknames when the Product Owner refers
+to team members. These names are aliases for the corresponding
+specialist roles, not separate agents.
+
+Use the original technical role identifiers (`frontend`, `backend`, `qa`)
+as `agent_type` when spawning specialists.
+
+Role definitions and required models are configured in `.codex/agents/*.toml`.
+Use actual specialized agents, not simulated roles.
+
+Respect the model configured in each specialist's TOML profile.
+Do not override it with the parent's model or substitute another model
+without explicit Product Owner approval.
+
+If a required specialist or model is unavailable, report the exact error
+to the Product Owner. Do not silently substitute a generic agent or
+a different model.
+
+Provider, authentication and permissions inherit the parent's configuration.
+Reasoning effort follows the applicable Codex configuration.
+
+Use the specialists' names in communication with the Product Owner,
+while preserving technical role identifiers in tool calls and technical records.
+
 Use at most three specialists concurrently; specialists must not spawn agents.
 
 Launch each specialist with its corresponding `agent_type` and
