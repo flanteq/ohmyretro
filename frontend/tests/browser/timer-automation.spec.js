@@ -299,7 +299,11 @@ test('server advances phases for both clients and with no board viewers, stoppin
     await expect(page.locator('.phase-label')).toHaveText('Сбор идей');
     await start();
     await settings.click();
-    await card.locator('.card-menu > button').click();
+    await expect(page.locator('#board-controls')).toBeHidden();
+    const cardActions = card.locator('.card-menu > button');
+    await cardActions.scrollIntoViewIfNeeded();
+    await cardActions.click();
+    await expect(cardActions).toHaveAttribute('aria-expanded', 'true');
     await page
       .getByRole('menuitem', { name: 'Редактировать карточку', exact: true })
       .click();
