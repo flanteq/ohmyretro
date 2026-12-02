@@ -204,6 +204,8 @@ const extra = {
     welcomeHint:
       'Соберите мысли команды, найдите главное и решите, что делать дальше.',
     guestHint: 'Без регистрации. Гостевые доски хранятся 7 дней.',
+    projectGitHub: 'OhMyRetro на GitHub',
+    version: 'Версия',
     or: 'или',
     profile: 'Профиль',
     boards: 'Мои доски',
@@ -525,6 +527,8 @@ const extra = {
     welcomeHint:
       'Gather your team’s thoughts, find what matters and decide what comes next.',
     guestHint: 'No sign-up needed. Guest boards are kept for 7 days.',
+    projectGitHub: 'OhMyRetro on GitHub',
+    version: 'Version',
     or: 'or',
     profile: 'Profile',
     boards: 'My boards',

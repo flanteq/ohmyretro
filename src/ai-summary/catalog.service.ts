@@ -9,6 +9,7 @@ import { AiCrypto } from './crypto';
 import { AiSummaryError } from './errors';
 import { AiSummaryRepository } from './repository';
 import { RouteResolver } from './route';
+import { savedNamedProfile } from './named-profiles';
 import {
   CATALOG_CLOCK,
   CATALOG_EXECUTOR,
@@ -67,10 +68,23 @@ export class CatalogService {
       return result;
     });
   }
-  private snapshot(user: AuthUser, expectedRevision: string) {
+  private snapshot(
+    user: AuthUser,
+    expectedRevision: string,
+    profileId?: string,
+  ) {
     return this.read(user, async (db) => {
-      const profile = await this.repo.profile(db, user.sub);
-      if ((profile?.revision ?? '0') !== expectedRevision)
+      const legacy = await this.repo.profile(db, user.sub);
+      const named = profileId
+        ? await savedNamedProfile(db, user.sub, profileId)
+        : null;
+      if (named && named.type !== 'generative')
+        throw new AiSummaryError('AI_PROFILE_TYPE_MISMATCH');
+      const profile = named ?? legacy;
+      if (
+        (named?.profile_revision ?? profile?.revision ?? '0') !==
+        expectedRevision
+      )
         throw new AiSummaryError('AI_PROFILE_VERSION_CONFLICT');
       if (!this.routes.settings.enabled)
         throw new AiSummaryError('AI_DISABLED');
@@ -145,14 +159,23 @@ export class CatalogService {
     user: AuthUser,
     expectedRevision: unknown,
     signal: AbortSignal,
+    options: { profileId?: string; fresh?: boolean } = {},
   ): Promise<CatalogReply> {
     if (user.type === 'guest') throw new Error('GUESTS_FORBIDDEN');
     catalogRevision(expectedRevision);
-    const initial = await this.snapshot(user, expectedRevision);
+    const initial = await this.snapshot(
+      user,
+      expectedRevision,
+      options.profileId,
+    );
     this.prune();
-    const cached = this.cache.get(initial.key);
+    const cached = options.fresh ? undefined : this.cache.get(initial.key);
     const final = async () => {
-      const current = await this.snapshot(user, expectedRevision);
+      const current = await this.snapshot(
+        user,
+        expectedRevision,
+        options.profileId,
+      );
       if (current.key !== initial.key)
         throw new AiSummaryError('AI_PROFILE_VERSION_CONFLICT');
       if (signal.aborted) throw new AiSummaryError('AI_CATALOG_UNAVAILABLE');

@@ -9,7 +9,9 @@ describe('SPA board metadata API', () => {
     const config = testConfig({ app: { displayTimeZone: 'Europe/Berlin' } });
     const controller = new FrontendController(stub({}), unitSessions(), config);
     const projected = controller.config();
-    expect(projected.features).toEqual({ aiSummary: { enabled: false } });
+    expect(projected.features).toEqual({
+      aiSummary: { enabled: false, personalProfiles: false },
+    });
     expect(projected.displayTimeZone).toBe('Europe/Berlin');
     expect(projected.serverTime).toEqual(expect.any(Number));
     expect(projected.providers).toEqual({
@@ -27,11 +29,11 @@ describe('SPA board metadata API', () => {
     ]);
     expect(JSON.stringify(projected)).not.toContain(config.auth.jwtSecret);
   });
-  it('exposes only the loaded AI enabled hint, never route or credential metadata', () => {
+  it('exposes only AI capability flags, never route or credential metadata', () => {
     const config = testConfig({ ai: { summary: syntheticAiSummary() } });
     const controller = new FrontendController(stub({}), unitSessions(), config);
     expect(controller.config().features).toEqual({
-      aiSummary: { enabled: true },
+      aiSummary: { enabled: true, personalProfiles: true },
     });
     expect(JSON.stringify(controller.config())).not.toMatch(
       /fixture-model|synthetic-system-key|llm.example.invalid|identityKey/,

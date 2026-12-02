@@ -16,8 +16,14 @@ import {
 } from './types';
 import { transportPolicy } from './transport-policy';
 
-export const profileAad = (owner: string, generation: string) =>
-  `ai-profile:v1:${owner}:${generation}`;
+export const profileAad = (
+  owner: string,
+  generation: string,
+  id?: string | null,
+) =>
+  id
+    ? `ai-profile:v2:${owner}:${id}:${generation}`
+    : `ai-profile:v1:${owner}:${generation}`;
 export const jobAad = (job: string, owner: string, source: string) =>
   `ai-job:v1:${job}:${owner}:${source}`;
 export class RouteResolver {
@@ -75,6 +81,7 @@ export class RouteResolver {
     if (!own) throw new AiSummaryError('AI_CATALOG_NOT_READY');
     return {
       source: 'user_override',
+      ...(profile.profile_id ? { profileId: profile.profile_id } : {}),
       provider: own.provider,
       baseUrl: own.baseUrl,
       ...(own.accountId ? { accountId: own.accountId } : {}),
@@ -92,7 +99,7 @@ export class RouteResolver {
     try {
       const value = this.crypto.open<{ apiKey: string }>(
         profile.secret_envelope,
-        profileAad(owner, profile.credential_generation),
+        profileAad(owner, profile.credential_generation, profile.profile_id),
       );
       adapterHeaders(own, value.apiKey);
       return { apiKey: value.apiKey };
@@ -186,6 +193,7 @@ export class RouteResolver {
           transportMode: connection.transportMode,
           apiTrustProfile: connection.apiTrustProfile,
           credentialGeneration: connection.credentialGeneration,
+          ...(connection.profileId ? { profileId: connection.profileId } : {}),
         },
         proxy: this.settings.proxy,
         trust: this.trustPolicy,
@@ -306,7 +314,7 @@ export class RouteResolver {
         credentials.apiKey = override
           ? this.crypto.open<{ apiKey: string }>(
               profile.secret_envelope,
-              profileAad(owner, generation),
+              profileAad(owner, generation, profile.profile_id),
             ).apiKey
           : cfg.default!.auth.apiKey;
       if (mode === 'global_proxy') credentials.proxy = cfg.proxy;

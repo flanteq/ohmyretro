@@ -1,0 +1,80 @@
+export const AI_PROFILES_PATH = '/api/preferences/ai-profiles';
+export const profilePath = (id) =>
+  `${AI_PROFILES_PATH}/${encodeURIComponent(id)}`;
+
+export const aiProviders = [
+  { value: 'openai', label: 'OpenAI' },
+  { value: 'openai-compatible', label: 'OpenAI-compatible' },
+  { value: 'anthropic', label: 'Anthropic' },
+  { value: 'cloudflare-workers-ai', label: 'Cloudflare Workers AI' },
+];
+
+export function aiRouteProviderLabel(route) {
+  if (!route?.provider) return '—';
+  const { provider, authMode, recipient } = route;
+  // OpenAI profiles use the compatible adapter with a fixed service address.
+  const value =
+    provider === 'openai-compatible' &&
+    authMode === 'bearer' &&
+    recipient?.origin === 'https://api.openai.com' &&
+    recipient.basePath === '/v1'
+      ? 'openai'
+      : provider;
+  return (
+    aiProviders.find((option) => option.value === value)?.label ?? provider
+  );
+}
+
+export function routeChoices(options, t) {
+  if (!options) return [];
+  const { system, profiles = [] } = options;
+  const choices = [];
+  if (system) {
+    const reason =
+      system.errorCode ||
+      (system.quota?.available === false ? 'AI_DAILY_QUOTA_EXCEEDED' : null);
+    choices.push({
+      value: 'system',
+      label: t('app.aiSummary.systemChoice'),
+      selection: { source: 'system' },
+      disabled: Boolean(reason || !system.route),
+      reason,
+      model: system.route?.model,
+    });
+  }
+  for (const profile of profiles) {
+    if (profile.type !== 'generative') continue;
+    choices.push({
+      value: profile.id,
+      label: profile.name,
+      selection: { source: 'profile', profileId: profile.id },
+      disabled: profile.personalReadiness?.generationRouteReady !== true,
+      reason: profile.personalReadiness?.reason,
+      model: profile.route?.model,
+      revision: profile.routeRevision,
+    });
+  }
+  return choices;
+}
+
+export function initialRouteChoice(options, choices) {
+  const preferred = options.defaultProfileId || 'system';
+  if (choices.some((item) => item.value === preferred && !item.disabled))
+    return preferred;
+  const system = choices.find((item) => item.value === 'system');
+  if (
+    options.system?.route &&
+    system &&
+    (!system.disabled || system.reason === 'AI_DAILY_QUOTA_EXCEEDED') &&
+    (!options.defaultProfileId ||
+      !choices.some((item) => item.value !== 'system' && !item.disabled))
+  )
+    return 'system';
+  return '';
+}
+
+export function canRequestSummary(snapshot) {
+  if (!snapshot?.routeOptions)
+    return Boolean(snapshot?.capabilities?.canGenerate);
+  return !snapshot.routeOptions.unavailableReason;
+}

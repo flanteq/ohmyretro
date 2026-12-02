@@ -84,19 +84,26 @@ export type TransportRoute = Pick<
 export type PersonalConnection = Omit<SavedProviderOverride, 'model'> &
   TransportRoute & {
     source: 'user_override';
+    profileId?: string;
     profileRevision: string;
     credentialGeneration: string;
   };
 export type ProfileRow = {
   user_id: string;
+  profile_id?: string | null;
   revision: string;
   provider_override: SavedProviderOverride | null;
   transport_mode: 'direct' | 'global_proxy';
   credential_generation: string;
   secret_envelope: Envelope | null;
 };
+export type AiProfileType = 'generative' | 'embedding';
+export type AiRouteSelection =
+  | { source: 'system' }
+  | { source: 'profile'; profileId: string };
 export type FrozenRoute = {
   source: 'server_default' | 'user_override';
+  selection?: AiRouteSelection;
   provider: ProviderOverride['provider'];
   model: string;
   baseUrl: string;

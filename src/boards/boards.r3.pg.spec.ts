@@ -768,6 +768,75 @@ r3Describe('R16b-1 closed content PostgreSQL', () => {
     ).toMatchObject({ ok: false, code: 'BOARD_DELETE_CONFIRMATION_REQUIRED' });
     expect((await f.boards.getBoardById(board.id))!.phase).toBe('closed');
   });
+
+  it.each([true, false])(
+    'preserves assigned read-only access when role change is queued first: %s',
+    async (roleFirst) => {
+      const participant = await f.user('google');
+      const verifiedHash = 'verified-synthetic';
+      await f.pool.query('UPDATE boards SET password_hash=$2 WHERE id=$1', [
+        board.id,
+        verifiedHash,
+      ]);
+      await f.service.roleSet(
+        board.id,
+        participant.sub,
+        'participant',
+        'protected',
+      );
+      const request = commandIntent();
+      const verifyAccess = () =>
+        f.gateway.httpPasswordJoin(
+          board.id,
+          participant,
+          request,
+          verifiedHash,
+        );
+      const assignRole = () =>
+        f.gateway.handleUserToggleModerator(
+          body({ userId: participant.sub, role: 'readonly' as const }),
+          socket,
+        );
+
+      const lock = await f.observer.connect();
+      let first: Promise<unknown> | undefined;
+      let second: Promise<unknown> | undefined;
+      try {
+        await lock.query('BEGIN');
+        await lock.query('SELECT id FROM boards WHERE id=$1 FOR UPDATE', [
+          board.id,
+        ]);
+        const { rows } = await lock.query<{ pid: number }>(
+          'SELECT pg_backend_pid() AS pid',
+        );
+        first = roleFirst ? assignRole() : verifyAccess();
+        await waitBlockedBy(rows[0].pid);
+        second = roleFirst ? verifyAccess() : assignRole();
+      } finally {
+        await lock.query('ROLLBACK');
+        lock.release();
+      }
+      const [a, b] = await Promise.all([first, second]);
+      expect(roleFirst ? a : b).toMatchObject({ ok: true });
+      expect(roleFirst ? b : a).toMatchObject({ ok: true, status: 'noop' });
+      await expect(verifyAccess()).resolves.toMatchObject({
+        ok: true,
+        status: 'noop',
+        replayed: true,
+      });
+      expect(await f.service.roleGet(board.id, participant.sub)).toBe(
+        'readonly',
+      );
+      const roleEvents = f.events.filter(
+        (entry) => entry.event === 'event:role:set',
+      );
+      expect(roleEvents).toHaveLength(1);
+      expect(roleEvents[0].payload).toMatchObject({
+        client: participant.sub,
+        role: 'readonly',
+      });
+    },
+  );
 });
 
 r3Describe('R3 durable commands, repair and activity on PostgreSQL', () => {
@@ -1516,6 +1585,29 @@ r3Describe('R3 durable commands, repair and activity on PostgreSQL', () => {
         'verified-synthetic',
       ),
     ).toMatchObject({ ok: true, status: 'noop' });
+    expect(
+      (
+        await f.pool.query<{ last_activity_at: Date }>(
+          'SELECT last_activity_at FROM boards WHERE id=$1',
+          [board.id],
+        )
+      ).rows[0].last_activity_at,
+    ).toEqual(before);
+
+    await f.service.roleSet(board.id, participant.sub, 'readonly', 'protected');
+    expect(
+      await f.gateway.httpPasswordJoin(
+        board.id,
+        participant,
+        commandIntent(),
+        'verified-synthetic',
+      ),
+    ).toMatchObject({
+      ok: true,
+      status: 'noop',
+      value: { client: participant.sub, role: 'readonly' },
+    });
+    expect(await f.service.roleGet(board.id, participant.sub)).toBe('readonly');
     expect(
       (
         await f.pool.query<{ last_activity_at: Date }>(

@@ -22,15 +22,16 @@ export class AuthContextMiddleware implements NestMiddleware {
   ) {}
   async use(req: Request, res: Response, next: NextFunction) {
     try {
-      // Express matches route names without case sensitivity. Fold only this
-      // classifier; the request URL, params and immutable command input stay intact.
-      const path = logicalPath(
+      const logical = logicalPath(
         this.settings.config.app.basePath,
         req.originalUrl,
       )?.toLowerCase();
-      if (path === undefined) throw new NotFoundException();
+      if (logical === undefined) throw new NotFoundException();
+      if (!logical.startsWith('/api/')) return next();
+      // Match the router's case and optional final separator for policy lookup.
+      // Leave the actual request target, params and command input untouched.
+      const path = logical.replace(/\/$/, '');
       if (
-        !path.startsWith('/api/') ||
         [
           '/api/ui',
           '/api/health',
@@ -39,9 +40,7 @@ export class AuthContextMiddleware implements NestMiddleware {
         ].includes(path)
       )
         return next();
-      const api = path.startsWith('/api/');
       if (
-        api &&
         !['GET', 'HEAD', 'OPTIONS'].includes(req.method) &&
         !this.settings.allowed(req.headers.origin)
       )
@@ -61,15 +60,7 @@ export class AuthContextMiddleware implements NestMiddleware {
             sessionId: identity.session.id,
           }
         : { user: null, isAuthenticated: false, sessionId: null };
-      const publicPath =
-        /^\/api\/auth\//.test(path) ||
-        [
-          '/api/ui',
-          '/api/health',
-          '/api/health/ready',
-          '/api/health/live',
-        ].includes(path);
-      if (api && !publicPath) {
+      if (!path.startsWith('/api/auth/')) {
         if (!identity) throw new UnauthorizedException('AUTH_UNAUTHORIZED');
         if (req.headers['x-session-id'] !== identity.session.id)
           throw new ConflictException('SESSION_CHANGED');

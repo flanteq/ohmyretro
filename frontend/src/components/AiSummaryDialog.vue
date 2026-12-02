@@ -10,6 +10,13 @@ import {
   defineAsyncComponent,
 } from 'vue';
 import Modal from './Modal.vue';
+import ChoiceDropdown from './ChoiceDropdown.vue';
+import {
+  aiRouteProviderLabel,
+  canRequestSummary,
+  initialRouteChoice,
+  routeChoices,
+} from '../lib/ai-profiles';
 import AiSummaryContent from './AiSummaryContent.vue';
 import Icon from './Icon.vue';
 import HintTooltip from './HintTooltip.vue';
@@ -55,6 +62,8 @@ let clock,
   deleteConfirmation,
   savedObserver,
   savedFrame = 0,
+  previewAttempt = 0,
+  requiresRouteChoice = false,
   viewerDisposed = false;
 const viewerContent = ref(null),
   savedSection = ref(null),
@@ -422,8 +431,84 @@ const recoveryMessage = computed(() =>
 const expired = computed(
   () => state.preview && now.value >= Date.parse(state.preview.expiresAt),
 );
+const routing = computed(() =>
+  props.role === 'owner' ? state.data?.routeOptions : null,
+);
+const choices = computed(() => routeChoices(routing.value, t));
+const hasAvailableRoute = computed(() =>
+  choices.value.some((item) => !item.disabled),
+);
+const selectionId = ref('');
+const selectedRoute = computed(() =>
+  choices.value.find(
+    (item) => item.value === selectionId.value && !item.disabled,
+  ),
+);
+const quotaLimitedSystem = computed(() => {
+  const options = routing.value;
+  if (
+    options?.system?.route &&
+    choices.value.some(
+      (item) =>
+        item.value === 'system' && item.reason === 'AI_DAILY_QUOTA_EXCEEDED',
+    ) &&
+    initialRouteChoice(options, choices.value) === 'system'
+  )
+    return options.system;
+});
+const showQuotaLimit = computed(
+  () => selectionId.value === 'system' && Boolean(quotaLimitedSystem.value),
+);
+const routeMenu = computed(() => [
+  ...(selectionId.value
+    ? []
+    : [{ value: '', label: m('chooseProfile'), disabled: true }]),
+  ...choices.value.map((item) => ({
+    ...item,
+    label: [
+      item.label,
+      item.model,
+      item.disabled &&
+        item.value !== selectionId.value &&
+        (item.reason === 'AI_MODEL_REQUIRED'
+          ? m('profileModelMissing')
+          : aiErrorMessage(item.reason || 'AI_ROUTE_UNAVAILABLE', t)),
+    ]
+      .filter(Boolean)
+      .join(' · '),
+  })),
+]);
+const canPrepare = computed(() => canRequestSummary(state.data));
+const unavailableReason = computed(() =>
+  routing.value
+    ? routing.value.unavailableReason
+    : state.data?.capabilities.unavailableReason,
+);
+watch(
+  () => [selectedRoute.value?.value, selectedRoute.value?.revision],
+  ([id, revision], [oldId, oldRevision]) => {
+    if (
+      !consenting.value ||
+      !routing.value ||
+      !oldId ||
+      (id && (id !== oldId || revision === oldRevision))
+    )
+      return;
+    ++previewAttempt;
+    props.resource.clearPreview();
+    if (oldId !== 'system' || !showQuotaLimit.value) {
+      requiresRouteChoice = true;
+      selectionId.value = '';
+    }
+  },
+  { flush: 'sync' },
+);
 const quota = computed(
-  () => state.preview?.quota || state.errorDetails || state.data?.quota,
+  () =>
+    (showQuotaLimit.value ? quotaLimitedSystem.value.quota : null) ||
+    state.preview?.quota ||
+    state.errorDetails ||
+    state.data?.quota,
 );
 const showDeleteResult = computed(
   () =>
@@ -440,20 +525,44 @@ const showGenerate = computed(
     !state.data.activeJob &&
     !state.recovery,
 );
+const displayedRoute = computed(
+  () =>
+    state.preview?.route ||
+    (showQuotaLimit.value ? quotaLimitedSystem.value.route : null),
+);
+const showRouteDetails = computed(() =>
+  Boolean(displayedRoute.value || selectedRoute.value),
+);
+const personalSelection = computed(
+  () => selectedRoute.value?.selection.source === 'profile',
+);
+const previewSource = computed(() =>
+  m(
+    displayedRoute.value && displayedRoute.value.source !== 'server_default'
+      ? 'personal'
+      : 'server',
+  ),
+);
 const previewRecipient = computed(() => {
-  const route = state.preview?.route;
+  const route = displayedRoute.value;
   return route
     ? route.recipient.origin +
         (route.source === 'server_default' ? '' : route.recipient.basePath)
-    : '';
+    : '—';
 });
-const previewQuotaMessage = computed(
-  () =>
-    ({
-      system_daily: 'systemQuota',
-      personal_exempt: 'personalQuota',
-    })[state.preview?.quota?.kind],
-);
+const previewQuota = computed(() => {
+  if (showQuotaLimit.value) return m('quotaExhausted');
+  const value = state.preview?.quota;
+  if (value?.kind === 'personal_exempt') return m('quotaNotApplicable');
+  if (value?.kind === 'dev_bypass') return m('quotaUnlimited');
+  if (value?.kind !== 'system_daily') return '—';
+  const remaining =
+    value.remaining ??
+    (value.available === false
+      ? 0
+      : Math.max(0, (value.limit ?? 1) - (value.used ?? 0)));
+  return m('quotaRemaining').replace('{remaining}', remaining);
+});
 const time = (value) =>
   value
     ? formatInstant(value, locale.value, {
@@ -461,29 +570,83 @@ const time = (value) =>
         timeStyle: 'short',
       })
     : '';
-const quotaTime = (value) => {
-  if (!value) return '';
+const nextAvailable = computed(() => {
+  const nextAvailableAt = quota.value?.nextAvailableAt;
+  if (!nextAvailableAt) return '';
+  const timeZone = quota.value.timeZone || 'UTC';
   try {
-    return new Intl.DateTimeFormat(locale.value, {
+    const time = new Intl.DateTimeFormat(locale.value, {
       dateStyle: 'medium',
       timeStyle: 'short',
-      timeZone: quota.value?.timeZone || 'UTC',
-    }).format(new Date(value));
+      timeZone,
+    }).format(new Date(nextAvailableAt));
+    return `${m('nextAvailable').replace('{time}', time)} · ${timeZone} (${m('applicationZone')})`;
   } catch {
     return '';
   }
-};
-async function prepare() {
-  consenting.value = true;
-  await props.resource.prepare();
+});
+async function prepare(startNew = false) {
+  if (!consenting.value) {
+    selectionId.value =
+      routing.value && !requiresRouteChoice
+        ? initialRouteChoice(routing.value, choices.value)
+        : '';
+    consenting.value = true;
+  }
+  const own = ++previewAttempt;
+  if (startNew === true)
+    await props.resource.newRequest(selectedRoute.value?.selection);
+  else if (!routing.value || selectedRoute.value)
+    await props.resource.prepare(selectedRoute.value?.selection);
+  if (viewerDisposed || own !== previewAttempt || !consenting.value) return;
+  if (
+    routing.value &&
+    [
+      'AI_PROFILE_VERSION_CONFLICT',
+      'AI_PROFILE_NOT_FOUND',
+      'AI_CONFIRMATION_CHANGED',
+      'AI_ROUTE_CHANGED',
+      'AI_DAILY_QUOTA_EXCEEDED',
+    ].includes(state.error)
+  ) {
+    const reason = state.error;
+    const wasSystem = selectionId.value === 'system';
+    props.resource.clearPreview();
+    selectionId.value = '';
+    const refresh = previewAttempt;
+    await props.resource.read();
+    if (
+      !viewerDisposed &&
+      refresh === previewAttempt &&
+      consenting.value &&
+      !selectedRoute.value
+    ) {
+      if (
+        reason === 'AI_DAILY_QUOTA_EXCEEDED' &&
+        wasSystem &&
+        quotaLimitedSystem.value
+      )
+        selectionId.value = 'system';
+      state.error = reason;
+    }
+  }
+}
+function selectRoute(id) {
+  if (id === selectionId.value) return;
+  requiresRouteChoice = false;
+  props.resource.clearPreview();
+  selectionId.value = id;
+  prepare();
 }
 function back() {
+  ++previewAttempt;
   consenting.value = false;
   props.resource.clearPreview();
 }
 async function confirm() {
   await props.resource.confirm();
-  if (state.recovery || !state.preview) consenting.value = false;
+  if (state.recovery || (!state.preview && !showQuotaLimit.value))
+    consenting.value = false;
 }
 async function deleteSavedResult() {
   const target = state.data?.savedResult?.generationId;
@@ -649,49 +812,97 @@ onBeforeUnmount(() => {
         </div>
       </div>
       <template v-if="consenting">
-        <p v-if="state.previewBusy" role="status">{{ m('loading') }}</p>
-        <template v-if="state.preview">
-          <dl class="ai-route-meta">
-            <dt>{{ m('source') }}</dt>
-            <dd>
-              {{
-                m(
-                  state.preview.route.source === 'server_default'
-                    ? 'server'
-                    : 'personal',
-                )
-              }}
-            </dd>
+        <div v-if="routing" class="profile-preference-field">
+          <span>{{ m('launchConnection') }}</span>
+          <ChoiceDropdown
+            :model-value="selectionId"
+            :label="m('launchConnection')"
+            :options="routeMenu"
+            :disabled="state.busy || !state.fresh"
+            @update:model-value="selectRoute"
+          />
+          <div
+            v-if="!hasAvailableRoute && !showQuotaLimit"
+            class="ai-profile-setup"
+          >
+            <p class="hint">
+              {{ m('noGenerativeRoute') }}
+            </p>
+            <RouterLink
+              class="text-button"
+              :to="{ path: '/profile', query: { tab: 'ai' } }"
+            >
+              {{ m('personalProfilesLink') }}
+            </RouterLink>
+          </div>
+        </div>
+        <p v-if="state.previewBusy && !showRouteDetails" role="status">
+          {{ m('loading') }}
+        </p>
+        <template v-if="showRouteDetails">
+          <dl class="ai-route-meta" :aria-busy="state.previewBusy">
+            <template v-if="!routing">
+              <dt>{{ m('source') }}</dt>
+              <dd>{{ previewSource }}</dd>
+              <template v-if="state.preview?.profileName">
+                <dt>{{ m('profileName') }}</dt>
+                <dd>{{ state.preview.profileName }}</dd>
+              </template>
+            </template>
             <dt>{{ m('provider') }}</dt>
-            <dd>{{ state.preview.route.provider }}</dd>
+            <dd>{{ aiRouteProviderLabel(displayedRoute) }}</dd>
             <dt>{{ m('recipient') }}</dt>
             <dd>
-              {{ previewRecipient
-              }}<span
-                v-if="!state.preview.route.recipient.downstreamKnown"
+              <span v-if="state.previewBusy" role="status">{{
+                m('loading')
+              }}</span>
+              <template v-else>{{ previewRecipient }}</template>
+              <span
+                v-if="
+                  displayedRoute && !displayedRoute.recipient.downstreamKnown
+                "
                 class="hint"
-                >{{ m('upstreamUnknown') }}</span
+                >{{ m('downstreamRecipientHint') }}</span
               >
             </dd>
             <dt>{{ m('model') }}</dt>
-            <dd>{{ state.preview.route.model }}</dd>
+            <dd>{{ displayedRoute?.model || selectedRoute?.model || '—' }}</dd>
             <dt>{{ m('connection') }}</dt>
-            <dd>{{ m(state.preview.route.transportMode) }}</dd>
+            <dd>
+              {{ displayedRoute ? m(displayedRoute.transportMode) : '—' }}
+            </dd>
             <dt>{{ m('data') }}</dt>
             <dd>{{ m('dataScope') }}</dd>
+            <dt>{{ m('quotaLabel') }}</dt>
+            <dd>
+              {{ previewQuota }}
+              <span v-if="showQuotaLimit && nextAvailable" class="hint">
+                {{ nextAvailable }}
+              </span>
+              <div v-if="showQuotaLimit && !hasAvailableRoute">
+                <RouterLink
+                  class="text-button"
+                  :to="{ path: '/profile', query: { tab: 'ai' } }"
+                >
+                  {{ m('personalProfilesLink') }}
+                </RouterLink>
+              </div>
+            </dd>
           </dl>
           <p class="ai-notice">{{ m('disclosure') }} {{ m('privacy') }}</p>
-          <p v-if="previewQuotaMessage">
+          <p
+            v-if="state.preview || state.previewBusy"
+            class="hint ai-consent-cost"
+            :aria-hidden="!state.preview"
+          >
             {{
-              m(previewQuotaMessage).replace(
-                '{limit}',
-                state.preview.quota.limit ?? 1,
-              )
-            }}
-          </p>
-          <p class="hint">
-            {{
-              m(state.preview.route.authMode === 'none' ? 'noAuthCost' : 'cost')
+              state.preview
+                ? m(
+                    state.preview.route.authMode === 'none'
+                      ? 'noAuthCost'
+                      : 'cost',
+                  )
+                : ''
             }}
           </p>
           <p class="hint">{{ m('freezeHint') }}</p>
@@ -708,27 +919,27 @@ onBeforeUnmount(() => {
           >
             {{ m('back') }}</button
           ><button
-            v-if="state.preview && !expired"
+            v-if="
+              showQuotaLimit || state.previewBusy || (state.preview && !expired)
+            "
             class="button primary"
             type="button"
             data-ai-owner
             :disabled="
+              showQuotaLimit ||
+              state.previewBusy ||
               state.busy ||
               !state.fresh ||
-              !state.data?.capabilities.canGenerate
+              !canPrepare
             "
             @click="confirm"
           >
             {{ state.busy ? m('working') : m('confirm') }}</button
           ><button
-            v-else-if="!state.previewBusy"
+            v-else-if="!state.previewBusy && (!routing || selectedRoute)"
             class="button primary"
             type="button"
-            :disabled="
-              state.busy ||
-              !state.fresh ||
-              !state.data?.capabilities.canGenerate
-            "
+            :disabled="state.busy || !state.fresh || !canPrepare"
             @click="prepare"
           >
             {{ t('app.retry') }}
@@ -857,16 +1068,13 @@ onBeforeUnmount(() => {
             ><button
               v-if="
                 state.fresh &&
-                state.data?.capabilities.canGenerate &&
+                canPrepare &&
                 state.recovery.operation !== AI_DELETE_OPERATION
               "
               class="text-button"
               type="button"
               :disabled="state.busy"
-              @click="
-                consenting = true;
-                resource.newRequest();
-              "
+              @click="prepare(true)"
             >
               {{ m('newRequest') }}
             </button>
@@ -1056,10 +1264,7 @@ onBeforeUnmount(() => {
             {{ m('deleteResult') }}
           </button>
           <HintTooltip
-            v-if="
-              showGenerate &&
-              state.data.capabilities.unavailableReason === 'AI_EMPTY_BOARD'
-            "
+            v-if="showGenerate && unavailableReason === 'AI_EMPTY_BOARD'"
             :id="emptyBoardHintId"
             :label="m(state.data.savedResult ? 'regenerate' : 'create')"
             :text="m('emptyBoard')"
@@ -1108,7 +1313,7 @@ onBeforeUnmount(() => {
                   tabindex="-1"
                   :disabled="
                     !state.fresh ||
-                    !state.data.capabilities.canGenerate ||
+                    !canPrepare ||
                     state.busy ||
                     Boolean(state.editorRecovery)
                   "
@@ -1125,7 +1330,7 @@ onBeforeUnmount(() => {
             data-ai-owner
             :disabled="
               !state.fresh ||
-              !state.data.capabilities.canGenerate ||
+              !canPrepare ||
               state.busy ||
               Boolean(state.editorRecovery)
             "
@@ -1137,18 +1342,15 @@ onBeforeUnmount(() => {
         <template
           v-if="
             role === 'owner' &&
-            state.data?.capabilities.unavailableReason &&
-            state.data.capabilities.unavailableReason !== 'AI_EMPTY_BOARD' &&
+            unavailableReason &&
+            unavailableReason !== 'AI_EMPTY_BOARD' &&
             !state.data.activeJob
           "
           ><p class="hint">
-            {{ aiErrorMessage(state.data.capabilities.unavailableReason, t) }}
+            {{ aiErrorMessage(unavailableReason, t) }}
           </p>
           <RouterLink
-            v-if="
-              !state.data.capabilities.canGenerate &&
-              state.data.capabilities.unavailableReason !== 'AI_EMPTY_BOARD'
-            "
+            v-if="!canPrepare && unavailableReason !== 'AI_EMPTY_BOARD'"
             class="text-button"
             to="/profile"
             >{{ m('configuring') }}</RouterLink
@@ -1157,19 +1359,32 @@ onBeforeUnmount(() => {
       </template>
       <p
         v-if="
-          quota?.nextAvailableAt &&
-          (quota.available === false ||
+          consenting &&
+          !showQuotaLimit &&
+          !personalSelection &&
+          nextAvailable &&
+          (quota?.available === false ||
             state.error === 'AI_DAILY_QUOTA_EXCEEDED')
         "
         class="ai-notice"
       >
-        {{ m('nextAvailable') }}: {{ quotaTime(quota.nextAvailableAt) }} ·
-        {{ quota.timeZone }} ({{ m('applicationZone') }})
+        {{ nextAvailable }}
       </p>
       <p v-if="freshnessNotice && !state.error" class="hint" role="status">
         {{ freshnessNotice }}
       </p>
-      <p v-if="state.error" class="ai-notice read-retry-notice" role="status">
+      <p
+        v-if="
+          state.error &&
+          !(
+            consenting &&
+            showQuotaLimit &&
+            state.error === 'AI_DAILY_QUOTA_EXCEEDED'
+          )
+        "
+        class="ai-notice read-retry-notice"
+        role="status"
+      >
         <span>{{
           state.recovery
             ? recoveryMessage
@@ -1203,3 +1418,15 @@ onBeforeUnmount(() => {
     </div>
   </Modal>
 </template>
+
+<style scoped>
+.ai-profile-setup {
+  grid-column: 1 / -1;
+}
+.ai-profile-setup > p {
+  margin: 0;
+}
+.ai-consent-cost {
+  min-block-size: 1.6em;
+}
+</style>

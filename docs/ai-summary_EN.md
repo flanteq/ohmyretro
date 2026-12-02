@@ -63,52 +63,49 @@ been verified with mock tests.
 
 ## Settings and consent
 
-The profile's AI features tab contains separate AI settings. It is available
-to registered users when an administrator enables AI features. Use the server's
-provider or your own OpenAI-compatible, Anthropic, or Cloudflare Workers AI
-connection. Administrators determine permitted addresses and connection modes:
-direct or through the shared proxy. Personal proxy settings and disabling
-certificate validation are not supported.
+The profile's **AI features** tab lets you save multiple personal profiles.
+Each row shows the name, type, and available actions. **Edit** opens the
+selected profile's settings. **Delete** removes the entire profile after
+confirmation. Summaries use the **Generative** type. Embedding is currently
+unavailable. The tab is available to registered users when the administrator
+enables AI features. AI settings are saved separately from palettes and time zones.
 
-The server connection displays the service address without its internal path
-or the administrator's account identifier. Users supply their own personal
-endpoint. This display does not change the actual request destination.
+Set a name, provider, authorization, and model for each profile. OpenAI and
+Anthropic use their standard endpoints. For OpenAI-compatible connections,
+enter your service address. Cloudflare Workers AI requires an Account ID.
+OpenAI-compatible connections can use keyless authorization if the service
+supports it. Administrators control the permitted destinations, direct
+connections, and shared proxy. Key-based authorization lets you enter or
+replace a key. With keyless authorization, a previously saved key can be
+removed after confirmation. The interface never
+returns the stored key. When you change providers, the editor warns that the
+previous key will not carry over. Enter a new key before saving a profile that
+uses key-based authorization. Renaming a profile or changing only its model can
+keep the saved key.
 
-Cloudflare Workers AI supports text in `response` and the chat completion
-format, `choices[].message.content`, including identical text in both fields.
-Tool calls, empty responses, and explicitly truncated responses are not accepted
-as retrospective summaries.
+When creating a profile, enter the connection settings and click **Continue**.
+Model selection appears in
+the same dialog. Open the model list or enter an identifier manually, then save
+the selection. Closing the dialog after saving the connection leaves the profile
+in the list without a model. The main application container loads the catalog
+through the permitted route. Saving settings and loading the catalog send no
+meeting data and create no generation job. The separate worker generates summaries.
 
-Personal API keys can be replaced or deleted. Stored values are never returned
-to the interface. Deleting a personal provider and its key preserves the
-selected connection mode. AI settings are saved separately from palettes
-and time zones.
+In the generation dialog, choose a personal profile or an available system
+route. The last row shows today's remaining system quota. This quota does not
+apply to personal profiles. If there is no default or no personal profile is
+ready, the dialog selects the configured system route even if its daily quota
+has run out. In that case the quota row shows when the system route can be used
+again. To send a request before then, choose a ready personal profile. Sending
+data requires explicit confirmation. The choice applies to one request, and an
+accepted job keeps its route when the default changes. On upgrade, the
+existing personal connection becomes the default and retains its authorization.
 
-Setting up a personal connection has two steps:
-
-1. Specify the provider, address, and authorization, then save the connection.
-   OpenAI-compatible requires your service's base Endpoint. Anthropic offers a
-   standard address. Cloudflare requires an Account ID and constructs the URL
-   automatically. Keyless authorization is available for OpenAI-compatible.
-2. Search the model list or enter an identifier manually, then save the model.
-   The first model is not selected automatically. Personal generation remains
-   unavailable until a model is saved; the server provider is not substituted
-   automatically.
-
-After saving a personal connection, the application requests its model catalog
-using the saved authorization and permitted route. No cards or other meeting
-data are included, and no generation job is created. The main application
-container requests the catalog and needs access to the permitted service or
-shared proxy. The separate worker still generates summaries. Opening the
-profile alone does not query an external catalog. For an existing saved
-connection, explicitly opening model selection can load the list.
-
-A catalog may be unavailable or require additional key permissions. Failure to
-load it does not undo saved settings: a model identifier can be entered manually,
-even if absent from the list. Deleting a required key hides model selection
-until usable authorization is saved. Changing only the key preserves the saved
-model identifier. Changing the provider, Endpoint, or Account ID requires
-selecting the model again.
+The system route displays the service address without its internal path or
+the administrator's account identifier. Cloudflare Workers AI supports text
+in `response` and the chat completion format (`choices[].message.content`),
+including identical text in both fields. Tool calls, empty responses, and
+explicitly truncated responses are not used as summaries.
 
 In the Cloudflare catalog, `($$$)` marks a model requiring a paid Workers plan.
 The marker is informational: it does not check the account balance or change

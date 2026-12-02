@@ -1,6 +1,7 @@
 <script setup>
 import { ref, onBeforeUnmount, onMounted } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
+import { version } from '../../../package.json';
 import { api } from '../lib/api';
 import { appPath } from '../lib/app-path';
 import {
@@ -159,6 +160,26 @@ function oauth(provider) {
           >
         </div></template
       >
+      <footer class="login-project hint">
+        <a href="https://github.com/flanteq/ohmyretro" rel="noreferrer">{{
+          t('app.projectGitHub')
+        }}</a>
+        <span>{{ t('app.version') }} {{ version }}</span>
+      </footer>
     </section>
   </div>
 </template>
+
+<style scoped>
+.login-project {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 4px 12px;
+}
+.login-project a {
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+}
+</style>

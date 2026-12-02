@@ -108,6 +108,94 @@ r3Describe('R16b2 native HTTP contracts and existing permission seams', () => {
       }
       await app?.close();
     });
+    it('authenticates named profiles and rejects embedding creation without persistence', async () => {
+      const ui = await fetch(`${base}${prefix}/api/ui`);
+      expect(await ui.json()).toMatchObject({
+        features: { aiSummary: { enabled: true, personalProfiles: true } },
+      });
+      const url = `${base}${prefix}/api/preferences/ai-profiles`;
+      expect((await fetch(url)).status).toBe(401);
+      const response = await send(url, {
+        name: 'Deferred embedding',
+        type: 'embedding',
+        route: {
+          provider: 'openai-compatible',
+          model: 'synthetic-embedding-model',
+          baseUrl: 'https://llm.example.invalid/v1',
+          authMode: 'none',
+        },
+        transportMode: 'direct',
+        apiKey: { operation: 'remove' },
+      });
+      expect(response.status).toBe(422);
+      expect(await response.json()).toMatchObject({
+        code: 'AI_PROFILE_TYPE_MISMATCH',
+      });
+      expect(
+        (
+          await f.pool.query(
+            'SELECT 1 FROM user_ai_named_profiles WHERE user_id=$1',
+            [owner.sub],
+          )
+        ).rowCount,
+      ).toBe(0);
+    });
+    it('requires an API key to save a named connection that uses key-based authorization', async () => {
+      const url = `${base}${prefix}/api/preferences/ai-profiles`;
+      const connection = {
+        name: 'Synthetic named connection',
+        route: {
+          provider: 'openai-compatible',
+          baseUrl: 'https://llm.example.invalid/v1',
+          authMode: 'bearer',
+        },
+        transportMode: 'direct',
+      };
+      const withoutKey = { operation: 'remove' };
+      const rejected = await send(url, {
+        ...connection,
+        type: 'generative',
+        apiKey: withoutKey,
+      });
+      expect(rejected.status).toBe(422);
+      expect(await rejected.json()).toMatchObject({
+        code: 'AI_PROFILE_KEY_REQUIRED',
+      });
+      expect(
+        (await f.pool.query('SELECT 1 FROM user_ai_named_profiles')).rowCount,
+      ).toBe(0);
+
+      const created = await send(url, {
+        ...connection,
+        type: 'generative',
+        apiKey: { operation: 'replace', value: 'synthetic-named-api-key' },
+      });
+      expect(created.status).toBe(201);
+      const { profile } = (await created.json()) as {
+        profile: { id: string; revision: string; keyConfigured: boolean };
+      };
+      expect(profile).toMatchObject({
+        keyConfigured: true,
+        personalReadiness: { canDiscoverModels: true, modelSelected: false },
+      });
+
+      const removal = await send(
+        `${url}/${profile.id}`,
+        {
+          ...connection,
+          expectedRevision: profile.revision,
+          apiKey: withoutKey,
+        },
+        owner,
+        'PUT',
+      );
+      expect(removal.status).toBe(422);
+      expect(await removal.json()).toMatchObject({
+        code: 'AI_PROFILE_KEY_REQUIRED',
+      });
+      const listed = await fetch(url, { headers: headers() });
+      expect(await listed.json()).toMatchObject({ profiles: [profile] });
+    });
     it('B4 exposes only safe availability/page metadata and exports retained text when AI is OFF', async () => {
       const db = await f.pool.connect();
       try {
@@ -141,7 +229,9 @@ r3Describe('R16b2 native HTTP contracts and existing permission seams', () => {
         const ui = await fetch(`${offBase}${prefix}/api/ui`),
           hint = (await ui.json()) as { features: unknown };
         expect(ui.status).toBe(200);
-        expect(hint.features).toEqual({ aiSummary: { enabled: false } });
+        expect(hint.features).toEqual({
+          aiSummary: { enabled: false, personalProfiles: false },
+        });
         expect(JSON.stringify(hint)).not.toMatch(
           /private-model|fixture-model|synthetic-system-key|identityKey/,
         );

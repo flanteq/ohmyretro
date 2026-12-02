@@ -1,6 +1,7 @@
 <script setup>
 import {
   computed,
+  nextTick,
   onMounted,
   onBeforeUnmount,
   reactive,
@@ -8,6 +9,7 @@ import {
   watch,
 } from 'vue';
 import { api } from '../lib/api';
+import { profilePath, AI_PROFILES_PATH, aiProviders } from '../lib/ai-profiles';
 import {
   captureSession,
   isSessionCurrent,
@@ -28,6 +30,13 @@ import {
   createModelCatalog,
 } from '../lib/ai-models';
 
+// Named profiles reuse the established connection editor and catalog.
+const props = defineProps({ named: Object });
+const emit = defineEmits(['saved', 'close', 'reload']);
+const name = ref(props.named?.item?.name || '');
+const nameInput = ref(null);
+const modelField = ref(null);
+const defaultProfile = ref(false);
 const m = (key) => t(`app.aiSummary.${key}`);
 const actor = captureSession();
 let disposed = false,
@@ -62,9 +71,24 @@ const connectionValues = (value = form) =>
     transportMode: value.transportMode,
   });
 const baseline = ref('');
-const changed = computed(
-  () => connectionValues() !== baseline.value || keyOperation.value !== 'keep',
+const connectionChanged = computed(
+  () =>
+    connectionValues() !== baseline.value ||
+    keyOperation.value !== 'keep' ||
+    Boolean(secret.value),
 );
+const changed = computed(
+  () =>
+    connectionChanged.value ||
+    (props.named &&
+      (name.value.trim() !== (props.named.item?.name || '') ||
+        defaultProfile.value !== Boolean(props.named.item?.isDefault) ||
+        form.model !== (props.named.item?.route.model || ''))),
+);
+defineExpose({
+  dirty: changed,
+  busy: computed(() => busy.value || keyRemovalPending.value),
+});
 const modelReady = computed(
   () =>
     form.source === 'personal' &&
@@ -73,12 +97,16 @@ const modelReady = computed(
 );
 const catalog = createModelCatalog({
   request: api,
+  path: () =>
+    props.named
+      ? profilePath(props.named.item.id) + '/models'
+      : '/api/preferences/ai-summary/models',
   current,
   profile: () => profile.value,
   eligible: () =>
     Boolean(
       modelReady.value &&
-      !changed.value &&
+      !connectionChanged.value &&
       !busy.value &&
       profile.value?.personalReadiness?.canDiscoverModels,
     ),
@@ -86,28 +114,84 @@ const catalog = createModelCatalog({
 const modelChanged = computed(
   () => form.model !== (profile.value?.override?.model || ''),
 );
+const providerChanged = computed(() =>
+  Boolean(
+    profile.value?.override &&
+    form.provider !== profile.value.override.provider,
+  ),
+);
+const hasCurrentKey = computed(() =>
+  Boolean(profile.value?.keyConfigured && !providerChanged.value),
+);
+const usesKey = computed(() => form.authMode !== 'none');
 const savedKeyTargetChanged = computed(
   () =>
-    profile.value?.keyConfigured &&
-    form.authMode !== 'none' &&
+    hasCurrentKey.value &&
+    usesKey.value &&
     keyOperation.value === 'keep' &&
     modelTarget(form) !== modelTarget(profile.value.override),
 );
+const keyRequired = computed(() => Boolean(props.named) && usesKey.value);
+const needsNewKey = computed(
+  () =>
+    keyRequired.value &&
+    (!hasCurrentKey.value ||
+      form.authMode !== profile.value.override.authMode ||
+      modelTarget(form) !== modelTarget(profile.value.override)),
+);
+const selectedKeyOperation = computed(() => {
+  if (needsNewKey.value) return 'replace';
+  if (!usesKey.value) return providerChanged.value ? 'remove' : 'keep';
+  if (providerChanged.value && keyOperation.value === 'keep') return 'remove';
+  return keyOperation.value;
+});
+const canSetKey = computed(() => usesKey.value && !needsNewKey.value);
+const canRemoveKey = computed(() => hasCurrentKey.value && !keyRequired.value);
+const choosingModel = computed(() =>
+  Boolean(props.named?.creating && props.named.item),
+);
+const modelRequired = computed(
+  () => choosingModel.value && !connectionChanged.value,
+);
+const invalidNamedProfile = computed(
+  () =>
+    Boolean(props.named) &&
+    (!name.value.trim() ||
+      !profile.value?.allowedTransportModes.includes(form.transportMode) ||
+      (selectedKeyOperation.value === 'replace' &&
+        (!secret.value.trim() || !profile.value?.cryptoAvailable)) ||
+      (modelRequired.value && !form.model.trim()) ||
+      (form.model.trim().length > 0 && !validModelId(form.model))),
+);
+const saveLabel = computed(() => {
+  if (busy.value) return m('working');
+  if (!props.named)
+    return m(form.source === 'personal' ? 'saveConnection' : 'saveSettings');
+  if (props.named.creating)
+    return t(choosingModel.value ? 'app.save' : 'app.continue');
+  return m('saveProfile');
+});
 const sourceOptions = computed(() => [
   { value: 'server', label: m('server') },
   { value: 'personal', label: m('personal') },
 ]);
-const providers = [
-  { value: 'openai-compatible', label: 'OpenAI-compatible' },
-  { value: 'anthropic', label: 'Anthropic' },
-  { value: 'cloudflare-workers-ai', label: 'Cloudflare Workers AI' },
-];
-const modes = computed(() =>
-  (profile.value?.allowedTransportModes || []).map((value) => ({
+const providers = computed(() =>
+  aiProviders.filter((option) => props.named || option.value !== 'openai'),
+);
+const modes = computed(() => {
+  const allowed = profile.value?.allowedTransportModes || [];
+  const options = allowed.map((value) => ({
     value,
     label: m(value),
-  })),
-);
+  }));
+  if (props.named && !allowed.includes('direct'))
+    options.unshift({
+      value: 'direct',
+      label: m('directForbidden'),
+      disabled: true,
+    });
+  return options;
+});
 const routeMatchesSource = computed(
   () =>
     profile.value?.effectiveRoute?.source ===
@@ -165,10 +249,10 @@ function validate(value) {
 function profileForm(value) {
   const route = value.override;
   return {
-    source: route ? 'personal' : 'server',
-    provider: route?.provider || 'openai-compatible',
+    source: route || props.named ? 'personal' : 'server',
+    provider: route?.provider || (props.named ? 'openai' : 'openai-compatible'),
     model: route?.model || '',
-    baseUrl: route?.baseUrl || '',
+    baseUrl: route?.baseUrl || (props.named ? 'https://api.openai.com/v1' : ''),
     accountId: route?.accountId || '',
     authMode: route?.authMode || 'bearer',
     transportMode: value.transportMode,
@@ -177,6 +261,8 @@ function profileForm(value) {
 function reset(value = profile.value) {
   if (!value) return;
   resetting = true;
+  name.value = props.named?.item?.name || '';
+  defaultProfile.value = Boolean(props.named?.item?.isDefault);
   Object.assign(form, profileForm(value));
   resetting = false;
   baseline.value = connectionValues();
@@ -184,7 +270,41 @@ function reset(value = profile.value) {
   keyOperation.value = 'keep';
   conflict.value = false;
 }
+function showNamedProfile(focus = 'name') {
+  const { item, config } = props.named;
+  catalog.invalidate();
+  error.value = '';
+  profile.value = {
+    override: item?.route || null,
+    revision: item?.revision,
+    transportMode: item?.transportMode || config.allowedTransportModes[0],
+    keyConfigured: Boolean(item?.keyConfigured),
+    personalReadiness: item?.personalReadiness,
+    allowedTransportModes: config.allowedTransportModes,
+    globalEnabled: config.globalEnabled,
+    cryptoAvailable: config.cryptoAvailable,
+  };
+  reset();
+  nextTick(() => {
+    if (focus === 'model') modelField.value?.focus({ preventScroll: false });
+    else nameInput.value?.focus({ preventScroll: true });
+  });
+}
+watch(
+  () => props.named?.item,
+  (item) => {
+    if (!item || !current()) return;
+    showNamedProfile(
+      props.named.creating && !item.route.model ? 'model' : 'name',
+    );
+  },
+);
 async function load() {
+  if (props.named) {
+    if (conflict.value || error.value) emit('reload');
+    else showNamedProfile();
+    return;
+  }
   if (!current() || busy.value || keyRemovalPending.value) return;
   catalog.invalidate();
   const own = ++sequence;
@@ -245,11 +365,18 @@ async function save(remove = false, modelOnly = false) {
             : { baseUrl: form.baseUrl.trim() }),
           authMode: form.authMode,
         };
+  if (props.named && ['anthropic', 'openai'].includes(form.provider))
+    delete route.baseUrl;
   const sameTarget = modelTarget(route) === modelTarget(profile.value.override);
   if (route) {
     const savedModel = profile.value.override?.model;
     if (modelOnly) route.model = form.model;
     else if (sameTarget && savedModel) route.model = savedModel;
+  }
+  if (invalidNamedProfile.value) return;
+  if (props.named && !modelOnly) {
+    if (form.model.trim()) route.model = form.model.trim();
+    else delete route.model;
   }
   const modelDraft = form.model;
   const body = remove
@@ -263,8 +390,12 @@ async function save(remove = false, modelOnly = false) {
           ? profile.value.transportMode
           : form.transportMode,
         apiKey: {
-          operation: modelOnly ? 'keep' : route ? keyOperation.value : 'remove',
-          ...(!modelOnly && route && keyOperation.value === 'replace'
+          operation: modelOnly
+            ? 'keep'
+            : route
+              ? selectedKeyOperation.value
+              : 'remove',
+          ...(!modelOnly && route && selectedKeyOperation.value === 'replace'
             ? { value: secret.value }
             : {}),
         },
@@ -274,6 +405,30 @@ async function save(remove = false, modelOnly = false) {
   error.value = '';
   conflict.value = false;
   try {
+    if (props.named) {
+      const item = props.named.item;
+      const namedBody = { ...body, name: name.value.trim() };
+      if (item && defaultProfile.value !== item.isDefault)
+        namedBody.isDefault = defaultProfile.value;
+      if (!item) {
+        delete namedBody.expectedRevision;
+        namedBody.type = props.named.type;
+        if (namedBody.apiKey.operation === 'keep')
+          namedBody.apiKey = { operation: 'remove' };
+      }
+      const result = await api(item ? profilePath(item.id) : AI_PROFILES_PATH, {
+        method: item ? 'PUT' : 'POST',
+        body: namedBody,
+        isCurrent: current,
+      });
+      if (current()) {
+        secret.value = '';
+        const keepOpen = props.named.creating && !route.model;
+        if (!keepOpen) notify(m('savedSettings'));
+        emit('saved', result.profile, keepOpen);
+      }
+      return;
+    }
     const value = validate(
       await api('/api/preferences/ai-summary', {
         method: remove ? 'DELETE' : 'PUT',
@@ -305,6 +460,7 @@ async function removeSavedKey() {
     busy.value ||
     loading.value ||
     keyRemovalPending.value ||
+    (props.named && (changed.value || keyRequired.value)) ||
     conflict.value ||
     !profile.value?.keyConfigured
   )
@@ -339,6 +495,18 @@ async function removeSavedKey() {
     secret.value = '';
     keyOperation.value = 'keep';
     catalog.invalidate();
+    if (props.named) {
+      const result = await api(profilePath(props.named.item.id), {
+        method: 'PUT',
+        body: { ...body, name: props.named.item.name },
+        isCurrent: current,
+      });
+      if (current()) {
+        notify(m('keyRemoved'));
+        emit('saved', result.profile, true);
+      }
+      return;
+    }
     const value = validate(
       await api('/api/preferences/ai-summary', {
         method: 'PUT',
@@ -377,10 +545,31 @@ watch(
   () => form.provider,
   (value) => {
     if (resetting) return;
-    if (value === 'anthropic') form.baseUrl = 'https://api.anthropic.com/v1';
+    secret.value = '';
+    keyOperation.value = 'keep';
+    const savedRoute = profile.value?.override;
+    if (savedRoute?.provider === value) {
+      form.baseUrl = savedRoute.baseUrl || '';
+      form.accountId = savedRoute.accountId || '';
+      form.authMode = savedRoute.authMode;
+      return;
+    }
+    if (value === 'openai') form.baseUrl = 'https://api.openai.com/v1';
+    else if (value === 'anthropic')
+      form.baseUrl = 'https://api.anthropic.com/v1';
     else if (value === 'openai-compatible') form.baseUrl = '';
     if (form.authMode !== 'none' || value !== 'openai-compatible')
       form.authMode = value === 'anthropic' ? 'api_key' : 'bearer';
+  },
+  { flush: 'sync' },
+);
+watch(
+  () => form.authMode,
+  () => {
+    if (!resetting) {
+      secret.value = '';
+      keyOperation.value = 'keep';
+    }
   },
   { flush: 'sync' },
 );
@@ -419,7 +608,7 @@ onBeforeUnmount(() => {
       @submit.prevent="save()"
       :aria-busy="busy || loading"
     >
-      <p class="hint">{{ m('settingsHint') }}</p>
+      <p v-if="!named" class="hint">{{ m('settingsHint') }}</p>
       <p v-if="loading" role="status">{{ m('loading') }}</p>
       <template v-if="profile">
         <p v-if="!profile.globalEnabled" class="ai-notice">
@@ -428,7 +617,34 @@ onBeforeUnmount(() => {
         <p v-if="!profile.cryptoAvailable" class="ai-notice">
           {{ m('cryptoUnavailable') }}
         </p>
-        <div class="profile-preference-field">
+        <label v-if="named" class="profile-preference-field ai-profile-name">
+          <span>{{ m('profileName') }}</span>
+          <input
+            v-model="name"
+            ref="nameInput"
+            required
+            maxlength="80"
+            :disabled="busy || conflict"
+            autofocus
+          />
+        </label>
+        <div v-if="named" class="profile-preference-field">
+          <span>{{ m('profileType') }}</span>
+          <ChoiceDropdown
+            model-value="generative"
+            :label="m('profileType')"
+            :options="[
+              { value: 'generative', label: m('generative') },
+              {
+                value: 'embedding',
+                label: m('embeddingUnavailable'),
+                disabled: true,
+              },
+            ]"
+            :disabled="busy || conflict"
+          />
+        </div>
+        <div v-else class="profile-preference-field">
           <span>{{ m('source') }}</span
           ><ChoiceDropdown
             v-model="form.source"
@@ -448,7 +664,10 @@ onBeforeUnmount(() => {
             />
           </div>
           <label
-            v-if="form.provider !== 'cloudflare-workers-ai'"
+            v-if="
+              form.provider === 'openai-compatible' ||
+              (!named && form.provider === 'anthropic')
+            "
             class="profile-preference-field"
             ><span>{{ m('endpoint') }}</span
             ><input
@@ -460,7 +679,9 @@ onBeforeUnmount(() => {
               placeholder="https://ai.example.net/v1"
               autocomplete="off"
           /></label>
-          <label v-else class="profile-preference-field"
+          <label
+            v-else-if="form.provider === 'cloudflare-workers-ai'"
+            class="profile-preference-field"
             ><span>{{ m('account') }}</span
             ><input
               v-model="form.accountId"
@@ -478,29 +699,49 @@ onBeforeUnmount(() => {
               :disabled="busy"
             />
           </div>
-          <div class="profile-preference-field">
+          <div
+            v-if="
+              canSetKey ||
+              canRemoveKey ||
+              (profile.keyConfigured && providerChanged) ||
+              savedKeyTargetChanged
+            "
+            class="profile-preference-field"
+          >
             <span>{{ m('key') }}</span>
             <div>
-              <div class="ai-key-state">
+              <div v-if="canSetKey || canRemoveKey" class="ai-key-state">
                 <button
+                  v-if="canSetKey"
                   type="button"
                   class="text-button"
                   :disabled="busy || !profile.cryptoAvailable"
                   @click="keyOperation = 'replace'"
                 >
-                  {{
-                    m(profile.keyConfigured ? 'replaceKey' : 'setKey')
-                  }}</button
+                  {{ m(hasCurrentKey ? 'replaceKey' : 'setKey') }}</button
                 ><button
-                  v-if="profile.keyConfigured"
+                  v-if="canRemoveKey"
                   type="button"
                   class="text-button danger-text"
-                  :disabled="busy || loading || conflict"
+                  :disabled="busy || loading || conflict || (named && changed)"
                   @click="removeSavedKey"
                 >
                   {{ m('removeKey') }}
                 </button>
               </div>
+              <p
+                v-if="profile.keyConfigured && providerChanged"
+                class="ai-notice ai-provider-key-warning"
+                role="status"
+              >
+                {{
+                  m(
+                    keyRequired
+                      ? 'providerChangedRequiredKey'
+                      : 'providerChangedKey',
+                  )
+                }}
+              </p>
               <p v-if="savedKeyTargetChanged" class="hint" role="status">
                 {{
                   m(
@@ -513,14 +754,19 @@ onBeforeUnmount(() => {
             </div>
           </div>
           <label
-            v-if="keyOperation === 'replace'"
+            v-if="selectedKeyOperation === 'replace'"
             class="profile-preference-field"
-            ><span>{{ m(profile.keyConfigured ? 'keyInput' : 'key') }}</span
+            ><span>{{
+              m(hasCurrentKey && !needsNewKey ? 'keyInput' : 'key')
+            }}</span
             ><input
               v-model="secret"
+              :key="named ? form.provider : undefined"
               type="password"
               autocomplete="new-password"
-              :disabled="busy"
+              :disabled="
+                busy || Boolean(named && (!profile.cryptoAvailable || conflict))
+              "
               required
               maxlength="8192"
           /></label>
@@ -535,16 +781,64 @@ onBeforeUnmount(() => {
           />
         </div>
         <p
-          v-if="!profile.allowedTransportModes.includes('direct')"
+          v-if="!named && !profile.allowedTransportModes.includes('direct')"
           class="hint"
         >
           {{ m('connectionHint') }}
         </p>
-        <p v-if="!profile.effectiveRoute" class="hint">
+        <div v-if="named?.item && !named.creating" class="visibility-options">
+          <label>
+            <input
+              v-model="defaultProfile"
+              type="checkbox"
+              role="switch"
+              class="blind-switch"
+              :disabled="busy || conflict"
+            />{{ m('defaultProfileSwitch') }}
+          </label>
+        </div>
+        <div v-if="named?.item">
+          <AiModelField
+            ref="modelField"
+            v-model="form.model"
+            hide-hint
+            :required="modelRequired"
+            :catalog="catalog.state"
+            :disabled="busy || conflict"
+            :allow-catalog="
+              Boolean(
+                modelReady &&
+                !connectionChanged &&
+                profile.personalReadiness?.canDiscoverModels,
+              )
+            "
+            @discover="catalog.read($event)"
+          />
+          <p
+            v-if="
+              profile.personalReadiness?.reason &&
+              profile.personalReadiness.reason !== 'AI_MODEL_REQUIRED'
+            "
+            class="hint"
+          >
+            {{ aiErrorMessage(profile.personalReadiness.reason, t) }}
+          </p>
+          <p
+            v-if="
+              profile.override?.provider === 'anthropic' &&
+              profile.override.baseUrl !== 'https://api.anthropic.com/v1' &&
+              form.provider === 'anthropic'
+            "
+            class="hint"
+          >
+            {{ m('recipient') }} · {{ profile.override.baseUrl }}
+          </p>
+        </div>
+        <p v-if="!named && !profile.effectiveRoute" class="hint">
           {{ m('routeUnavailable') }}
         </p>
         <dl
-          v-else-if="routeMatchesSource"
+          v-else-if="!named && routeMatchesSource"
           class="ai-route-meta ai-settings-recipient"
         >
           <dt>{{ m('recipient') }}</dt>
@@ -563,22 +857,20 @@ onBeforeUnmount(() => {
             <Icon name="refresh" :size="16" />{{ m('reloadSettings') }}
           </button>
         </p>
-        <div class="ai-actions">
+        <div
+          class="ai-actions"
+          :class="{ 'profile-create-actions': named?.creating }"
+        >
           <button
             class="button primary ai-save-connection"
             type="submit"
-            :disabled="busy || loading || !changed || conflict"
+            :disabled="
+              busy || loading || !changed || conflict || invalidNamedProfile
+            "
           >
-            {{
-              busy
-                ? m('working')
-                : m(
-                    form.source === 'personal'
-                      ? 'saveConnection'
-                      : 'saveSettings',
-                  )
-            }}</button
+            {{ saveLabel }}</button
           ><button
+            v-if="!named?.creating"
             class="button secondary"
             type="button"
             :disabled="busy"
@@ -586,9 +878,18 @@ onBeforeUnmount(() => {
           >
             {{ m('resetDraft') }}
           </button>
+          <button
+            v-if="named"
+            type="button"
+            class="button secondary"
+            :disabled="busy"
+            @click="emit('close')"
+          >
+            {{ t('app.close') }}
+          </button>
         </div>
         <button
-          v-if="profile.override || profile.keyConfigured"
+          v-if="!named && (profile.override || profile.keyConfigured)"
           class="text-button danger-text ai-delete-settings"
           type="button"
           :disabled="busy"
@@ -596,7 +897,9 @@ onBeforeUnmount(() => {
         >
           {{ m('deleteOverride') }}
         </button>
-        <p v-if="profile.override" class="hint">{{ m('deleteHint') }}</p>
+        <p v-if="!named && profile.override" class="hint">
+          {{ m('deleteHint') }}
+        </p>
       </template>
       <p v-if="error" role="status" class="ai-notice read-retry-notice">
         <span>{{ aiErrorMessage(error, t) }}</span>
@@ -611,7 +914,7 @@ onBeforeUnmount(() => {
       </p>
     </form>
     <form
-      v-if="modelReady"
+      v-if="!named && modelReady"
       class="ai-settings-form ai-model-form"
       :aria-label="m('modelStep')"
       @submit.prevent="save(false, true)"
@@ -621,7 +924,7 @@ onBeforeUnmount(() => {
         v-model="form.model"
         :disabled="busy || changed || conflict"
         :catalog="catalog.state"
-        @discover="catalog.read()"
+        @discover="catalog.read($event)"
       />
       <div class="ai-actions">
         <button
@@ -657,6 +960,16 @@ onBeforeUnmount(() => {
   </section>
 </template>
 <style scoped>
+.ai-profile-name {
+  font-size: inherit;
+  font-weight: inherit;
+}
+.profile-create-actions {
+  gap: 8px;
+}
+.profile-create-actions .button {
+  padding-inline: 12px;
+}
 .ai-delete-settings {
   justify-self: start;
   width: fit-content;

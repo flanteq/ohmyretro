@@ -75,6 +75,10 @@ async function main() {
     target.pathname !== '/retro_r2_test_migrations_20261113'
   )
     throw Error('ISOLATED_MIGRATION_DATABASE_REQUIRED');
+  const files = await manifest();
+  const nextVersion = files.length + 1;
+  const pendingFile = (name) =>
+    `${String(nextVersion).padStart(3, '0')}_${name}.sql`;
   const admin = new Pool({
     connectionString: target.href,
     max: 2,
@@ -98,7 +102,7 @@ async function main() {
         statement_timeout: 20000,
       });
       const config = testConfigForDatabase(url.href);
-      for (const file of await manifest())
+      for (const file of files)
         await fs.copyFile(join(source, file.name), join(directory, file.name));
       const run = () => runMigrations({ config, directory });
       await test({ pool, directory, run, url: url.href });
@@ -130,7 +134,6 @@ async function main() {
       'fresh final schema, sparse preferences, UTC/defaults, six palettes and exact repeat',
       async ({ pool, run }) => {
         await run();
-        const files = await manifest();
         const rows = (
           await pool.query(
             'SELECT version,name,checksum,kind FROM schema_migrations ORDER BY version',
@@ -234,15 +237,21 @@ async function main() {
             await run();
             if (kind === 'empty-ledger')
               await pool.query('DELETE FROM schema_migrations');
-            if (kind === 'old25')
+            if (kind === 'old25') {
+              await pool.query('DELETE FROM schema_migrations WHERE version>1');
               await pool.query(
                 "INSERT INTO schema_migrations(version,name,checksum,kind) SELECT i,lpad(i::text,3,'0')||'_legacy.sql',repeat('a',64),'applied' FROM generate_series(2,25) i",
               );
+            }
             if (kind === 'gapped')
-              await pool.query('UPDATE schema_migrations SET version=2');
+              await pool.query(
+                'UPDATE schema_migrations SET version=$1 WHERE version=1',
+                [nextVersion],
+              );
             if (kind === 'unknown')
               await pool.query(
-                "INSERT INTO schema_migrations(version,name,checksum,kind) VALUES(99,'099_unknown.sql',repeat('b',64),'applied')",
+                "INSERT INTO schema_migrations(version,name,checksum,kind) VALUES($1,$2,repeat('b',64),'applied')",
+                [nextVersion, pendingFile('unknown')],
               );
             if (kind === 'baseline')
               await pool.query("UPDATE schema_migrations SET kind='baseline'");
@@ -253,14 +262,14 @@ async function main() {
         },
       );
     await fixture(
-      'checksum drift rejected before future002; contiguous future002 applies once',
+      'checksum drift rejected before pending migration; contiguous next migration applies once',
       async ({ pool, directory, run }) => {
         await run();
         const first = (await manifest())[0],
           path = join(directory, first.name),
           sql = await fs.readFile(path, 'utf8');
         await fs.writeFile(
-          join(directory, '002_future.sql'),
+          join(directory, pendingFile('future')),
           'CREATE TABLE future_state(id integer PRIMARY KEY); INSERT INTO future_state VALUES(1);',
         );
         await fs.writeFile(path, sql + '\n-- drift');
@@ -279,19 +288,19 @@ async function main() {
     );
     for (const mode of ['sql', 'deferred-commit', 'ledger-insert'])
       await fixture(
-        `${mode} failure rolls back pending002 DDL and ledger`,
+        `${mode} failure rolls back pending DDL and ledger`,
         async ({ pool, directory, run }) => {
           await run();
           if (mode === 'ledger-insert')
             await pool.query(
-              "CREATE FUNCTION reject_stamp() RETURNS trigger LANGUAGE plpgsql AS $$BEGIN IF NEW.version=2 THEN RAISE EXCEPTION 'SYNTHETIC'; END IF; RETURN NEW; END$$; CREATE TRIGGER reject_stamp BEFORE INSERT ON schema_migrations FOR EACH ROW EXECUTE FUNCTION reject_stamp()",
+              `CREATE FUNCTION reject_stamp() RETURNS trigger LANGUAGE plpgsql AS $$BEGIN IF NEW.version=${nextVersion} THEN RAISE EXCEPTION 'SYNTHETIC'; END IF; RETURN NEW; END$$; CREATE TRIGGER reject_stamp BEFORE INSERT ON schema_migrations FOR EACH ROW EXECUTE FUNCTION reject_stamp()`,
             );
           const sql =
             mode === 'deferred-commit'
               ? 'CREATE TABLE failed_change(id integer PRIMARY KEY,parent integer REFERENCES failed_change(id) DEFERRABLE INITIALLY DEFERRED); INSERT INTO failed_change VALUES(1,2);'
               : 'CREATE TABLE failed_change(id integer);' +
                 (mode === 'sql' ? 'SELECT 1/0;' : '');
-          await fs.writeFile(join(directory, '002_failure.sql'), sql);
+          await fs.writeFile(join(directory, pendingFile('failure')), sql);
           const before = await snapshot(pool);
           await assert.rejects(run(), /MIGRATION_SQL_FAILED/);
           assert.equal(await snapshot(pool), before);
@@ -309,7 +318,7 @@ async function main() {
         const before = await snapshot(pool);
         for (const newline of ['\r', '\r\n', '\n']) {
           await fs.writeFile(
-            join(directory, '002_escape.sql'),
+            join(directory, pendingFile('escape')),
             `CREATE TABLE escaped(id integer); -- comment${newline}COMMIT; SELECT 1/0;`,
           );
           await assert.rejects(
@@ -360,7 +369,7 @@ async function main() {
           assert.equal(
             (await pool.query('SELECT count(*)::int n FROM schema_migrations'))
               .rows[0].n,
-            1,
+            files.length,
           );
           assert.equal(
             (

@@ -109,6 +109,37 @@ describe('AI current projections and consent identity', () => {
     expect(resource.state.data.savedResult).not.toHaveProperty('model');
     resource.dispose();
   });
+  it('binds a named preview to the explicitly selected profile and never sends its name or credentials with the job', async () => {
+    const { resource, request, mutate } = fixture();
+    const value = snapshot();
+    value.capabilities.canGenerate = false;
+    value.routeOptions = {
+      unavailableReason: null,
+      profiles: [],
+      defaultProfileId: null,
+    };
+    resource.apply(value);
+    await resource.prepare();
+    expect(request).not.toHaveBeenCalled();
+    const selection = { source: 'profile', profileId: 'selected-profile' };
+    await resource.prepare(selection);
+    expect(request.mock.calls[0][1].body.selection).toEqual(selection);
+    expect(resource.state.preview.selection).toEqual(selection);
+    mutate.mockResolvedValue({
+      ok: false,
+      code: 'AI_CONFIRMATION_CHANGED',
+      status: 'rejected',
+    });
+    await resource.confirm();
+    expect(mutate.mock.calls[0][1].intent.payload).toEqual({
+      previewToken: 'opaque-preview-secret',
+      confirmed: true,
+    });
+    resource.apply(value);
+    resource.authorityChanged();
+    expect(resource.state.data).not.toHaveProperty('routeOptions');
+    resource.dispose();
+  });
   it('accepts a readable snapshot with an unknown document for local literal fallback', () => {
     const value = snapshot();
     Object.assign(value.savedResult, {

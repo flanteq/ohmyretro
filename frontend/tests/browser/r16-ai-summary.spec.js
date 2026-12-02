@@ -34,17 +34,15 @@ for (const language of ['ru', 'en'])
           exact: true,
         })
         .click();
-      await expect(dialog(page)).toContainText(
-        language === 'ru'
-          ? `Суточный лимит общего подключения: ${limit ?? 1}.`
-          : `Shared connection daily limit: ${limit ?? 1}.`,
+      const details = dialog(page).locator('.ai-route-meta');
+      await expect(details.locator('dt').last()).toHaveText(
+        language === 'ru' ? 'Суточная квота' : 'Daily quota',
       );
-      await expect(dialog(page)).toContainText(
+      await expect(details.locator('dd').last()).toHaveText(
         language === 'ru'
-          ? 'Квота общая для всех ваших досок; день определяется часовым поясом приложения'
-          : 'across all your boards; the day follows the application time zone',
+          ? `Осталось сегодня: ${limit ?? 1}`
+          : `${limit ?? 1} remaining today`,
       );
-      await expect(dialog(page)).not.toContainText('{limit}');
       expect(
         await dialog(page).evaluate(
           (node) => node.scrollWidth <= node.clientWidth,
@@ -211,8 +209,8 @@ test('same-input regeneration requires fresh consent, preserves old text and kee
     .getByRole('button', { name: 'Создать заново', exact: true })
     .click();
   await expect(dialog(page)).toContainText('https://configured.example');
-  await expect(dialog(page)).toContainText(
-    'Суточный лимит общего подключения: 1.',
+  await expect(dialog(page).locator('.ai-route-meta dd').last()).toHaveText(
+    'Осталось сегодня: 1',
   );
   await expect(dialog(page)).toContainText('Маршрут не использует API-ключ');
   expect(mock.mutations).toHaveLength(0);

@@ -4,6 +4,22 @@
 
 ## [unreleased]
 
+## [1.1.0] — 2026-12-02
+
+### Added
+
+- Create and manage named personal AI profiles, choose a default, and select a
+  profile or the system route for each AI Summary request. Existing personal
+  connections keep their saved authorization on upgrade.
+
+- The sign-in page shows the app version and links to the project on GitHub.
+
+### Fixed
+
+- Confirming access to a protected board preserves an assigned read-only role.
+
+- Equivalent HTTP routes now apply the same request limits and session cache policy.
+
 ## [1.0.0] — 2026-12-01
 
 ### Added

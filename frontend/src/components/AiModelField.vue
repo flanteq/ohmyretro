@@ -5,11 +5,18 @@ import { t } from '../lib/i18n';
 const model = defineModel({ type: String, default: '' });
 const props = defineProps({
   disabled: Boolean,
+  hideHint: Boolean,
+  required: { type: Boolean, default: true },
+  allowCatalog: { type: Boolean, default: true },
   catalog: { type: Object, required: true },
 });
 const emit = defineEmits(['discover']);
 const input = ref(null),
   id = useId();
+function focus(options = { preventScroll: true }) {
+  input.value?.focus(options);
+}
+defineExpose({ focus });
 const m = (key) => t(`app.aiSummary.${key}`);
 const options = computed(() =>
   props.catalog.models.map(({ id, label, requiresPaid }) => ({
@@ -19,7 +26,7 @@ const options = computed(() =>
 );
 function manual(close) {
   close(false);
-  nextTick(() => input.value?.focus({ preventScroll: true }));
+  nextTick(focus);
 }
 </script>
 <template>
@@ -31,17 +38,17 @@ function manual(close) {
         ref="input"
         v-model="model"
         :disabled="disabled"
-        required
+        :required="required"
         maxlength="256"
         autocomplete="off"
-        :aria-describedby="`${id}-hint`"
+        :aria-describedby="hideHint ? undefined : `${id}-hint`"
       />
       <ChoiceDropdown
         v-model="model"
         class="ai-model-catalog"
         :label="m('modelCatalog')"
         :options="options"
-        :disabled="disabled"
+        :disabled="disabled || !allowCatalog"
         searchable
         :search-label="m('searchModels')"
         :empty-label="
@@ -82,6 +89,14 @@ function manual(close) {
             }}
           </p>
           <button
+            v-if="catalog.error"
+            type="button"
+            role="menuitem"
+            @click="emit('discover', true)"
+          >
+            {{ m('refreshModels') }}
+          </button>
+          <button
             type="button"
             role="menuitem"
             class="ai-model-manual"
@@ -92,7 +107,7 @@ function manual(close) {
         </template>
       </ChoiceDropdown>
     </div>
-    <p :id="`${id}-hint`" class="hint">{{ m('modelHint') }}</p>
+    <p v-if="!hideHint" :id="`${id}-hint`" class="hint">{{ m('modelHint') }}</p>
   </div>
 </template>
 <style scoped>

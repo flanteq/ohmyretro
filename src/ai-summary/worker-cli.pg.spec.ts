@@ -380,7 +380,7 @@ r3Describe(
             'SELECT * FROM schema_migrations ORDER BY version',
           )
         ).rows;
-        expect(ledgerBefore.at(-1)?.version).toBe(1);
+        expect(ledgerBefore.map(({ version }) => version)).toEqual([1, 2]);
         child = spawn(
           process.execPath,
           [

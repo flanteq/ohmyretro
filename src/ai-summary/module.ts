@@ -3,7 +3,11 @@ import { SecurityModule } from '../auth/security.module';
 import { AiSummaryService } from './service';
 import { AiSummaryRepository } from './repository';
 import { SqlClock } from './clock';
-import { AiSummaryController, AiSummaryProfileController } from './controller';
+import {
+  AiSummaryController,
+  AiSummaryProfileController,
+  NamedAiProfileController,
+} from './controller';
 import { APP_CONFIG, type AppConfig } from '../config/app-config';
 import { DISABLED_AI_SUMMARY } from '../../scripts/ai-summary-config.cjs';
 import { CatalogService } from './catalog.service';
@@ -25,7 +29,11 @@ import { CATALOG_EXECUTOR } from './catalog.types';
         new NativeCatalogExecutor(config.ai?.summary ?? DISABLED_AI_SUMMARY),
     },
   ],
-  controllers: [AiSummaryController, AiSummaryProfileController],
+  controllers: [
+    AiSummaryController,
+    AiSummaryProfileController,
+    NamedAiProfileController,
+  ],
   exports: [SqlClock, AiSummaryRepository, AiSummaryService],
 })
 export class AiSummaryModule {}

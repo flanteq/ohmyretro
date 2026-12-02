@@ -4653,6 +4653,12 @@ export class BoardsGateway {
           user.sub,
           context.client,
         );
+        // Confirming admission must preserve an explicitly assigned read-only role.
+        if (old === 'readonly')
+          return {
+            changed: false,
+            value: { client: user.sub, role: old },
+          };
         const role = await this.boardsService.roleSet(
           boardId,
           user.sub,

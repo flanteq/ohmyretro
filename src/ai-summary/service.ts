@@ -33,12 +33,19 @@ import { DEV_BYPASS_SYSTEM_AI_DAILY_QUOTA } from '../development/flags';
 import { AiCrypto } from './crypto';
 import { AiSummaryRepository } from './repository';
 import { RouteResolver, profileAad, jobAad } from './route';
+import {
+  assertProfileKeyCanBeKept,
+  NamedProfiles,
+  routeSelection,
+  savedNamedProfile,
+} from './named-profiles';
 import { Quota } from './quota';
 import { captureContext } from './context';
 import { localDay } from './clock';
 import { AiSummaryError, safeOutcomeCode, AI_ERROR_STATUS } from './errors';
 import {
   AI_PROTOCOL,
+  type AiRouteSelection,
   type ProfileRow,
   type QuotaPolicy,
   type JobRow,
@@ -58,6 +65,7 @@ type PreviewClaims = {
   expires: number;
   v: 1;
   lifecycleGeneration?: string;
+  selection?: AiRouteSelection;
   savedResultIdentity?: {
     generationId: string;
     contentRevision: string;
@@ -125,6 +133,7 @@ function revision(value: unknown): asserts value is string {
 export class AiSummaryService implements OnApplicationBootstrap {
   readonly crypto: AiCrypto;
   readonly routes: RouteResolver;
+  readonly profiles: NamedProfiles;
   readonly quota: Quota;
   private sweepCursor = '00000000-0000-0000-0000-000000000000';
   private sweeping = false;
@@ -135,6 +144,7 @@ export class AiSummaryService implements OnApplicationBootstrap {
   ) {
     this.crypto = new AiCrypto(config.ai?.summary ?? DISABLED_AI_SUMMARY);
     this.routes = new RouteResolver(config, this.crypto);
+    this.profiles = new NamedProfiles(repo, sessions, this.routes);
     this.quota = new Quota(
       repo,
       config.app.displayTimeZone,
@@ -219,9 +229,16 @@ export class AiSummaryService implements OnApplicationBootstrap {
     else if (!this.routes.settings.enabled) reason = 'AI_DISABLED';
     else {
       try {
-        const current = this.routes.resolve(job.owner_id, profile).route;
-        if (current.fingerprint !== job.route_fingerprint)
-          reason = 'AI_ROUTE_CHANGED';
+        const selection = job.route_snapshot?.selection;
+        // A running named attempt already committed intent. A profile edit
+        // only affects attempts that still have to acquire a send permit.
+        if (!(job.state === 'running' && selection?.source === 'profile')) {
+          const current = (
+            await this.chosenRoute(db, job.owner_id, profile, selection)
+          ).route;
+          if (current.fingerprint !== job.route_fingerprint)
+            reason = 'AI_ROUTE_CHANGED';
+        }
         if (
           job.credential_envelope &&
           !this.routes.settings.encryption?.keys[job.credential_envelope.keyId]
@@ -229,7 +246,12 @@ export class AiSummaryService implements OnApplicationBootstrap {
           reason = 'AI_CREDENTIAL_UNAVAILABLE';
       } catch (error) {
         reason =
-          error instanceof Error && error.message === 'AI_MODEL_REQUIRED'
+          error instanceof Error &&
+          [
+            'AI_MODEL_REQUIRED',
+            'AI_PROFILE_NOT_FOUND',
+            'AI_PROFILE_TYPE_MISMATCH',
+          ].includes(error.message)
             ? 'AI_ROUTE_CHANGED'
             : 'AI_CREDENTIAL_UNAVAILABLE';
       }
@@ -260,6 +282,38 @@ export class AiSummaryService implements OnApplicationBootstrap {
       job.fence = (BigInt(job.fence) + 1n).toString();
     }
     return job;
+  }
+  private async chosenRoute(
+    db: PoolClient,
+    actor: string,
+    legacy: ProfileRow | null,
+    selection?: AiRouteSelection,
+    withSecrets = false,
+  ) {
+    const named =
+      selection?.source === 'profile'
+        ? await savedNamedProfile(db, actor, selection.profileId)
+        : null;
+    if (named && named.type !== 'generative')
+      throw new AiSummaryError('AI_PROFILE_TYPE_MISMATCH');
+    const resolved = this.routes.resolve(
+      actor,
+      selection ? named : legacy,
+      withSecrets,
+    );
+    if (selection) {
+      resolved.route.selection = selection;
+      resolved.route.fingerprint = this.crypto.privateHmac({
+        selection,
+        fingerprint: resolved.route.fingerprint,
+      });
+    }
+    return {
+      ...resolved,
+      ...(named
+        ? { profileName: named.name, profileRevision: named.profile_revision }
+        : {}),
+    };
   }
   private async board(
     db: PoolClient,
@@ -384,6 +438,7 @@ export class AiSummaryService implements OnApplicationBootstrap {
     board: BoardRow,
     user: AuthUser,
     role: string,
+    includeRouteOptions = false,
   ) {
     const active = (
       await db.query<
@@ -424,11 +479,14 @@ export class AiSummaryService implements OnApplicationBootstrap {
     let ownerQuota: ReturnType<AiSummaryService['quotaState']> | undefined;
     let canGenerate = false;
     let unavailableReason: string | null = null;
+    let boardUnavailableReason: string | null = null;
+    let boardReady = false;
     if (isOwner) {
       try {
         this.enabled(board, user);
         if (active) throw new AiSummaryError('AI_GENERATION_ACTIVE');
         await this.assertHasCards(db, board.id);
+        boardReady = true;
         const p = await this.repo.profile(db, user.sub);
         const r = this.routes.resolve(user.sub, p).route;
         const q = await this.quota.inspect(db, user.sub, this.policy(r.source));
@@ -441,8 +499,13 @@ export class AiSummaryService implements OnApplicationBootstrap {
           Object.hasOwn(AI_ERROR_STATUS, error.message)
             ? error.message
             : 'AI_UNAVAILABLE';
+        if (!boardReady) boardUnavailableReason = unavailableReason;
       }
     } else unavailableReason = 'AI_OWNER_REQUIRED';
+    const routeOptions =
+      isOwner && includeRouteOptions && user.type !== 'guest' && !board.is_guest
+        ? await this.routeOptions(db, user, boardUnavailableReason, ownerQuota)
+        : undefined;
     const latest = isOwner
       ? (
           await db.query<
@@ -461,6 +524,7 @@ export class AiSummaryService implements OnApplicationBootstrap {
       ...(isOwner
         ? { freshnessConfirmationVersion: 1, currentSourceDigest }
         : {}),
+      ...(routeOptions ? { routeOptions } : {}),
       status: active
         ? active.state === 'waiting'
           ? 'queued'
@@ -560,17 +624,52 @@ export class AiSummaryService implements OnApplicationBootstrap {
         : {}),
     };
   }
+  private async routeOptions(
+    db: PoolClient,
+    user: AuthUser,
+    unavailableReason: string | null,
+    previousQuota: ReturnType<AiSummaryService['quotaState']> | undefined,
+  ) {
+    const profiles = await this.profiles.list(db, user.sub, 'generative');
+    let route: ReturnType<RouteResolver['publicRoute']> | null = null;
+    let errorCode: string | null = null;
+    let quota: ReturnType<AiSummaryService['quotaState']> | undefined;
+    try {
+      route = this.routes.publicRoute(
+        this.routes.resolve(user.sub, null).route,
+      );
+      if (!unavailableReason) {
+        const policy = this.policy('server_default');
+        quota =
+          previousQuota?.kind === policy
+            ? previousQuota
+            : this.quotaState(await this.quota.inspect(db, user.sub, policy));
+        if (!quota.available) errorCode = 'AI_DAILY_QUOTA_EXCEEDED';
+      }
+    } catch (error) {
+      errorCode =
+        error instanceof AiSummaryError ? error.message : 'AI_UNAVAILABLE';
+    }
+    return {
+      system: { route, errorCode, ...(quota ? { quota } : {}) },
+      profiles,
+      defaultProfileId:
+        profiles.find((profile) => profile.isDefault)?.id ?? null,
+      unavailableReason,
+    };
+  }
   read(user: AuthUser, id: string) {
     uuid(id, 'boardId');
     id = id.toLowerCase();
     return this.sessions.read(user, async (db) => {
       const { board, role } = await this.board(db, id, user);
       await this.reconcile(db, board);
-      return this.snapshot(db, board, user, role);
+      return this.snapshot(db, board, user, role, true);
     });
   }
   preview(user: AuthUser, id: string, raw: unknown) {
-    const input = commandInput(raw);
+    const input = commandInput(raw, ['selection']);
+    const selection = routeSelection(input.selection);
     uuid(id, 'boardId');
     id = id.toLowerCase();
     return this.sessions.read(user, async (db) => {
@@ -583,7 +682,12 @@ export class AiSummaryService implements OnApplicationBootstrap {
         throw new AiSummaryError('AI_GENERATION_ACTIVE');
       await this.assertHasCards(db, id);
       const profile = await this.repo.profile(db, user.sub);
-      const { route } = this.routes.resolve(user.sub, profile);
+      const { route, profileName, profileRevision } = await this.chosenRoute(
+        db,
+        user.sub,
+        profile,
+        selection,
+      );
       const context = await captureContext(db, id);
       const policy = this.policy(route.source);
       const q = await this.quota.inspect(db, user.sub, policy);
@@ -608,6 +712,7 @@ export class AiSummaryService implements OnApplicationBootstrap {
         issuedAt: input.issuedAt,
         digest: context.digest,
         route: route.fingerprint,
+        ...(selection ? { selection } : {}),
         policy,
         expires,
       };
@@ -618,6 +723,8 @@ export class AiSummaryService implements OnApplicationBootstrap {
         revision: board.commit_revision,
         lifecycleGeneration: lifecycleGeneration(board),
         ...input,
+        ...(selection ? { selection } : {}),
+        ...(profileName !== undefined ? { profileName, profileRevision } : {}),
         previewToken: this.crypto.encryptPreview(claims),
         expiresAt: new Date(expires).toISOString(),
         route: this.routes.publicRoute(route),
@@ -650,25 +757,43 @@ export class AiSummaryService implements OnApplicationBootstrap {
         : {}),
     };
   }
-  private async confirm(
-    db: PoolClient,
+  private previewClaims(
     user: AuthUser,
     board: BoardRow,
     input: CommandInput & Record<string, unknown>,
+  ) {
+    let claims: PreviewClaims;
+    try {
+      claims = this.crypto.decryptPreview<PreviewClaims>(input.previewToken);
+    } catch {
+      return null;
+    }
+    if (
+      !claims ||
+      typeof claims !== 'object' ||
+      claims.v !== 1 ||
+      claims.actor !== user.sub ||
+      claims.board !== board.id ||
+      (claims.lifecycleGeneration ?? '0') !== lifecycleGeneration(board) ||
+      claims.commandId !== input.commandId ||
+      claims.issuedAt !== input.issuedAt ||
+      input.confirmed !== true
+    )
+      return null;
+    return claims;
+  }
+  private async confirm(
+    db: PoolClient,
+    board: BoardRow,
+    input: CommandInput,
+    c: PreviewClaims,
     digest: string,
     route: string,
     policy: QuotaPolicy,
   ) {
-    let c: PreviewClaims;
-    try {
-      c = this.crypto.decryptPreview<PreviewClaims>(input.previewToken);
-    } catch {
-      throw new AiSummaryError('AI_CONFIRMATION_CHANGED');
-    }
     const now = await this.repo.clock.now(db);
     const identity = await this.savedIdentity(db, board.id);
     const legacyOverlay =
-      c &&
       c.savedResultIdentity === undefined &&
       (
         await db.query(
@@ -677,23 +802,14 @@ export class AiSummaryService implements OnApplicationBootstrap {
         )
       ).rowCount;
     if (
-      !c ||
       legacyOverlay ||
       (c.savedResultIdentity !== undefined &&
         (c.savedResultIdentity?.generationId !== identity?.generationId ||
           c.savedResultIdentity?.contentRevision !==
             identity?.contentRevision ||
           (c.savedResultIdentity === null) !== (identity === null))) ||
-      typeof c !== 'object' ||
       !Number.isSafeInteger(c.expires) ||
       c.expires > input.issuedAt + 600000 ||
-      input.confirmed !== true ||
-      c.v !== 1 ||
-      c.actor !== user.sub ||
-      c.board !== board.id ||
-      (c.lifecycleGeneration ?? '0') !== lifecycleGeneration(board) ||
-      c.commandId !== input.commandId ||
-      c.issuedAt !== input.issuedAt ||
       c.digest !== digest ||
       c.route !== route ||
       c.policy !== policy ||
@@ -734,18 +850,24 @@ export class AiSummaryService implements OnApplicationBootstrap {
         throw new AiSummaryError('AI_GENERATION_ACTIVE');
       await this.assertHasCards(db, id);
       const profile = await this.repo.profile(db, user.sub);
-      const { route, credentials } = this.routes.resolve(
-          user.sub,
-          profile,
-          true,
-        ),
-        policy = this.policy(route.source),
-        context = await captureContext(db, id);
+      const claims = this.previewClaims(user, board, input);
+      const { route, credentials } = await this.chosenRoute(
+        db,
+        user.sub,
+        profile,
+        claims?.selection,
+        true,
+      );
+      const policy = this.policy(route.source);
+      const context = await captureContext(db, id);
+      // Requests without trusted route metadata retain the legacy order:
+      // an unusable route or context is reported before invalid consent.
+      if (!claims) throw new AiSummaryError('AI_CONFIRMATION_CHANGED');
       await this.confirm(
         db,
-        user,
         board,
         input,
+        claims,
         context.digest,
         route.fingerprint,
         policy,
@@ -774,7 +896,7 @@ export class AiSummaryService implements OnApplicationBootstrap {
           preliminary?.start ?? null,
           preliminary?.end ?? null,
           route.fingerprint,
-          profile?.revision ?? '0',
+          route.profileRevision,
           JSON.stringify(route),
           context.input,
           context.digest,
@@ -789,9 +911,9 @@ export class AiSummaryService implements OnApplicationBootstrap {
       const bounds = await this.quota.reserve(db, user.sub, job, policy);
       await this.confirm(
         db,
-        user,
         board,
         input,
+        claims,
         context.digest,
         route.fingerprint,
         policy,
@@ -1442,6 +1564,7 @@ export class AiSummaryService implements OnApplicationBootstrap {
       if (key.operation !== 'replace' && key.value !== undefined)
         throw new InputError();
       if (!route && key.operation === 'replace') throw new InputError();
+      if (key.operation === 'keep') assertProfileKeyCanBeKept(old, route);
       let envelope = route ? (old?.secret_envelope ?? null) : null,
         generation = old?.credential_generation ?? '0',
         keyChanged = false;
@@ -1510,6 +1633,7 @@ export class AiSummaryService implements OnApplicationBootstrap {
           ],
         )
       ).rows[0];
+      await this.profiles.syncLegacy(db, saved);
       return this.profileState(user, saved);
     });
   }

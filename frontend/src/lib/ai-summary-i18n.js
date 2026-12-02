@@ -1,5 +1,31 @@
 export const aiSummaryMessages = {
   ru: {
+    profilesTitle: 'ИИ-профили',
+    providerChangedKey:
+      'Провайдер изменился. При сохранении прежний API-ключ будет удалён.',
+    providerChangedRequiredKey:
+      'Провайдер изменился. При сохранении прежний API-ключ будет заменён. Введите ключ нового провайдера.',
+    profileKeyRequired: 'Для этого подключения нужен API-ключ.',
+    createProfile: 'Создать профиль',
+    editProfile: 'Изменить профиль',
+    profileEdit: 'Изменить',
+    profileName: 'Название профиля',
+    profileType: 'Тип профиля',
+    generative: 'Генеративный',
+    embeddingUnavailable: 'Эмбеддинги — пока недоступно',
+    profileDefault: 'По умолчанию',
+    saveProfile: 'Сохранить профиль',
+    defaultProfileSwitch: 'Профиль по умолчанию',
+    deleteProfileTitle: 'Удалить профиль «{name}»?',
+    profileDeleted: 'ИИ-профиль удалён',
+    emptyGenerative: 'У вас пока нет личных профилей для генерации.',
+    chooseProfile: 'Выберите подключение',
+    systemChoice: 'Системное подключение',
+    launchConnection: 'Подключение к ИИ',
+    noGenerativeRoute: 'Нет доступного подключения для генерации.',
+    profileModelMissing: 'Для профиля не задана модель',
+    profileMissing: 'Профиль больше недоступен. Проверьте список подключений.',
+    profileTypeMismatch: 'Этот тип профиля не подходит для операции.',
     title: 'ИИ-сводка',
     editResult: 'Редактировать',
     saveEdit: 'Сохранить',
@@ -105,6 +131,7 @@ export const aiSummaryMessages = {
     keyInput: 'Новый API-ключ',
     connection: 'Соединение',
     direct: 'Напрямую',
+    directForbidden: 'Напрямую (запрещено)',
     global_proxy: 'Глобальный прокси',
     connectionHint: 'Прямое подключение запрещено настройками сервера.',
     saveSettings: 'Сохранить ИИ-настройки',
@@ -160,23 +187,23 @@ export const aiSummaryMessages = {
       'ИИ-сводка недоступна. Повторите запрос или проверьте настройки.',
     emptyBoard: 'На доске нет карточек для анализа.',
     recipient: 'Адрес сервиса',
-    upstreamUnknown: 'Конечный upstream определяется настроенным сервисом.',
+    downstreamRecipientHint:
+      'Фактический обработчик запроса определяется выбранным сервисом.',
     data: 'Данные',
     dataScope: 'Карточки, стопки, колонки, число голосов и комментариев.',
     privacy:
       'Авторство, список участников, тексты комментариев и созданные задачи не передаются. Имена и другие персональные данные могут быть в самих текстах карточек.',
     disclosure:
       'После подтверждения запроса указанные выше данные ретроспективы будут переданы указанному сервису.',
-    systemQuota:
-      'Суточный лимит общего подключения: {limit}. Квота общая для всех ваших досок; день определяется часовым поясом приложения.',
-    personalQuota:
-      'Личные настройки: продуктовая суточная квота не применяется. Ограничения и стоимость зависят от сервиса.',
-    debugQuota:
-      'Для отладки суточная квота отключена. Ограничения провайдера сохраняются.',
+    quotaLabel: 'Суточная квота',
+    quotaExhausted: 'Исчерпана',
+    quotaRemaining: 'Осталось сегодня: {remaining}',
+    quotaNotApplicable: 'Не применяется',
+    quotaUnlimited: 'Без лимита',
     noAuthCost:
       'Маршрут не использует API-ключ. Возможные расходы и ограничения определяются настроенным сервисом.',
     cost: 'Запрос может расходовать квоту сервиса и средства владельца API-ключа.',
-    nextAvailable: 'Следующая генерация доступна',
+    nextAvailable: 'Следующая генерация будет доступна с {time}',
     applicationZone: 'Часовой пояс приложения',
     recovery:
       'Результат отправки пока неизвестен. Новый запрос автоматически не создаётся.',
@@ -190,14 +217,42 @@ export const aiSummaryMessages = {
     openOnlyClosed: 'Новая генерация доступна после завершения ретро.',
     noop: 'Настройки не изменились',
     configuring: 'Настроить в профиле',
+    personalProfilesLink: 'Личные ИИ-профили',
     working: 'Выполняется…',
     loading: 'Загрузка…',
     tokenParameter: 'Параметр бюджета модели',
     cancelTooLate: 'Генерация уже началась, отмена недоступна.',
-    quotaDenied: 'Лимит общего ИИ-сервиса на сегодня использован.',
+    quotaDenied: 'Суточная квота исчерпана',
     checkSettings: 'Проверьте настройки провайдера и разрешённый маршрут.',
   },
   en: {
+    profilesTitle: 'AI profiles',
+    providerChangedKey:
+      'The provider has changed. The previously saved API key will be removed when you save.',
+    providerChangedRequiredKey:
+      'The provider has changed. Saving will replace the previous API key. Enter a key for the new provider.',
+    profileKeyRequired: 'This connection requires an API key.',
+    createProfile: 'Create profile',
+    editProfile: 'Edit profile',
+    profileEdit: 'Edit',
+    profileName: 'Profile name',
+    profileType: 'Profile type',
+    generative: 'Generative',
+    embeddingUnavailable: 'Embedding — unavailable',
+    profileDefault: 'Default',
+    saveProfile: 'Save profile',
+    defaultProfileSwitch: 'Default profile',
+    deleteProfileTitle: 'Delete profile “{name}”?',
+    profileDeleted: 'AI profile deleted',
+    emptyGenerative: 'You have no personal generation profiles yet.',
+    chooseProfile: 'Choose a connection',
+    systemChoice: 'System connection',
+    launchConnection: 'AI connection',
+    noGenerativeRoute: 'No connection is available for generation.',
+    profileModelMissing: 'No model is set for this profile',
+    profileMissing:
+      'This profile is no longer available. Review the connections.',
+    profileTypeMismatch: 'This profile type cannot be used for this operation.',
     title: 'AI Summary',
     editResult: 'Edit summary',
     saveEdit: 'Save',
@@ -302,6 +357,7 @@ export const aiSummaryMessages = {
     keyInput: 'New API key',
     connection: 'Connection',
     direct: 'Direct',
+    directForbidden: 'Direct (disabled by server)',
     global_proxy: 'Global proxy',
     connectionHint: 'Direct connections are disabled by the server settings.',
     saveSettings: 'Save AI settings',
@@ -356,23 +412,23 @@ export const aiSummaryMessages = {
       'AI Summary is unavailable. Retry the request or check your settings.',
     emptyBoard: 'This board has no cards to analyze.',
     recipient: 'Service address',
-    upstreamUnknown: 'The configured service determines the final upstream.',
+    downstreamRecipientHint:
+      'The selected service determines which system processes the request.',
     data: 'Data',
     dataScope: 'Cards, groups, columns, vote counts and comment counts.',
     privacy:
       'Authorship, the participant list, comment text and created tasks are not sent. Card text itself may contain names or other personal data.',
     disclosure:
       'After you confirm the request, the retrospective data listed above will be sent to the specified service.',
-    systemQuota:
-      'Shared connection daily limit: {limit}. The quota applies across all your boards; the day follows the application time zone.',
-    personalQuota:
-      'Personal settings: the product daily quota does not apply. The service determines costs and limits.',
-    debugQuota:
-      'The daily quota is disabled for debugging. Provider limits still apply.',
+    quotaLabel: 'Daily quota',
+    quotaExhausted: 'Exhausted',
+    quotaRemaining: '{remaining} remaining today',
+    quotaNotApplicable: 'Not applicable',
+    quotaUnlimited: 'Unlimited',
     noAuthCost:
       'This route uses no API key. The configured service determines any costs and limits.',
     cost: 'The request may use the service quota and the API key owner’s funds.',
-    nextAvailable: 'Next generation available',
+    nextAvailable: 'You can generate again starting {time}',
     applicationZone: 'Application time zone',
     recovery:
       'The request outcome is still unknown. No new request is created automatically.',
@@ -386,17 +442,27 @@ export const aiSummaryMessages = {
     openOnlyClosed: 'New generation is available after the retro is finished.',
     noop: 'Settings are unchanged',
     configuring: 'Configure in profile',
+    personalProfilesLink: 'Personal AI profiles',
     working: 'Working…',
     loading: 'Loading…',
     tokenParameter: 'Model budget parameter',
     cancelTooLate:
       'Generation has already started. Cancellation is unavailable.',
-    quotaDenied: 'The shared AI service daily quota has been used.',
+    quotaDenied: 'Daily quota exhausted',
     checkSettings: 'Check the provider settings and permitted route.',
   },
 };
 
 export function aiErrorMessage(code, t) {
+  if (code === 'AI_PROFILE_KEY_REQUIRED')
+    return t('app.aiSummary.profileKeyRequired');
+  if (code === 'AI_PROFILE_KEY_CHANGE_REQUIRED')
+    return t('app.aiSummary.providerChangedKey');
+  if (code === 'AI_PROFILE_VERSION_CONFLICT')
+    return t('app.aiSummary.conflict');
+  if (code === 'AI_PROFILE_NOT_FOUND') return t('app.aiSummary.profileMissing');
+  if (code === 'AI_PROFILE_TYPE_MISMATCH')
+    return t('app.aiSummary.profileTypeMismatch');
   if (code === 'AI_EMPTY_BOARD') return t('app.aiSummary.emptyBoard');
   if (code === 'AI_SOURCE_CHANGED') return t('app.aiSummary.freshnessChanged');
   if (code === 'AI_FRESHNESS_UNAVAILABLE')

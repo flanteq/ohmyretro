@@ -60,23 +60,20 @@ the same name does not transfer the previous settings.
 
 ## AI settings
 
-Permanent accounts have an **AI-features** tab when AI features are enabled on
-the server. It contains AI settings: a system or personal provider, model,
-API key and permitted connection mode. These are saved independently of
-appearance and time zone. Saving settings alone does not send retrospective
-data. See the [AI Summary guide](ai-summary_EN.md) for details about confirmation,
-keys and quota.
+Permanent accounts have an **AI features** tab when AI features are enabled on
+the server. You can create several generative profiles with different providers
+or models. The list shows each profile type and marks the default. In the
+editor, you can turn the default setting on or off when saving your changes.
+Deletion requires confirmation.
 
-The **AI connection** field selects server or personal settings. The
-administrator determines the available connection options: if direct
-connections are prohibited, that option is absent from the list and an
-explanation appears nearby.
-
-Personal connection settings are saved separately from the model selection.
-After saving, you can find a model in the provider's list or enter its identifier
-manually; an unavailable list does not prevent manual entry. Cloudflare requires
-an Account ID without a separate Endpoint; OpenAI-compatible connections require
-a custom address. Removing a required API key hides model selection until
-authorization is restored. These actions alone do not create an AI Summary.
+OpenAI and Anthropic use predefined addresses. OpenAI-compatible connections
+require your service address, and Cloudflare Workers AI requires an Account ID.
+The administrator determines the available connection modes. If direct
+connections are disabled, the list marks that option. Enter the connection
+settings and save them first. If your authorization requires an API key, enter
+it before saving. The model field and catalog then appear in
+the same dialog. Choose a model or enter its identifier and save the selection.
+Choose a personal profile or an available system route when requesting a
+summary. Saving settings alone sends no meeting data. [AI Summary guide](ai-summary_EN.md)
 
 [Product overview and documentation](../README.md).

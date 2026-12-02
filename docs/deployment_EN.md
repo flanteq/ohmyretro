@@ -162,11 +162,11 @@ The migrator serializes execution with an advisory lock and applies each file
 in a transaction. Altered history, an unknown partial schema or an ambiguous
 COMMIT result require checking the state rather than manually repeating SQL.
 
-A new installation starts with `migrations/001_initial.sql`, which creates the
-complete current schema. The migrator records its name and checksum once;
-restarting verifies the history without executing the initial SQL again.
-Subsequent schema changes must use new numbered files such as `002_...sql`.
-Do not replace an applied initial migration to update an existing installation.
+A new installation applies `migrations/001_initial.sql` and then the remaining
+files in order. `002_personal_ai_profiles.sql` adds named AI profiles and
+preserves existing personal settings. The migrator records each file's name
+and checksum once. On restart, it checks the history and applies only new
+migrations. Schema updates use separate numbered files.
 
 An existing non-empty database without a matching migration history is rejected.
 There is no automatic baseline or schema adoption command. Verify a separate

@@ -18,13 +18,34 @@ import type { Request, Response } from 'express';
 import type { AuthUser } from '../auth/auth.context';
 import { commandError, errorStatus } from '../boards/board-command.types';
 import { InputError } from '../common/runtime-validation';
-import { AiSummaryService } from './service';
+import { AiSummaryService, strictInput } from './service';
 import { CatalogService, catalogRevision } from './catalog.service';
+import { namedProfileId, profileVersion } from './named-profiles';
 
 function user(req: Request, query: Record<string, unknown>): AuthUser {
   if (!req.auth?.user) throw new UnauthorizedException('AUTH_UNAUTHORIZED');
   if (Object.keys(query).length) throw new InputError();
   return req.auth.user;
+}
+async function untilClosed<T>(
+  req: Request,
+  response: Response,
+  operation: (signal: AbortSignal) => Promise<T>,
+) {
+  const controller = new AbortController();
+  const closed = () => {
+    if (!response.writableFinished) controller.abort();
+  };
+  const aborted = () => controller.abort();
+  response.once('close', closed);
+  req.once('aborted', aborted);
+  if (req.aborted || response.destroyed) aborted();
+  try {
+    return await operation(controller.signal);
+  } finally {
+    response.removeListener('close', closed);
+    req.removeListener('aborted', aborted);
+  }
 }
 @Controller('api/preferences/ai-summary')
 export class AiSummaryProfileController {
@@ -43,25 +64,9 @@ export class AiSummaryProfileController {
     )
       throw new InputError();
     catalogRevision(query.expectedRevision);
-    const actor = user(req, {}),
-      controller = new AbortController();
-    const closed = () => {
-      if (!response.writableFinished) controller.abort();
-    };
-    const aborted = () => controller.abort();
-    response.once('close', closed);
-    req.once('aborted', aborted);
-    if (req.aborted || response.destroyed) aborted();
-    try {
-      return await this.catalog.list(
-        actor,
-        query.expectedRevision,
-        controller.signal,
-      );
-    } finally {
-      response.removeListener('close', closed);
-      req.removeListener('aborted', aborted);
-    }
+    return untilClosed(req, response, (signal) =>
+      this.catalog.list(user(req, {}), query.expectedRevision, signal),
+    );
   }
   @Get() @Header('Cache-Control', 'private, no-store') get(
     @Req() req: Request,
@@ -82,6 +87,108 @@ export class AiSummaryProfileController {
     @Body() body: unknown,
   ) {
     return this.service.profilePut(user(req, query), body, true);
+  }
+}
+@Controller('api/preferences/ai-profiles')
+export class NamedAiProfileController {
+  constructor(
+    private readonly service: AiSummaryService,
+    private readonly catalog: CatalogService,
+  ) {}
+
+  @Get() @Header('Cache-Control', 'private, no-store') get(
+    @Req() req: Request,
+    @Query() query: Record<string, unknown>,
+  ) {
+    return this.service.profiles.read(user(req, query));
+  }
+
+  @Post() @Header('Cache-Control', 'private, no-store') create(
+    @Req() req: Request,
+    @Query() query: Record<string, unknown>,
+    @Body() body: unknown,
+  ) {
+    return this.service.profiles.write(user(req, query), body);
+  }
+
+  @Put(':id') @Header('Cache-Control', 'private, no-store') update(
+    @Param('id') id: string,
+    @Req() req: Request,
+    @Query() query: Record<string, unknown>,
+    @Body() body: unknown,
+  ) {
+    return this.service.profiles.write(
+      user(req, query),
+      body,
+      namedProfileId(id),
+    );
+  }
+
+  @Put(':id/default') @Header('Cache-Control', 'private, no-store') makeDefault(
+    @Param('id') id: string,
+    @Req() req: Request,
+    @Query() query: Record<string, unknown>,
+    @Body() body: unknown,
+  ) {
+    return this.service.profiles.change(
+      user(req, query),
+      namedProfileId(id),
+      body,
+      false,
+    );
+  }
+
+  @Delete(':id') @Header('Cache-Control', 'private, no-store') remove(
+    @Param('id') id: string,
+    @Req() req: Request,
+    @Query() query: Record<string, unknown>,
+    @Body() body: unknown,
+  ) {
+    return this.service.profiles.change(
+      user(req, query),
+      namedProfileId(id),
+      body,
+      true,
+    );
+  }
+
+  @Get(':id/models') @Header('Cache-Control', 'private, no-store') models(
+    @Param('id') id: string,
+    @Req() req: Request,
+    @Res({ passthrough: true }) response: Response,
+    @Query() query: Record<string, unknown>,
+  ) {
+    strictInput(query, ['expectedRevision']);
+    const expectedRevision = query.expectedRevision;
+    profileVersion(expectedRevision);
+    const profileId = namedProfileId(id);
+    return untilClosed(req, response, (signal) =>
+      this.catalog.list(user(req, {}), expectedRevision, signal, { profileId }),
+    );
+  }
+
+  @Post(':id/check')
+  @HttpCode(200)
+  @Header('Cache-Control', 'private, no-store')
+  check(
+    @Param('id') id: string,
+    @Req() req: Request,
+    @Res({ passthrough: true }) response: Response,
+    @Query() query: Record<string, unknown>,
+    @Body() body: unknown,
+  ) {
+    const actor = user(req, query);
+    strictInput(body, ['expectedRevision']);
+    const expectedRevision = body.expectedRevision;
+    profileVersion(expectedRevision);
+    const profileId = namedProfileId(id);
+    return untilClosed(req, response, async (signal) => {
+      await this.catalog.list(actor, expectedRevision, signal, {
+        profileId,
+        fresh: true,
+      });
+      return { ok: true, check: 'catalog', profileRevision: expectedRevision };
+    });
   }
 }
 @Controller('api/boards/:id/ai-summary')

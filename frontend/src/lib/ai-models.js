@@ -46,7 +46,13 @@ export function validateModelCatalog(value, revision) {
   return value;
 }
 
-export function createModelCatalog({ request, current, profile, eligible }) {
+export function createModelCatalog({
+  request,
+  current,
+  profile,
+  eligible,
+  path = () => '/api/preferences/ai-summary/models',
+}) {
   const state = reactive({
     loading: false,
     loaded: false,
@@ -84,7 +90,7 @@ export function createModelCatalog({ request, current, profile, eligible }) {
     try {
       const value = validateModelCatalog(
         await request(
-          `/api/preferences/ai-summary/models?expectedRevision=${encodeURIComponent(revision)}`,
+          `${path()}?expectedRevision=${encodeURIComponent(revision)}`,
           { cache: 'no-store', signal: controller.signal, isCurrent: fresh },
         ),
         revision,

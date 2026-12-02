@@ -33,12 +33,16 @@ export class FrontendController {
 
   @Get('api/ui')
   config() {
+    const aiSummaryEnabled = this.appConfig.ai?.summary.enabled ?? false;
     return {
       basePath: this.appConfig.app.basePath,
       displayTimeZone: this.appConfig.app.displayTimeZone,
       serverTime: Date.now(),
       features: {
-        aiSummary: { enabled: this.appConfig.ai?.summary.enabled ?? false },
+        aiSummary: {
+          enabled: aiSummaryEnabled,
+          personalProfiles: aiSummaryEnabled,
+        },
       },
       providers: {
         google: this.appConfig.auth.google.enabled,

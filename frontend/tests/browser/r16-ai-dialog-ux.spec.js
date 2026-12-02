@@ -87,6 +87,10 @@ for (const [language, width, theme] of [
     expect(labels.indexOf(ru ? 'Провайдер' : 'Provider')).toBeLessThan(
       labels.indexOf(ru ? 'Адрес сервиса' : 'Service address'),
     );
+    expect(labels.at(-1)).toBe(ru ? 'Суточная квота' : 'Daily quota');
+    await expect(dialog.locator('.ai-route-meta dd').last()).toHaveText(
+      ru ? 'Без лимита' : 'Unlimited',
+    );
     await expect(dialog).toContainText(
       ru
         ? 'После подтверждения запроса указанные выше данные ретроспективы будут переданы указанному сервису.'

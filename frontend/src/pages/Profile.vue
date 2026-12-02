@@ -1,5 +1,6 @@
 <script setup>
 import { ref, computed, watch, nextTick, onBeforeUnmount, useId } from 'vue';
+import { useRoute } from 'vue-router';
 import { api } from '../lib/api';
 import {
   session,
@@ -23,7 +24,9 @@ import { PALETTE_PRESETS } from '../lib/palettes';
 import { applicationTimeZone, readDeviceTimeZone } from '../lib/display-time';
 import { requestErrorCode } from '../lib/request-error';
 import AiSummarySettings from '../components/AiSummarySettings.vue';
+import AiProfiles from '../components/AiProfiles.vue';
 import { useModalDiscard } from '../lib/modal-discard';
+const route = useRoute();
 const activeTab = ref('personalization'),
   personalizationTab = ref(null),
   aiTab = ref(null);
@@ -62,10 +65,15 @@ function navigateTabs(event) {
     true,
   );
 }
-watch(aiAvailable, (available) => {
-  if (!available && activeTab.value === 'ai')
-    selectTab('personalization', true);
-});
+watch(
+  [aiAvailable, () => route.query.tab],
+  ([available, tab]) => {
+    if (!available && activeTab.value === 'ai')
+      selectTab('personalization', true);
+    else if (available && tab === 'ai') selectTab('ai');
+  },
+  { immediate: true },
+);
 const cropping = ref(false),
   canvas = ref(null),
   scale = ref(1),
@@ -502,7 +510,10 @@ async function remove() {
         :aria-labelledby="`${tabsId}-ai-tab`"
         :hidden="activeTab !== 'ai'"
       >
-        <AiSummarySettings />
+        <AiProfiles
+          v-if="session.config?.features?.aiSummary?.personalProfiles === true"
+        />
+        <AiSummarySettings v-else />
       </div>
     </section>
     <Modal

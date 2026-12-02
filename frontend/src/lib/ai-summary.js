@@ -7,6 +7,7 @@ import {
 } from './board-command';
 import { captureSession, isSessionCurrent } from './session';
 import { requestErrorCode } from './request-error';
+import { canRequestSummary } from './ai-profiles';
 import {
   createBoardLifecycle,
   lifecycleGeneration,
@@ -196,7 +197,13 @@ export function validAiSnapshot(value, boardId) {
 }
 export function aiPublicSnapshot(value) {
   if (!value) return null;
-  const { lastJobOutcome, quota, currentSourceDigest, ...publicValue } = value;
+  const {
+    lastJobOutcome,
+    quota,
+    currentSourceDigest,
+    routeOptions,
+    ...publicValue
+  } = value;
   if (publicValue.savedResult) {
     const { provider, model, ...saved } = publicValue.savedResult;
     publicValue.savedResult = saved;
@@ -412,7 +419,12 @@ export function createAiSummaryResource({
     if (deletedGenerations.has(generationKey(value.savedResult?.generationId)))
       return false;
     revisionFloor = BigInt(value.revision);
-    state.data = role() === 'owner' ? value : aiPublicSnapshot(value);
+    // Board ACKs carry the result projection. The named choices belong to
+    // the owner's last GET and are discarded on every authority change.
+    if (role() !== 'owner') state.data = aiPublicSnapshot(value);
+    else if (!value.routeOptions && state.data?.routeOptions)
+      state.data = { ...value, routeOptions: state.data.routeOptions };
+    else state.data = value;
     state.fresh = true;
     state.loading = false;
     state.denied = false;
@@ -491,13 +503,14 @@ export function createAiSummaryResource({
     state.previewBusy = false;
     identity = null;
   }
-  async function prepare() {
+  async function prepare(selection) {
     if (
       !current() ||
       state.busy ||
       state.recovery ||
       !state.fresh ||
-      !state.data?.capabilities.canGenerate
+      !canRequestSummary(state.data) ||
+      (state.data?.routeOptions && !selection)
     )
       return;
     clearPreview();
@@ -519,6 +532,7 @@ export function createAiSummaryResource({
         method: 'POST',
         body: {
           ...intended.payload,
+          ...(selection ? { selection } : {}),
           commandId: intended.commandId,
           issuedAt: intended.issuedAt,
         },
@@ -535,6 +549,9 @@ export function createAiSummaryResource({
         value.issuedAt !== intended.issuedAt ||
         typeof value.previewToken !== 'string' ||
         !value.route ||
+        (selection &&
+          (value.selection?.source !== selection.source ||
+            value.selection?.profileId !== selection.profileId)) ||
         !Number.isFinite(Date.parse(value.expiresAt))
       )
         throw new Error('PROTOCOL_MISMATCH');
@@ -730,7 +747,7 @@ export function createAiSummaryResource({
       !state.preview ||
       !identity ||
       !state.fresh ||
-      !state.data?.capabilities.canGenerate ||
+      !canRequestSummary(state.data) ||
       boardTime() >= Date.parse(state.preview.expiresAt)
     ) {
       state.error = 'AI_CONFIRMATION_CHANGED';
@@ -913,11 +930,11 @@ export function createAiSummaryResource({
     }
     return recover();
   }
-  function newRequest() {
+  function newRequest(selection) {
     if (state.recovery?.operation === AI_DELETE_OPERATION) return;
     forgetRecovery();
     state.error = '';
-    return prepare();
+    return prepare(selection);
   }
   async function showCurrentResult() {
     if (
