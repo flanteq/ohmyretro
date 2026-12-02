@@ -17,6 +17,7 @@ import {
   boardTime,
 } from '../lib/board-command';
 import TimerIndicator from '../components/TimerIndicator.vue';
+import TimerSoundToggle from '../components/TimerSoundToggle.vue';
 import {
   createTimerSound,
   getTimerSoundStorage,
@@ -129,12 +130,41 @@ board.drag = useCardDrag(board);
 const drag = board.drag;
 const peopleOpen = ref(window.matchMedia('(min-width: 1101px)').matches);
 const toolbarMedia = window.matchMedia('(max-width: 760px)');
+const narrowMedia = window.matchMedia('(max-width: 360px)');
 const mobileToolbar = ref(toolbarMedia.matches);
-const updateToolbarMedia = () => (mobileToolbar.value = toolbarMedia.matches);
+const soundInMenu = ref(narrowMedia.matches);
+const actionsDropdown = ref(null);
+function updateToolbarMedia() {
+  const focused = document.activeElement;
+  const trigger = actionsDropdown.value?.$el.querySelector('button');
+  const menu = document.getElementById(trigger?.getAttribute('aria-controls'));
+  const soundFocused =
+    focused?.matches('.timer-sound-toggle') && !presentationActive.value;
+  const menuFocused = menu?.contains(focused);
+  const leavingMenu = mobileToolbar.value && !toolbarMedia.matches;
+  const soundMoved = soundInMenu.value !== narrowMedia.matches;
+  mobileToolbar.value = toolbarMedia.matches;
+  soundInMenu.value = narrowMedia.matches;
+  if (!soundMoved && !leavingMenu) return;
+  actionsDropdown.value?.close(Boolean(menuFocused));
+  if (soundFocused || (leavingMenu && (menuFocused || focused === trigger))) {
+    nextTick(() => {
+      const selector =
+        soundFocused && !soundInMenu.value
+          ? '.board-toolbar .timer-sound-toggle'
+          : mobileToolbar.value
+            ? '.board-mobile-actions > button'
+            : '.board-copy-trigger';
+      boardRoot.value?.querySelector(selector)?.focus({ preventScroll: true });
+    });
+  }
+}
 toolbarMedia.addEventListener('change', updateToolbarMedia);
-onBeforeUnmount(() =>
-  toolbarMedia.removeEventListener('change', updateToolbarMedia),
-);
+narrowMedia.addEventListener('change', updateToolbarMedia);
+onBeforeUnmount(() => {
+  toolbarMedia.removeEventListener('change', updateToolbarMedia);
+  narrowMedia.removeEventListener('change', updateToolbarMedia);
+});
 function leaveSidebar(element) {
   // Closing controls must leave the keyboard focus on their toolbar trigger.
   if (element.contains(document.activeElement))
@@ -1339,6 +1369,7 @@ async function changeClosed() {
         <span class="count">{{ state.users.length }}</span>
       </button>
       <TimerIndicator
+        :hide-sound-toggle="soundInMenu"
         :timer="state.board.timers"
         :now="now"
         :sound-enabled="timerSoundEnabled"
@@ -1409,7 +1440,11 @@ async function changeClosed() {
         />
         <Dropdown
           v-if="mobileToolbar"
+          ref="actionsDropdown"
           class="board-mobile-actions"
+          :initial-focus="
+            soundInMenu ? '[role=menuitem]:not(:disabled)' : undefined
+          "
           trigger-class="icon-button"
           :label="t('app.actions')"
           align="end"
@@ -1458,6 +1493,18 @@ async function changeClosed() {
                 t('app.copyLink')
               }}</span>
             </button>
+            <TimerSoundToggle
+              v-if="soundInMenu"
+              menu-item
+              :sound-enabled="timerSoundEnabled"
+              :sound-state="timerSoundState"
+              @toggle="
+                (event) => {
+                  toggleTimerSound(event);
+                  close(true);
+                }
+              "
+            />
           </template>
         </Dropdown>
         <button

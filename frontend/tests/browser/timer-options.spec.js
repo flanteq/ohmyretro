@@ -4,6 +4,7 @@ import { timerFixture } from './timer-fixture';
 
 const base = Date.parse('2026-11-29T12:00:00Z');
 const soundButton = (page) => page.locator('.timer-sound-toggle:visible');
+const boardActions = (page) => page.locator('.board-mobile-actions > button');
 const switchInput = (page) =>
   page.getByRole('switch', {
     name: /Automatic phase transitions|Автопереключение фаз/,
@@ -80,22 +81,52 @@ async function open(page, options, { mockAudio = true } = {}) {
     clockFollowsPage: true,
   });
   await page.goto(`/board/${aiBoard}`);
-  await expect(soundButton(page)).toBeVisible();
+  await expect(
+    options.width <= 360 ? boardActions(page) : soundButton(page),
+  ).toBeVisible();
   return fixture;
 }
-async function bounds(page) {
+async function bounds(page, soundControl = soundButton(page)) {
   expect(
     await page.evaluate(
       () => document.documentElement.scrollWidth <= innerWidth,
     ),
   ).toBe(true);
-  for (const element of [
-    soundButton(page),
-    page.locator('.timer-pill:visible'),
-  ]) {
+  for (const element of [soundControl, page.locator('.timer-pill:visible')]) {
     const box = await element.boundingBox();
     expect(box.x).toBeGreaterThanOrEqual(0);
     expect(box.x + box.width).toBeLessThanOrEqual(page.viewportSize().width);
+  }
+}
+async function openSoundMenu(page) {
+  const actions = boardActions(page);
+  await actions.press('Enter');
+  await expect(actions).toHaveAttribute('aria-expanded', 'true');
+  const sound = page.getByRole('menuitemcheckbox', {
+    name: 'Звук таймера у меня',
+    exact: true,
+  });
+  await expect(sound).toBeVisible();
+  return sound;
+}
+async function checkCompactSound(page) {
+  const actions = boardActions(page);
+  await expect(soundButton(page)).toHaveCount(0);
+  await bounds(page, actions);
+  const states = [
+    { checked: 'true', key: 'Enter' },
+    { checked: 'false', state: 'muted', key: 'Space' },
+    { checked: 'true', state: 'ready', key: 'Space' },
+  ];
+  for (const { checked, state, key } of states) {
+    const sound = await openSoundMenu(page);
+    await expect(sound).toHaveAttribute('aria-checked', checked);
+    if (state) await expect(sound).toHaveAttribute('data-sound-state', state);
+    await bounds(page, sound);
+    await sound.press(key);
+    await expect(actions).toHaveAttribute('aria-expanded', 'false');
+    await expect(actions).toBeFocused();
+    await expect(sound).toHaveCount(0);
   }
 }
 for (const sample of [
@@ -106,24 +137,19 @@ for (const sample of [
     page,
   }) => {
     const fixture = await open(page, sample);
-    await expect(soundButton(page)).toHaveAttribute(
-      'data-sound-state',
-      'locked',
-    );
-    await soundButton(page).focus();
-    await page.keyboard.press('Enter');
-    await expect(soundButton(page)).toHaveAttribute('aria-pressed', 'false');
-    await expect(soundButton(page)).toHaveAttribute(
-      'data-sound-state',
-      'muted',
-    );
-    await page.keyboard.press('Space');
-    await expect(soundButton(page)).toHaveAttribute(
-      'data-sound-state',
-      'ready',
-    );
-    await page.keyboard.press('Space');
-    await bounds(page);
+    if (sample.width <= 360) {
+      await checkCompactSound(page);
+    } else {
+      const sound = soundButton(page);
+      await expect(sound).toHaveAttribute('data-sound-state', 'locked');
+      await sound.press('Enter');
+      await expect(sound).toHaveAttribute('aria-pressed', 'false');
+      await expect(sound).toHaveAttribute('data-sound-state', 'muted');
+      await sound.press('Space');
+      await expect(sound).toHaveAttribute('data-sound-state', 'ready');
+      await sound.press('Space');
+      await bounds(page);
+    }
     await page.screenshot({
       path: test.info().outputPath('timer-normal.png'),
       animations: 'disabled',
@@ -205,12 +231,18 @@ for (const sample of [
     await page.clock.runFor(400);
     await expect(setting).toBeChecked();
     await expect(setting).toBeEnabled();
+    fixture.present(false);
+    await expect(page.locator('.board-page')).not.toHaveClass(/is-presenting/);
     expect(fixture.mock.errors).toEqual([]);
     await page.reload();
-    await expect(soundButton(page)).toHaveAttribute(
-      'data-sound-state',
-      'muted',
-    );
+    const sound =
+      sample.width <= 360 ? await openSoundMenu(page) : soundButton(page);
+    await expect(sound).toHaveAttribute('data-sound-state', 'muted');
+    if (sample.width <= 360) {
+      await expect(sound).toHaveAttribute('aria-checked', 'false');
+      await sound.press('Escape');
+      await expect(boardActions(page)).toBeFocused();
+    }
   });
 }
 test('single countdown sound across normal/presentation; disconnect cancels queued audio', async ({

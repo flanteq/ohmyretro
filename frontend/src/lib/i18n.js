@@ -247,6 +247,9 @@ const extra = {
     timerAutoTransition: 'Автопереключение фаз',
     timerAutoAdvance:
       'Включено: по окончании таймера — следующая фаза, в обсуждении — завершение ретро. Выключено: таймер останавливается, фаза сохраняется. Таймер следующей фазы запускается вручную.',
+    timerSoundWaiting: 'Браузер ожидает разрешения',
+    timerSoundUnsupported: 'Недоступен в этом браузере',
+    timerSoundPersonal: 'Звук таймера у меня',
     timerSoundMute: 'Звук последних 10 секунд включён. Выключить у меня',
     timerSoundEnable: 'Звук таймера выключен у вас. Включить',
     timerSoundUnlock:
@@ -566,6 +569,9 @@ const extra = {
     timerAutoTransition: 'Automatic phase transitions',
     timerAutoAdvance:
       'On: when the timer ends, the next phase starts; discussion ends the retrospective. Off: the timer stops and the phase stays the same. Start the next phase’s timer manually.',
+    timerSoundWaiting: 'Waiting for browser permission',
+    timerSoundUnsupported: 'Unavailable in this browser',
+    timerSoundPersonal: 'Timer sound for me',
     timerSoundMute: 'Sound for the last 10 seconds is on. Mute for me',
     timerSoundEnable: 'Timer sound is muted for you. Turn on',
     timerSoundUnlock:

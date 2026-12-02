@@ -199,6 +199,14 @@
     white-space: normal;
   }
 }
+@media (max-width: 390px) {
+  .modal.ai-saved-viewer:not(.ai-editor-dialog) .ai-viewer-actions {
+    align-items: stretch;
+  }
+  .modal.ai-saved-viewer:not(.ai-editor-dialog) .ai-viewer-actions > .button {
+    font-size: 0.75rem;
+  }
+}
 .ai-board-name {
   margin: -8px 0 20px;
   font-size: 16px;
@@ -3112,6 +3120,10 @@ svg {
 .timer-sound-toggle.is-locked {
   color: var(--muted);
 }
+.timer-sound-note {
+  display: block;
+  color: var(--muted);
+}
 .timer-sound-lock {
   position: absolute;
   right: 3px;
@@ -3892,15 +3904,10 @@ svg {
   display: none;
 }
 .profile-preference-field.profile-avatar {
-  align-items: start;
+  row-gap: 8px;
 }
-.profile-avatar > span {
-  padding-top: var(--control-padding-block);
-}
-.profile-avatar-controls {
-  display: grid;
-  gap: 8px;
-  min-width: 0;
+.profile-avatar > .hint {
+  grid-column: 2;
 }
 .profile-language {
   margin-top: 32px;
@@ -3943,8 +3950,8 @@ svg {
     grid-template-columns: minmax(0, 1fr);
     gap: 6px;
   }
-  .profile-avatar > span {
-    padding-top: 0;
+  .profile-avatar > .hint {
+    grid-column: 1;
   }
 }
 .crop-preview {
@@ -4683,9 +4690,6 @@ svg {
   .board-page:not(.is-presenting) > .board-toolbar,
   .board-page:not(.is-presenting) > .board-toolbar .board-toolbar-actions {
     gap: 2px;
-  }
-  .board-page:not(.is-presenting) > .board-toolbar .timer-sound-toggle {
-    min-width: 28px;
   }
 }
 

@@ -396,32 +396,30 @@ async function remove() {
           class="profile-preference-field profile-avatar"
         >
           <span>{{ t('ui.labels.avatar') }}</span>
-          <div class="profile-avatar-controls">
-            <div class="input-row">
-              <input
-                ref="fileInput"
-                type="file"
-                accept="image/png,image/jpeg"
-                class="visually-hidden"
-                :aria-label="t('app.upload')"
-                @change="select"
-              /><button
-                class="button secondary"
-                :disabled="busy"
-                @click="fileInput.click()"
-              >
-                <Icon name="image" />{{ t('app.upload') }}</button
-              ><button
-                v-if="session.user.avatarUrl"
-                class="text-button danger-text"
-                :disabled="busy"
-                @click="remove"
-              >
-                {{ t('app.removeAvatar') }}
-              </button>
-            </div>
-            <p class="hint">{{ t('app.avatarHint') }}</p>
+          <div class="input-row">
+            <input
+              ref="fileInput"
+              type="file"
+              accept="image/png,image/jpeg"
+              class="visually-hidden"
+              :aria-label="t('app.upload')"
+              @change="select"
+            /><button
+              class="button secondary"
+              :disabled="busy"
+              @click="fileInput.click()"
+            >
+              <Icon name="image" />{{ t('app.upload') }}</button
+            ><button
+              v-if="session.user.avatarUrl"
+              class="text-button danger-text"
+              :disabled="busy"
+              @click="remove"
+            >
+              {{ t('app.removeAvatar') }}
+            </button>
           </div>
+          <p class="hint">{{ t('app.avatarHint') }}</p>
         </div>
         <div class="profile-preference-field profile-language">
           <span>{{ t('app.language') }}</span

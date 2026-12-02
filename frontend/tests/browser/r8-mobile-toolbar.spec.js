@@ -197,7 +197,11 @@ async function fixture(page, options = {}) {
     else if (path === '/api/auth/me')
       body = {
         sessionId: 'synthetic-toolbar-session',
-        user: { sub: actorId, name: 'Example', type: 'ldap' },
+        user: {
+          sub: actorId,
+          name: 'Example',
+          type: options.guest ? 'guest' : 'ldap',
+        },
       };
     else if (path === '/api/ui')
       body = {
@@ -571,15 +575,38 @@ for (const width of [320, 390, 1440])
                 () => document.documentElement.scrollWidth - innerWidth,
               ),
             ).toBe(0);
-            const sound = toolbar.locator('.timer-sound-toggle');
-            await sound.focus();
-            await expect(sound).toBeFocused();
-            const pressed = await sound.getAttribute('aria-pressed');
-            await sound.press('Space');
-            await expect(sound).toHaveAttribute(
-              'aria-pressed',
-              pressed === 'true' ? 'false' : 'true',
-            );
+            const directSound = toolbar.locator('.timer-sound-toggle');
+            if (width <= 360) {
+              await expect(directSound).toHaveCount(0);
+              await actions(page).press('Enter');
+              const sound = menu(page).getByRole('menuitemcheckbox', {
+                name: 'Звук таймера у меня',
+              });
+              await expect(
+                menu(page).getByRole('menuitem', { name: /^Задачи/ }),
+              ).toBeFocused();
+              await page.keyboard.press('End');
+              await expect(sound).toBeFocused();
+              const checked = await sound.getAttribute('aria-checked');
+              await sound.press('Space');
+              await expect(menu(page)).toHaveCount(0);
+              await expect(actions(page)).toBeFocused();
+              await actions(page).press('Enter');
+              await expect(sound).toHaveAttribute(
+                'aria-checked',
+                checked === 'true' ? 'false' : 'true',
+              );
+              await page.keyboard.press('Escape');
+            } else {
+              await directSound.focus();
+              await expect(directSound).toBeFocused();
+              const pressed = await directSound.getAttribute('aria-pressed');
+              await directSound.press('Space');
+              await expect(directSound).toHaveAttribute(
+                'aria-pressed',
+                pressed === 'true' ? 'false' : 'true',
+              );
+            }
             const sort = toolbar.locator('.sort-trigger');
             await sort.focus();
             await sort.press('Enter');
@@ -608,6 +635,36 @@ for (const width of [320, 390, 1440])
           }
         }
     });
+
+test('guest sound control keeps keyboard focus across the 360px breakpoint', async ({
+  page,
+}) => {
+  const mock = await fixture(page, { role: 'readonly', guest: true });
+  await page.setViewportSize({ width: 361, height: 844 });
+  await openBoard(page);
+  const inline = page.locator('.board-toolbar .timer-sound-toggle');
+  await inline.focus();
+  await page.setViewportSize({ width: 360, height: 844 });
+  await expect(actions(page)).toBeFocused();
+  await expect(inline).toHaveCount(0);
+  await actions(page).press('Enter');
+  const sound = menu(page).getByRole('menuitemcheckbox', {
+    name: 'Звук таймера у меня',
+  });
+  await sound.focus();
+  await expect(sound).toHaveAttribute('aria-checked', 'true');
+  await sound.press('Enter');
+  await expect(actions(page)).toBeFocused();
+  await actions(page).press('Enter');
+  await expect(sound).toHaveAttribute('aria-checked', 'false');
+  await sound.focus();
+  await page.setViewportSize({ width: 361, height: 844 });
+  await expect(menu(page)).toHaveCount(0);
+  await expect(inline).toBeFocused();
+  await expect(inline).toHaveAttribute('aria-pressed', 'false');
+  expect(mock.writes).toEqual([]);
+  expect(mock.errors).toEqual([]);
+});
 
 test('desktop retains visible actions and mobile participant has no management', async ({
   page,

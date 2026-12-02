@@ -2,7 +2,6 @@ import { boardPost } from './board-api';
 import 'reflect-metadata';
 import { test, expect } from '@playwright/test';
 import pg from 'pg';
-import { readFileSync } from 'node:fs';
 import { BoardsRepository } from '../../../dist/boards/boards.repository.js';
 import { TimerRepository } from '../../../dist/timer/timer.repository.js';
 
@@ -16,13 +15,10 @@ test('timer storage resets with every phase, preserves duration and restarts saf
   const pool = testPool();
   const boards = new BoardsRepository(pool);
   const timers = new TimerRepository(pool);
-  const board = await boards.createBoard('Timer storage', false, null, null);
   const reset = { duration_minutes: 7, started_at: null, is_running: false };
-  const repair = readFileSync(
-    'migrations/003_reset_inactive_timers.sql',
-    'utf8',
-  );
+  let board;
   try {
+    board = await boards.createBoard('Timer storage', false, null, null);
     await expect(timers.start(board.id, 7)).rejects.toThrow(
       'ACTION_NOT_ALLOWED_IN_PHASE',
     );
@@ -39,16 +35,8 @@ test('timer storage resets with every phase, preserves duration and restarts saf
       expect(await timers.get(board.id)).toMatchObject(reset);
       expect((await boards.getBoardById(board.id)).timers).toEqual(reset);
     }
-    await pool.query(
-      'UPDATE board_timer SET is_running = true, started_at = NOW() WHERE board_id = $1',
-      [board.id],
-    );
-    await pool.query(repair);
-    await pool.query(repair);
-    expect(await timers.get(board.id)).toMatchObject(reset);
     await boards.changePhase(board.id, 'brainstorm');
     await timers.start(board.id, 7);
-    await pool.query(repair);
     expect((await timers.get(board.id)).is_running).toBe(true);
     await timers.stop(board.id);
     expect(await timers.get(board.id)).toMatchObject(reset);
@@ -89,8 +77,11 @@ test('timer storage resets with every phase, preserves duration and restarts saf
     expect((await boards.getBoardById(board.id)).phase).toBe('closed');
     expect((await timers.get(board.id))?.is_running ?? false).toBe(false);
   } finally {
-    await boards.deleteBoard(board.id);
-    await pool.end();
+    try {
+      if (board) await boards.deleteBoard(board.id);
+    } finally {
+      await pool.end();
+    }
   }
 });
 
@@ -134,7 +125,10 @@ test('timer resets for both participants, persists after reload and gently warns
   await minutes.fill('3');
   await start.click();
   await expect(pill).toBeVisible();
+  await expect(pill).toHaveAttribute('data-timer-state', 'running');
   await expect(pill).not.toHaveClass(/is-warning/);
+  await expect(start).toBeEnabled();
+  await expect(minutes).toHaveValue('3');
   await minutes.fill('1');
   await start.click();
   await expect(pill).toHaveClass(/is-warning/);

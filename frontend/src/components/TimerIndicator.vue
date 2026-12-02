@@ -1,28 +1,17 @@
 <script setup>
 import { computed } from 'vue';
 import Icon from './Icon.vue';
+import TimerSoundToggle from './TimerSoundToggle.vue';
 import { t } from '../lib/i18n';
 import { timerDisplay } from '../lib/timer-display';
 const props = defineProps({
   timer: [Object, Array],
   now: { type: Number, required: true },
+  hideSoundToggle: Boolean,
   soundEnabled: { type: Boolean, default: true },
   soundState: { type: String, default: 'locked' },
 });
 defineEmits(['toggle-sound']);
-const soundDescription = computed(() =>
-  t(
-    `app.${
-      !props.soundEnabled
-        ? 'timerSoundEnable'
-        : props.soundState === 'unavailable'
-          ? 'timerSoundUnavailable'
-          : props.soundState === 'locked'
-            ? 'timerSoundUnlock'
-            : 'timerSoundMute'
-    }`,
-  ),
-);
 const display = computed(() => timerDisplay(props.timer, props.now));
 const description = computed(() =>
   t(
@@ -66,23 +55,11 @@ const description = computed(() =>
       </span>
       <span class="timer-value">{{ display.text }}</span>
     </span>
-    <button
-      type="button"
-      class="icon-button timer-sound-toggle"
-      :class="{ 'is-locked': soundEnabled && soundState !== 'ready' }"
-      :aria-pressed="soundEnabled"
-      :aria-label="soundDescription"
-      :title="soundDescription"
-      :data-sound-state="!soundEnabled ? 'muted' : soundState"
-      @click="$emit('toggle-sound', $event)"
-    >
-      <Icon :name="soundEnabled ? 'volume' : 'volume-off'" :size="16" />
-      <span
-        v-if="soundEnabled && soundState !== 'ready'"
-        class="timer-sound-lock"
-        aria-hidden="true"
-        >·</span
-      >
-    </button>
+    <TimerSoundToggle
+      v-if="!hideSoundToggle"
+      :sound-enabled="soundEnabled"
+      :sound-state="soundState"
+      @toggle="$emit('toggle-sound', $event)"
+    />
   </span>
 </template>

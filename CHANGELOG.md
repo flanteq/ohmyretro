@@ -14,9 +14,10 @@
   with the board and synchronized across participants. The switch sits below
   the timer controls and is shown together with them.
 
-- Short synthesized timer sounds warn during the final ten seconds, with a
-  personal sound control beside the timer. No audio files are downloaded;
-  browser activation and background restrictions apply.
+- Short synthesized timer sounds warn during the final ten seconds. The
+  personal sound control is beside the timer, or in the board's Actions menu
+  on screens up to 360 CSS pixels wide. The browser synthesizes audio locally
+  and applies its activation and background restrictions.
 
 ### Changed
 

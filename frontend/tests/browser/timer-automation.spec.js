@@ -3,28 +3,57 @@ import 'reflect-metadata';
 import { test, expect } from '@playwright/test';
 import pg from 'pg';
 import { randomBytes } from 'node:crypto';
+import { setTimeout as delay } from 'node:timers/promises';
 import { runMigrations } from '../../../scripts/migrate.cjs';
 import { BoardsRepository } from '../../../dist/boards/boards.repository.js';
 import { TimerRepository } from '../../../dist/timer/timer.repository.js';
 import { testConfig, databaseFromUrl } from '../../../test/config-fixture';
 
-function testPool() {
+function testPool(options = {}) {
   if (!process.env.DATABASE_URL?.endsWith('/retro_test'))
     throw new Error('Requires the isolated test database');
-  return new pg.Pool({ connectionString: process.env.DATABASE_URL });
+  return new pg.Pool({
+    ...options,
+    connectionString: process.env.DATABASE_URL,
+  });
+}
+
+async function dropTimerDatabase(admin, database) {
+  if (!/^retro_timer_[a-f0-9]{12}$/.test(database))
+    throw new Error('Unexpected timer fixture database');
+  // Pool.end() can finish before PostgreSQL sees its idle clients disconnect.
+  const deadline = Date.now() + 5000;
+  while (
+    (
+      await admin.query('SELECT 1 FROM pg_stat_activity WHERE datname = $1', [
+        database,
+      ])
+    ).rowCount
+  ) {
+    if (Date.now() >= deadline)
+      throw new Error('Timer fixture database did not drain');
+    await delay(10);
+  }
+  await admin.query(`DROP DATABASE ${database}`);
 }
 
 test('expired timers advance once, survive new repository instances and respect stopped, restarted and manually changed phases', async () => {
-  const admin = testPool();
+  const admin = testPool({
+    connectionTimeoutMillis: 5000,
+    statement_timeout: 10000,
+  });
   const database = `retro_timer_${randomBytes(6).toString('hex')}`;
-  await admin.query(`CREATE DATABASE ${database}`);
-  const url = new URL(process.env.DATABASE_URL);
-  url.pathname = `/${database}`;
-  const pool = new pg.Pool({ connectionString: url.href });
-  const config = testConfig({ database: databaseFromUrl(url.href) });
-  const boards = new BoardsRepository(pool, config),
-    timers = new TimerRepository(pool);
+  let databaseCreated = false;
+  let pool;
   try {
+    await admin.query(`CREATE DATABASE ${database}`);
+    databaseCreated = true;
+    const url = new URL(process.env.DATABASE_URL);
+    url.pathname = `/${database}`;
+    pool = new pg.Pool({ connectionString: url.href });
+    const config = testConfig({ database: databaseFromUrl(url.href) });
+    const boards = new BoardsRepository(pool, config);
+    const timers = new TimerRepository(pool);
     await runMigrations({ config });
     async function create(phase) {
       const board = await boards.createBoard(
@@ -116,8 +145,11 @@ test('expired timers advance once, survive new repository instances and respect 
       await blocker.query('COMMIT');
       await restart;
     } finally {
-      await blocker.query('ROLLBACK');
-      blocker.release();
+      try {
+        await blocker.query('ROLLBACK');
+      } finally {
+        blocker.release();
+      }
     }
     expect(await boards.advanceExpiredTimers()).toEqual([]);
     expect((await boards.getBoardById(restarting)).phase).toBe('brainstorm');
@@ -131,9 +163,12 @@ test('expired timers advance once, survive new repository instances and respect 
     ).rejects.toThrow('PHASE_INVALID_TRANSITION');
     expect((await boards.getBoardById(closing)).phase).toBe('closed');
   } finally {
-    await pool.end();
-    await admin.query(`DROP DATABASE ${database} WITH (FORCE)`);
-    await admin.end();
+    try {
+      await pool?.end();
+      if (databaseCreated) await dropTimerDatabase(admin, database);
+    } finally {
+      await admin.end();
+    }
   }
 });
 

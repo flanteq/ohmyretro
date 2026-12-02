@@ -100,6 +100,7 @@ async function fixture(page, options = {}) {
 for (const [language, width, theme] of [
   ['ru', 1440, 'light'],
   ['en', 390, 'dark'],
+  ['ru', 390, 'light'],
 ])
   test(`saved viewer bounds long Markdown and keeps controls visible at ${width}/${theme}`, async ({
     page,
@@ -169,9 +170,10 @@ for (const [language, width, theme] of [
     expect(boxes.footerBottom).toBeLessThanOrEqual(boxes.bottom);
     expect(boxes.overflow).toBe(0);
     const buttons = await actions.locator('button').all();
-    expect((await buttons[0].boundingBox()).y).toBe(
-      (await buttons[1].boundingBox()).y,
-    );
+    const first = await buttons[0].boundingBox();
+    const second = await buttons[1].boundingBox();
+    expect(first.y).toBe(second.y);
+    expect(first.x + first.width).toBeLessThanOrEqual(second.x);
     if (width === 390)
       for (const button of buttons)
         expect((await button.boundingBox()).height).toBeGreaterThanOrEqual(44);
@@ -194,7 +196,7 @@ for (const [language, width, theme] of [
         expect(box.x + box.width).toBeLessThanOrEqual(panel.x + panel.width);
       }
       await dialog.screenshot({
-        path: test.info().outputPath('saved-viewer-320-dark.png'),
+        path: test.info().outputPath(`saved-viewer-320-${theme}.png`),
         animations: 'disabled',
       });
     }

@@ -91,7 +91,7 @@ jobs:
           PUBLIC_COMPONENT_HOST_DIR: ${{ github.workspace }}/.work/component-hosts
           R7_GROUP_AUTHOR_FIXTURE: '1'
           R7_AF_COMPONENT_HOST: '1'
-        run: pnpm exec playwright test --config frontend/playwright.ci.config.mjs
+        run: pnpm exec playwright test --config frontend/playwright.ci.config.mjs --output=test-results/browser-artifacts
       - name: Reject skipped or empty browser run
         run: node scripts/ci/check-browser-results.cjs test-results/browser.json
       - name: Save test reports

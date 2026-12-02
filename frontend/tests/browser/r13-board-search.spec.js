@@ -275,11 +275,35 @@ for (const width of [1440, 390, 320]) {
         [sibling, siblingId],
       ]) {
         const menu = node.locator('.card-menu > button');
-        // Finish scrolling to this late card before opening a dropdown;
-        // dropdowns intentionally dismiss when their outer list scrolls.
+        // Let scroll events settle before Enter; the dropdown closes on outer scroll.
         await menu.scrollIntoViewIfNeeded();
-        await menu.focus();
-        await menu.press('Enter');
+        await expect
+          .poll(() =>
+            menu.evaluate(async (button) => {
+              const list = button.closest('.column-cards');
+              const scrollTop = list.scrollTop;
+              const { x, y } = button.getBoundingClientRect();
+              let scrolled = false;
+              const markScroll = () => (scrolled = true);
+              document.addEventListener('scroll', markScroll, true);
+              await new Promise((resolve) =>
+                requestAnimationFrame(() => requestAnimationFrame(resolve)),
+              );
+              document.removeEventListener('scroll', markScroll, true);
+              const bounds = button.getBoundingClientRect();
+              return (
+                button.isConnected &&
+                !scrolled &&
+                scrollTop === list.scrollTop &&
+                x === bounds.x &&
+                y === bounds.y
+              );
+            }),
+          )
+          .toBe(true);
+        await menu.evaluate((button) => button.focus({ preventScroll: true }));
+        await expect(menu).toBeFocused();
+        await page.keyboard.press('Enter');
         await expect(menu).toHaveAttribute('aria-expanded', 'true');
         await page
           .getByRole('menuitem', { name: 'Сгруппировать с…', exact: true })
