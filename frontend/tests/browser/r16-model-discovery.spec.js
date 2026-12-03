@@ -239,25 +239,50 @@ test('provider change drops saved model, Anthropic prefills and Cloudflare has n
   page,
 }) => {
   const mock = await aiFixture(page, { override });
+  const setKey = page.getByRole('button', {
+    name: 'Установить ключ',
+    exact: true,
+  });
+  const apiKey = page.getByLabel('API-ключ', { exact: true });
+  const anthropicKey = `${syntheticKey}-anthropic`;
+  const cloudflareKey = `${syntheticKey}-cloudflare`;
   await open(page);
   await choose(page, 'Провайдер: OpenAI-compatible', 'Anthropic');
   await expect(page.getByLabel('Endpoint', { exact: true })).toHaveValue(
     'https://api.anthropic.com/v1',
   );
+  await expect(
+    page.getByRole('status').filter({ hasText: 'Провайдер изменился.' }),
+  ).toContainText('При сохранении прежний API-ключ будет удалён.');
+  await setKey.click();
+  await expect(apiKey).toHaveValue('');
+  await apiKey.fill(anthropicKey);
   await connection(page).click();
+  await expect(model(page)).toBeEnabled();
   await expect(model(page)).toHaveValue('');
   expect(mock.profileMutations[0].route).not.toHaveProperty('model');
+  expect(mock.profileMutations[0].apiKey).toEqual({
+    operation: 'replace',
+    value: anthropicKey,
+  });
   await choose(page, 'Провайдер: Anthropic', 'Cloudflare Workers AI');
   await expect(page.getByLabel('Endpoint', { exact: true })).toHaveCount(0);
   await page
     .getByLabel('Cloudflare Account ID', { exact: true })
     .fill('own-account');
+  await setKey.click();
+  await expect(apiKey).toHaveValue('');
+  await apiKey.fill(cloudflareKey);
   await connection(page).click();
   await expect.poll(() => reads(mock).length).toBe(2);
   expect(mock.profileMutations[1].route).toEqual({
     provider: 'cloudflare-workers-ai',
     accountId: 'own-account',
     authMode: 'bearer',
+  });
+  expect(mock.profileMutations[1].apiKey).toEqual({
+    operation: 'replace',
+    value: cloudflareKey,
   });
   expect(mock.errors).toEqual([]);
 });
