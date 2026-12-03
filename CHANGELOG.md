@@ -20,6 +20,12 @@
 
 - Equivalent HTTP routes now apply the same request limits and session cache policy.
 
+- The time zone menu stays open if you open it immediately after keyboard focus
+  scrolls its button into view.
+
+- The board management panel animates correctly on its first opening after the
+  board connects.
+
 ## [1.0.0] — 2026-12-01
 
 ### Added

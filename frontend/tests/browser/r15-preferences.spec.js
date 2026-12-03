@@ -255,6 +255,44 @@ test('timezone choice and keyboard dropdown preserve the independent local theme
   expect(mock.errors).toEqual([]);
 });
 
+test('timezone menu ignores the focus scroll already applied when it opens', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 620 });
+  await fixture(page);
+  await page.goto('/profile');
+  const zone = page.getByRole('button', { name: /^Time zone:/ });
+  const filter = page.getByRole('searchbox', {
+    name: 'Find a time zone',
+    exact: true,
+  });
+  const focusScroll = await zone.evaluate((button) => {
+    const before = window.scrollY;
+    button.focus();
+    const offset = window.scrollY - before;
+    if (offset <= 0) return offset;
+    const delivered = new Promise((resolve) =>
+      document.addEventListener('scroll', () => resolve(offset), {
+        once: true,
+      }),
+    );
+    // Open in the same task so the native focus scroll event is still queued.
+    button.dispatchEvent(
+      new KeyboardEvent('keydown', {
+        key: 'ArrowDown',
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+    return delivered;
+  });
+  expect(focusScroll).toBeGreaterThan(0);
+  await expect(filter).toBeFocused();
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await expect(zone).toHaveAttribute('aria-expanded', 'false');
+  await expect(filter).toHaveCount(0);
+});
+
 for (const width of [1440, 390]) {
   for (const theme of ['light', 'dark']) {
     test(`inline timezone filter and palette swatches ${width}/${theme}`, async ({

@@ -19,6 +19,7 @@ const root = ref(null),
 const target = ref('body'),
   position = ref({}),
   id = useId();
+const scrollPositions = new Map();
 let observer,
   openIntent = 0;
 function inside(node) {
@@ -81,9 +82,40 @@ function items() {
       []),
   ];
 }
+function scrollOffset(source) {
+  if (source === document) return [window.scrollX, window.scrollY];
+  if (source === window.visualViewport)
+    return [source.pageLeft, source.pageTop];
+  return [source.scrollLeft, source.scrollTop];
+}
+function rememberScroll() {
+  scrollPositions.clear();
+  scrollPositions.set(document, scrollOffset(document));
+  for (
+    let parent = trigger.value.parentElement;
+    parent;
+    parent = parent.parentElement
+  )
+    scrollPositions.set(parent, scrollOffset(parent));
+  if (window.visualViewport)
+    scrollPositions.set(
+      window.visualViewport,
+      scrollOffset(window.visualViewport),
+    );
+}
+function scrollMoved(source) {
+  const previous = scrollPositions.get(source);
+  if (!previous) return true;
+  const offset = scrollOffset(source);
+  if (offset[0] === previous[0] && offset[1] === previous[1]) return false;
+  scrollPositions.set(source, offset);
+  return true;
+}
 async function toggle() {
   if (open.value) return close();
   if (props.disabled || pending.value) return;
+  // Focus can scroll before the browser delivers the corresponding event.
+  rememberScroll();
   const intent = ++openIntent;
   if (props.beforeOpen) {
     pending.value = true;
@@ -111,7 +143,7 @@ function outside(event) {
   if (!inside(event.target)) close();
 }
 function scroll(event) {
-  if (!menu.value?.contains(event.target)) close();
+  if (!menu.value?.contains(event.target) && scrollMoved(event.target)) close();
 }
 function triggerEscape(event) {
   if (!open.value && !pending.value) return;
@@ -153,12 +185,15 @@ function cleanup() {
   document.removeEventListener('scroll', scroll, true);
   window.removeEventListener('resize', closeOnResize);
   window.visualViewport?.removeEventListener('resize', closeOnResize);
-  window.visualViewport?.removeEventListener('scroll', closeOnResize);
+  window.visualViewport?.removeEventListener('scroll', viewportScroll);
 }
 function closeOnResize() {
   if (props.initialFocus && menu.value?.contains(document.activeElement))
     place();
   else close();
+}
+function viewportScroll(event) {
+  if (scrollMoved(event.target)) closeOnResize();
 }
 watch(
   () => open.value || pending.value,
@@ -171,7 +206,7 @@ watch(
     window.addEventListener('resize', closeOnResize);
     if (props.initialFocus) {
       window.visualViewport?.addEventListener('resize', closeOnResize);
-      window.visualViewport?.addEventListener('scroll', closeOnResize);
+      window.visualViewport?.addEventListener('scroll', viewportScroll);
     }
   },
   { flush: 'sync' },

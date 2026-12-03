@@ -15,6 +15,28 @@ async function openBoard(page) {
   });
   expect(response.ok()).toBe(true);
   const { boardId } = await response.json();
+  await page.addInitScript(() => {
+    let closedControlsEntered = false;
+    const observer = new MutationObserver(() => {
+      const slot = document.querySelector('.board-right-slot');
+      if (
+        slot?.style.display === 'none' &&
+        slot.classList.contains('controls-slot-enter-active')
+      ) {
+        closedControlsEntered = true;
+        observer.disconnect();
+      }
+    });
+    observer.observe(document, {
+      subtree: true,
+      childList: true,
+      attributeFilter: ['class', 'style'],
+    });
+    window.checkClosedControlsTransition = () => {
+      observer.disconnect();
+      return closedControlsEntered;
+    };
+  });
   await page.goto(`/board/${boardId}`);
   await expect(page.locator('.board-page')).toHaveAttribute(
     'data-connection',
@@ -23,6 +45,9 @@ async function openBoard(page) {
   await page
     .getByRole('button', { name: 'Начать сбор идей', exact: true })
     .click();
+  expect(
+    await page.evaluate(() => window.checkClosedControlsTransition()),
+  ).toBe(false);
 }
 async function record(page) {
   await page.evaluate(() => {
@@ -56,7 +81,8 @@ async function record(page) {
 async function finish(page) {
   await expect(
     page.locator(
-      '.sidebar-enter-active, .sidebar-leave-active, .controls-slot-enter-active, .controls-slot-leave-active',
+      '.people-sidebar:is([class*="sidebar-enter-"], [class*="sidebar-leave-"]), ' +
+        '.board-right-slot:is([class*="controls-slot-enter-"], [class*="controls-slot-leave-"])',
     ),
   ).toHaveCount(0);
   return page.evaluate(() => {
@@ -97,9 +123,14 @@ test('both desktop sidebars animate column widths continuously and keep card dra
     participants(page),
     settings(page),
   ]) {
+    const expanded = await trigger.getAttribute('aria-expanded');
     const before = (await page.locator('.columns').boundingBox()).width;
     await record(page);
     await trigger.click();
+    await expect(trigger).toHaveAttribute(
+      'aria-expanded',
+      expanded === 'true' ? 'false' : 'true',
+    );
     const frames = await finish(page);
     const after = (await page.locator('.columns').boundingBox()).width;
     expect(Math.abs(after - before)).toBeGreaterThan(200);
@@ -137,6 +168,17 @@ test('both desktop sidebars animate column widths continuously and keep card dra
     false,
   );
   await expect(page.locator('.participants-panel')).toHaveCSS('opacity', '1');
+
+  const controls = settings(page);
+  await controls.click();
+  await controls.click();
+  await controls.click();
+  await expect(controls).toHaveAttribute('aria-expanded', 'true');
+  await finish(page);
+  const slot = page.locator('.board-right-slot');
+  await expect(slot).toBeVisible();
+  await expect(slot).not.toHaveAttribute('aria-hidden', 'true');
+  expect(await slot.evaluate((element) => element.inert)).toBe(false);
 });
 
 test('mobile sidebar overlays fade and slide without resizing columns; reduced motion disables transitions', async ({
@@ -186,7 +228,7 @@ test('mobile sidebar overlays fade and slide without resizing columns; reduced m
   await finish(page);
   expect(
     await page
-      .locator('.controls-sidebar')
+      .locator('.board-right-slot')
       .evaluate((el) => getComputedStyle(el).transitionDuration),
   ).toBe('0s');
   await settings(page).click();

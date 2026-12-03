@@ -1655,17 +1655,17 @@ async function changeClosed() {
         </section>
       </div>
       <Transition
+        v-if="
+          presentationActive
+            ? ['owner', 'moderator'].includes(myRole)
+            : can('board:manage')
+        "
         name="controls-slot"
         :css="!presentationActive"
         @before-enter="enterSidebar"
         @before-leave="!presentationActive && leaveSidebar($event)"
       >
         <div
-          v-if="
-            presentationActive
-              ? ['owner', 'moderator'].includes(myRole)
-              : can('board:manage')
-          "
           v-show="presentationActive || controls"
           class="board-right-slot"
           data-panel="board-controls"
