@@ -91,8 +91,9 @@ jobs:
           RELEASE_TAG: ${{ steps.candidate.outputs.tag }}
         run: |
           mkdir -p test-results
-          actual_sha=$(git rev-parse --verify HEAD)
-          tree=$(git rev-parse --verify 'HEAD^{tree}')
+          # Checkout's temporary safe.directory setting ends with the checkout step.
+          actual_sha=$(git -c safe.directory="$GITHUB_WORKSPACE" rev-parse --verify HEAD)
+          tree=$(git -c safe.directory="$GITHUB_WORKSPACE" rev-parse --verify 'HEAD^{tree}')
           printf 'expected_sha=%s\nsha=%s\ntree=%s\ntag=%s\nworkflow_sha=%s\n' \
             "$EXPECTED_SHA" "$actual_sha" "$tree" "$RELEASE_TAG" "$GITHUB_WORKFLOW_SHA" \
             > test-results/release-source.txt
@@ -203,8 +204,8 @@ jobs:
           RELEASE_TAG: ${{ needs.checks.outputs.tag }}
         run: |
           mkdir -p test-results
-          actual_sha=$(git rev-parse --verify HEAD)
-          tree=$(git rev-parse --verify 'HEAD^{tree}')
+          actual_sha=$(git -c safe.directory="$GITHUB_WORKSPACE" rev-parse --verify HEAD)
+          tree=$(git -c safe.directory="$GITHUB_WORKSPACE" rev-parse --verify 'HEAD^{tree}')
           printf 'sha=%s\ntree=%s\ntag=%s\n' "$actual_sha" "$tree" "$RELEASE_TAG" \
             > test-results/release-source.txt
           if [ "$actual_sha" != "$EXPECTED_SHA" ] || [ "$tree" != "$EXPECTED_TREE" ]; then
