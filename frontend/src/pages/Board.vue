@@ -46,6 +46,7 @@ import { actionItemRatio, actionItemCounts } from '../lib/action-items';
 import { useCardMotion } from '../lib/useCardMotion';
 import { columnColor } from '../../../src/columns/column-colors';
 import ParticipantsPanel from '../components/ParticipantsPanel.vue';
+import BoardPanelHeading from '../components/BoardPanelHeading.vue';
 import PhaseControls from '../components/PhaseControls.vue';
 import SortMenu from '../components/SortMenu.vue';
 import BoardSearch from '../components/BoardSearch.vue';
@@ -437,6 +438,85 @@ const boardRoot = ref(null),
 const presentationActive = computed(() =>
   Boolean(state.presentation?.sessionId),
 );
+async function enterBoardOverlay(id) {
+  const otherPanel = id === 'board-participants' ? controls : peopleOpen;
+  otherPanel.value = false;
+  await nextTick();
+  const panel = boardRoot.value?.querySelector(`#${id}`);
+  if (
+    panel?.getClientRects().length &&
+    !presentationActive.value &&
+    !panel.contains(document.activeElement) &&
+    !document.querySelector('dialog[open]')
+  )
+    panel.querySelector('h2')?.focus();
+}
+function toggleBoardPanel(event) {
+  const id = event.currentTarget.getAttribute('aria-controls');
+  const panel = id === 'board-participants' ? peopleOpen : controls;
+  panel.value = !panel.value;
+  if (panel.value && presentationPanels.narrow.value) enterBoardOverlay(id);
+}
+watch(presentationPanels.narrow, (narrow) => {
+  if (!narrow || presentationActive.value) return;
+  const participants =
+    peopleOpen.value && boardRoot.value?.querySelector('#board-participants');
+  const management =
+    controls.value && boardRoot.value?.querySelector('#board-controls');
+  const panel =
+    participants && participants.contains(document.activeElement)
+      ? participants
+      : management || participants;
+  if (panel) enterBoardOverlay(panel.id);
+});
+function overlayKeyboard(event, close) {
+  if (
+    presentationActive.value ||
+    !presentationPanels.narrow.value ||
+    event.defaultPrevented
+  )
+    return;
+  if (event.key === 'Escape') {
+    event.preventDefault();
+    close();
+    return;
+  }
+  if (event.key !== 'Tab') return;
+  const panel = event.currentTarget;
+  const stops = [
+    ...panel.querySelectorAll('button, input, a[href], [tabindex]'),
+  ].filter(
+    (element) =>
+      element.tabIndex >= 0 &&
+      !element.matches(':disabled') &&
+      element.getClientRects().length,
+  );
+  const first = stops[0],
+    last = stops.at(-1);
+  if (
+    event.shiftKey
+      ? event.target === first || event.target === panel.querySelector('h2')
+      : event.target === last
+  ) {
+    event.preventDefault();
+    (event.shiftKey ? last : first)?.focus();
+  }
+}
+function closePeoplePanel() {
+  if (presentationActive.value)
+    return presentationPanels.setPeople(false, true);
+  peopleOpen.value = false;
+  boardRoot.value
+    ?.querySelector('.participants-toggle')
+    ?.focus({ preventScroll: true });
+}
+function closeControlsPanel() {
+  if (presentationActive.value) return presentationPanels.setRight(null, true);
+  controls.value = false;
+  boardRoot.value
+    ?.querySelector('.controls-toggle')
+    ?.focus({ preventScroll: true });
+}
 const searchAvailable = computed(
   () =>
     board.isCurrent() &&
@@ -626,6 +706,20 @@ const presentationCard = computed(() =>
   state.cards.find(
     (card) => card.id === state.presentation?.targetCardId && !card.parent,
   ),
+);
+const presentationColumn = computed(() =>
+  state.columns.find((column) => column.id === presentationCard.value?.column),
+);
+const presentationHeadingText = computed(() => {
+  const heading = t('app.presentation.heading');
+  const columnName = presentationColumn.value?.name;
+  return columnName ? `${heading} · ${columnName}` : heading;
+});
+const timerMinutesValid = computed(() =>
+  isIntegerInRange(minutes.value, 1, INPUT_LIMITS.timerMinutes),
+);
+const timerMinutesInvalid = computed(
+  () => minutes.value !== '' && !timerMinutesValid.value,
 );
 // Measure the actual stage, including reserved sidebar space. Particle frames
 // only animate transform/opacity; geometry is refreshed on layout or page scroll.
@@ -1219,7 +1313,12 @@ async function changeClosed() {
               : { visibility: 'hidden' }
           "
         >
-          {{ t('app.presentation.heading') }}
+          <span
+            class="presentation-title-text"
+            :title="presentationColumn?.name"
+          >
+            {{ presentationHeadingText }}
+          </span>
         </h2>
         <button
           type="button"
@@ -1362,7 +1461,7 @@ async function changeClosed() {
         :aria-expanded="peopleOpen"
         :aria-label="`${t('app.people')}: ${state.users.length}`"
         aria-controls="board-participants"
-        @click="peopleOpen = !peopleOpen"
+        @click="toggleBoardPanel"
       >
         <Icon name="users" :size="16" />
         <span class="participants-label">{{ t('app.people') }}</span>
@@ -1427,17 +1526,6 @@ async function changeClosed() {
             state.board.series.name
           }}</span>
         </button>
-        <ExportMenu
-          :anonymous="state.board.anonymous"
-          v-show="exportEnabled"
-          class="board-toolbar-export"
-          :board-id="boardId"
-          :role="myRole"
-          :is-current="exportIsCurrent"
-          :export-enabled="exportEnabled"
-          :keep-visible="mobileToolbar"
-          :compact="mobileToolbar"
-        />
         <Dropdown
           v-if="mobileToolbar"
           ref="actionsDropdown"
@@ -1507,12 +1595,25 @@ async function changeClosed() {
             />
           </template>
         </Dropdown>
+        <ExportMenu
+          :anonymous="state.board.anonymous"
+          v-show="exportEnabled"
+          class="board-toolbar-export"
+          :board-id="boardId"
+          :role="myRole"
+          :is-current="exportIsCurrent"
+          :export-enabled="exportEnabled"
+          :keep-visible="mobileToolbar"
+          :compact="mobileToolbar"
+          outlined
+        />
         <button
-          :aria-label="t('app.copyLink')"
+          type="button"
+          :title="t('app.copyLink')"
           class="button secondary board-copy-trigger"
           @click="copy"
         >
-          <Icon name="copy" :size="16" /><span>{{ t('app.copyLink') }}</span>
+          <Icon name="copy" :size="16" /><span>{{ t('app.toolbarLink') }}</span>
         </button>
         <button
           v-if="can('board:manage')"
@@ -1521,7 +1622,7 @@ async function changeClosed() {
           :aria-label="t('app.settings')"
           :aria-expanded="controls"
           aria-controls="board-controls"
-          @click="controls = !controls"
+          @click="toggleBoardPanel"
         >
           <Icon name="settings" :size="16" /><span>{{
             t('app.settings')
@@ -1544,10 +1645,12 @@ async function changeClosed() {
           v-if="effectivePeopleOpen"
           class="board-sidebar people-sidebar"
           data-panel="board-participants"
+          @keydown="overlayKeyboard($event, closePeoplePanel)"
         >
           <ParticipantsPanel
             :board="board"
             :presentation="presentationActive"
+            @close="closePeoplePanel"
           />
         </div>
       </Transition>
@@ -1586,7 +1689,6 @@ async function changeClosed() {
           @drop="!presentationActive && drag.drop($event, column.id)"
         >
           <div class="column-heading">
-            <span class="column-dot"></span>
             <h2>{{ column.name }}</h2>
             <span class="count">{{
               state.cards.filter((card) => card.column === column.id).length
@@ -1641,9 +1743,10 @@ async function changeClosed() {
               @keydown.ctrl.enter.prevent="addCard(column.id)"
               @keydown.meta.enter.prevent="addCard(column.id)"
             ></textarea>
-            <div>
+            <div class="card-composer-actions">
               <span class="hint">⌘ / Ctrl + Enter</span
               ><button
+                type="submit"
                 class="icon-button composer-submit"
                 :disabled="busy || !drafts[column.id]?.trim()"
                 :aria-label="t('app.addCard')"
@@ -1690,11 +1793,17 @@ async function changeClosed() {
               "
               class="board-sidebar controls-sidebar"
             >
-              <aside id="board-controls" class="board-aside panel">
+              <aside
+                id="board-controls"
+                class="board-aside panel"
+                @keydown="overlayKeyboard($event, closeControlsPanel)"
+              >
                 <section v-if="can('board:manage')">
-                  <div class="presentation-panel-heading">
-                    <h2><Icon name="settings" />{{ t('app.manage') }}</h2>
-                  </div>
+                  <BoardPanelHeading
+                    :title="t('app.manage')"
+                    icon="settings"
+                    @close="closeControlsPanel"
+                  />
                   <section
                     class="control-section"
                     aria-labelledby="meeting-controls-title"
@@ -1723,9 +1832,12 @@ async function changeClosed() {
                     />
                     <template v-if="can('board:manage:timer')">
                       <div class="control-label-heading timer-label-heading">
-                        <label for="timer-minutes">{{ t('app.timer') }}</label>
+                        <label for="timer-minutes"
+                          >{{ t('app.timer') }} ·
+                          {{ t('app.minuteUnit') }}</label
+                        >
                       </div>
-                      <div class="input-row">
+                      <div class="input-row input-group">
                         <input
                           id="timer-minutes"
                           v-model.number="minutes"
@@ -1733,27 +1845,20 @@ async function changeClosed() {
                           min="1"
                           :max="INPUT_LIMITS.timerMinutes"
                           :aria-label="t('app.minutes')"
-                          aria-describedby="timer-flow-hint"
+                          :aria-invalid="timerMinutesInvalid || undefined"
+                          :aria-describedby="
+                            timerMinutesInvalid
+                              ? 'timer-minutes-error'
+                              : undefined
+                          "
                         />
                         <button
                           class="icon-button"
                           :class="{
                             'comment-pending-control':
-                              board.commentOnlyBusy.value &&
-                              isIntegerInRange(
-                                minutes,
-                                1,
-                                INPUT_LIMITS.timerMinutes,
-                              ),
+                              board.commentOnlyBusy.value && timerMinutesValid,
                           }"
-                          :disabled="
-                            busy ||
-                            !isIntegerInRange(
-                              minutes,
-                              1,
-                              INPUT_LIMITS.timerMinutes,
-                            )
-                          "
+                          :disabled="busy || !timerMinutesValid"
                           :aria-label="t('app.start')"
                           @click="command('timer:start', { minutes })"
                         >
@@ -1772,6 +1877,19 @@ async function changeClosed() {
                           <Icon name="stop" />
                         </button>
                       </div>
+                      <p
+                        v-if="timerMinutesInvalid"
+                        id="timer-minutes-error"
+                        class="form-field-error"
+                        role="status"
+                      >
+                        {{
+                          t('app.timerRange').replace(
+                            '{max}',
+                            INPUT_LIMITS.timerMinutes,
+                          )
+                        }}
+                      </p>
                       <div
                         class="visibility-options timer-options control-label-heading"
                       >
@@ -1836,40 +1954,40 @@ async function changeClosed() {
                         :text="`0 = ${t('app.unlimited')}`"
                       />
                     </h3>
-                    <label>
-                      {{ t('ui.labels.likesLimit') }}
-                      <div class="input-row">
-                        <input
-                          v-model.number="limit"
-                          type="number"
-                          min="0"
-                          :max="INPUT_LIMITS.likes"
-                          :aria-label="t('ui.labels.likesLimit')"
-                          aria-describedby="voting-limit-hint"
-                        />
-                        <button
-                          class="icon-button"
-                          :class="{
-                            'comment-pending-control':
-                              board.commentOnlyBusy.value &&
-                              isIntegerInRange(limit, 0, INPUT_LIMITS.likes),
-                          }"
-                          :disabled="
-                            busy ||
-                            !isIntegerInRange(limit, 0, INPUT_LIMITS.likes)
-                          "
-                          :aria-label="t('app.save')"
-                          @click="command('likes:limit', { limit })"
-                        >
-                          <Icon name="check" />
-                        </button>
-                      </div>
-                    </label>
+                    <label for="voting-limit">{{
+                      t('ui.labels.likesLimit')
+                    }}</label>
+                    <div class="input-row input-group">
+                      <input
+                        id="voting-limit"
+                        v-model.number="limit"
+                        type="number"
+                        min="0"
+                        :max="INPUT_LIMITS.likes"
+                        aria-describedby="voting-limit-hint"
+                      />
+                      <button
+                        class="icon-button"
+                        :class="{
+                          'comment-pending-control':
+                            board.commentOnlyBusy.value &&
+                            isIntegerInRange(limit, 0, INPUT_LIMITS.likes),
+                        }"
+                        :disabled="
+                          busy ||
+                          !isIntegerInRange(limit, 0, INPUT_LIMITS.likes)
+                        "
+                        :aria-label="t('app.save')"
+                        @click="command('likes:limit', { limit })"
+                      >
+                        <Icon name="check" />
+                      </button>
+                    </div>
                   </section>
                   <section v-if="myRole === 'owner'" class="control-section">
                     <button
                       type="button"
-                      class="button secondary danger-text full-width"
+                      class="button danger-outline full-width"
                       :disabled="busy || deletingBoard || presentationActive"
                       @click="removeBoard"
                     >

@@ -26,7 +26,7 @@ const editButton = (scope) =>
     name: /^(Edit action item|Редактировать задачу)$/,
   });
 const createButton = (scope) =>
-  scope.getByRole('button', { name: /^(Create action item|Создать задачу)$/ });
+  scope.getByRole('button', { name: /^(New action item|Новая задача)$/ });
 const currentRows = (page) =>
   page.locator('.current-action-items .action-item-row');
 const taskSeed = {
@@ -323,7 +323,7 @@ const goneId = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
 async function fromCard(page) {
   await page.locator('.card-menu > button').first().click();
   await page
-    .getByRole('menuitem', { name: /^(Make an action item|Создать задачу)$/ })
+    .getByRole('menuitem', { name: /^(New action item|Новая задача)$/ })
     .click();
   await expect(dialogs(page)).toHaveCount(1);
   const editor = dialogs(page).first();

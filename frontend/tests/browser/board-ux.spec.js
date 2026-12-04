@@ -1190,13 +1190,13 @@ test('column color presets survive creation and a fresh board snapshot', async (
     .getByPlaceholder('Например, ретро спринта 24')
     .fill('Preset colors');
   await page
-    .getByRole('button', { name: 'Цвет колонки 1', exact: true })
+    .getByRole('button', { name: 'Цвет колонки 1: Синий', exact: true })
     .click();
   await page
     .getByRole('menuitemradio', { name: 'Янтарный', exact: true })
     .click();
   await page
-    .getByRole('button', { name: 'Цвет колонки 2', exact: true })
+    .getByRole('button', { name: 'Цвет колонки 2: Коралловый', exact: true })
     .click();
   await page
     .getByRole('menuitemradio', { name: 'Голубой', exact: true })
@@ -1260,9 +1260,9 @@ test('stack faces have a 3% accent tint without overlaid layers, and sidebars al
           .trim();
         ctx.fillRect(0, 0, 1, 1);
         ctx.globalAlpha = 0.03;
-        ctx.fillStyle = getComputedStyle(
-          el.querySelector('.column-dot'),
-        ).backgroundColor;
+        ctx.fillStyle = getComputedStyle(el)
+          .getPropertyValue('--column-accent')
+          .trim();
         ctx.fillRect(0, 0, 1, 1);
         return [...ctx.getImageData(0, 0, 1, 1).data];
       });
@@ -1272,11 +1272,10 @@ test('stack faces have a 3% accent tint without overlaid layers, and sidebars al
         const ctx = canvas.getContext('2d');
         ctx.fillStyle = getComputedStyle(el).getPropertyValue('--bg').trim();
         ctx.fillRect(0, 0, 1, 1);
-        ctx.globalAlpha =
-          document.documentElement.dataset.theme === 'dark' ? 0.12 : 0.08;
-        ctx.fillStyle = getComputedStyle(
-          el.querySelector('.column-dot'),
-        ).backgroundColor;
+        ctx.globalAlpha = 0.07;
+        ctx.fillStyle = getComputedStyle(el)
+          .getPropertyValue('--column-accent')
+          .trim();
         ctx.fillRect(0, 0, 1, 1);
         const expected = [...ctx.getImageData(0, 0, 1, 1).data];
         ctx.globalAlpha = 1;
@@ -1321,15 +1320,13 @@ test('stack faces have a 3% accent tint without overlaid layers, and sidebars al
           ctx.drawImage(image, 0, 0);
           const scaleX = image.width / geometry.width;
           const scaleY = image.height / geometry.height;
-          // Sample only the card's bottom padding, below the footer and above
-          // the border. Keep a pixel inset from fractional layout boundaries.
-          const top =
-            Math.ceil(
-              (geometry.height -
-                geometry.borderBottom -
-                geometry.paddingBottom) *
-                scaleY,
-            ) + 1;
+          // Sample the lower half of the padding, below the footer's shadow.
+          const top = Math.ceil(
+            (geometry.height -
+              geometry.borderBottom -
+              geometry.paddingBottom / 2) *
+              scaleY,
+          );
           const bottom =
             Math.floor((geometry.height - geometry.borderBottom) * scaleY) - 1;
           const pixels = [];
@@ -1362,26 +1359,39 @@ test('stack faces have a 3% accent tint without overlaid layers, and sidebars al
       await page.getByRole('button', { name: 'Сменить тему' }).click();
   }
   // Check a fitting layout, horizontal overflow, and mobile overlays.
+  const column = page.locator('.retro-column').first();
+  const panels = [
+    [
+      page.getByRole('button', { name: /Участники/ }),
+      page.locator('.participants-panel'),
+    ],
+    [
+      page.getByRole('button', { name: 'Управление', exact: true }),
+      page.locator('.board-aside'),
+    ],
+  ];
   for (const width of [1800, 1280, 1000, 390]) {
     await page.setViewportSize({ width, height: 950 });
-    await expect
-      .poll(async () => {
-        const column = await page
-          .locator('.retro-column')
-          .first()
-          .boundingBox();
-        const panels = await Promise.all([
-          page.locator('.participants-panel').boundingBox(),
-          page.locator('.board-aside').boundingBox(),
-        ]);
-        return Math.max(
-          ...panels.flatMap((panel) => [
-            Math.abs(panel.y - column.y),
-            Math.abs(panel.y + panel.height - column.y - column.height),
-          ]),
-        );
-      })
-      .toBeLessThanOrEqual(1);
+    for (const [trigger, panel] of panels) {
+      if ((await trigger.getAttribute('aria-expanded')) !== 'true')
+        await trigger.click();
+      await expect(panel).toBeVisible();
+      await expect
+        .poll(async () => {
+          const [columnBox, panelBox] = await Promise.all([
+            column.boundingBox(),
+            panel.boundingBox(),
+          ]);
+          if (!columnBox || !panelBox) return Infinity;
+          return Math.max(
+            Math.abs(panelBox.y - columnBox.y),
+            Math.abs(
+              panelBox.y + panelBox.height - columnBox.y - columnBox.height,
+            ),
+          );
+        })
+        .toBeLessThanOrEqual(1);
+    }
   }
 });
 
@@ -1435,8 +1445,7 @@ test('inter-card gaps stay on the upper card without reflow, and the actual drop
   await add(
     page,
     1,
-    'Lower target\n' +
-      'A longer thought to exercise the overlay over a card.\n'.repeat(8),
+    'Lower target\n' + 'A line below the drop hint.\n'.repeat(15),
   );
   const source = page
     .locator('.card-text')
@@ -1504,8 +1513,26 @@ test('inter-card gaps stay on the upper card without reflow, and the actual drop
   await expect(lower).toHaveClass(/is-drop-card/);
   await expect(column.locator('.column-drop-overlay')).toHaveCount(0);
   await expect(upper).toHaveCSS('opacity', '1');
-  const blank = await column.locator('.column-cards').boundingBox();
-  await page.mouse.move(x, blank.y + blank.height - 20, { steps: 15 });
+  const cards = column.locator('.column-cards');
+  const listBox = await cards.boundingBox();
+  const lowerBox = await lower.boundingBox();
+  const blankTop = lowerBox.y + lowerBox.height;
+  const blankBottom = listBox.y + listBox.height;
+  expect(blankBottom - blankTop).toBeGreaterThan(2);
+  const blankY = (blankTop + blankBottom) / 2;
+  expect(
+    await cards.evaluate(
+      (list, { x, y }) => {
+        const hit = document.elementFromPoint(x, y);
+        return (
+          hit?.closest('.column-cards') === list &&
+          !hit.closest('[data-card-id]')
+        );
+      },
+      { x, y: blankY },
+    ),
+  ).toBe(true);
+  await page.mouse.move(x, blankY, { steps: 15 });
   await expect(column).toHaveClass(/is-drop-column/);
   expect(await upper.boundingBox()).toEqual(beforeUpper);
   expect(await lower.boundingBox()).toEqual(beforeLower);
@@ -1790,14 +1817,13 @@ test('template and color dropdowns work inside the creation dialog and profile l
     dialog.getByRole('textbox', { name: 'Название колонки 4', exact: true }),
   ).toHaveValue('Хотелось бы');
   await expect(
-    dialog.getByRole('button', { name: 'Цвет колонки 4', exact: true }),
+    dialog.getByRole('button', { name: /^Цвет колонки 4:/ }),
   ).toBeEnabled();
   await expect(
-    dialog.getByRole('button', { name: 'Цвет колонки 5', exact: true }),
-  ).toBeDisabled();
+    dialog.getByRole('button', { name: /^Цвет колонки 5:/ }),
+  ).toHaveCount(0);
   const color = dialog.getByRole('button', {
-    name: 'Цвет колонки 4',
-    exact: true,
+    name: /^Цвет колонки 4:/,
   });
   await color.click();
   const menu = dialog.getByRole('menu');
@@ -1810,7 +1836,7 @@ test('template and color dropdowns work inside the creation dialog and profile l
   await menu
     .getByRole('menuitemradio', { name: 'Янтарный', exact: true })
     .click();
-  await expect(color).toContainText('Янтарный');
+  await expect(color).toHaveAccessibleName('Цвет колонки 4: Янтарный');
   await color.click();
   await color.click();
   await expect(menu).toHaveCount(0);

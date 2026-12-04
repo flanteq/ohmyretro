@@ -34,6 +34,8 @@ export async function workerMain(
       statement_timeout: 5000,
     }),
   );
+  // pg removes the failed idle client before emitting this event.
+  pool.on('error', () => console.error('AI_WORKER_DB_POOL_IDLE_ERROR'));
   const settings = new SecuritySettings(config),
     sessions = new SessionService(pool, settings);
   const abort = new AbortController();

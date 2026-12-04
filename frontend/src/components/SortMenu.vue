@@ -17,9 +17,9 @@ const root = ref(null),
   menuOffset = ref(0);
 const options = computed(() =>
   [
-    { value: 'time', label: 'app.byTime' },
-    { value: 'like', label: 'app.byLikes' },
-    { value: 'comments', label: 'app.byComments' },
+    { value: 'time', label: 'app.byTime', icon: 'clock' },
+    { value: 'like', label: 'app.byLikes', icon: 'like' },
+    { value: 'comments', label: 'app.byComments', icon: 'comments' },
   ].filter((option) => !props.hideVotes || option.value !== 'like'),
 );
 const selected = computed(
@@ -108,10 +108,10 @@ onBeforeUnmount(() => {
       @keydown.down.prevent="!open && toggle()"
       @keydown.up.prevent="!open && toggle()"
     >
-      <Icon name="sort" :size="16" /><span class="sort-trigger-label">{{
-        t(selected.label)
-      }}</span
-      ><Icon name="down" :size="13" />
+      <Icon name="sort" :size="16" />
+      <Icon class="sort-trigger-criterion" :name="selected.icon" :size="14" />
+      <span class="sort-trigger-label">{{ t(selected.label) }}</span>
+      <Icon class="sort-trigger-chevron" name="down" :size="13" />
     </button>
     <div
       v-if="open"
@@ -129,9 +129,11 @@ onBeforeUnmount(() => {
         :aria-checked="selected.value === option.value"
         @click="choose(option.value)"
       >
-        {{ t(option.label)
-        }}<Icon
+        <Icon :name="option.icon" :size="16" />
+        {{ t(option.label) }}
+        <Icon
           v-if="selected.value === option.value"
+          class="sort-option-check"
           name="check"
           :size="15"
         />

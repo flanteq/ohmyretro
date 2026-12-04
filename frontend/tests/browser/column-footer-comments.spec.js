@@ -137,6 +137,7 @@ test('all seven column presets keep theme-based author footers readable in both 
                 parseFloat(style.paddingRight),
               ],
               radius: parseFloat(style.borderTopLeftRadius),
+              cardRadius: parseFloat(style.getPropertyValue('--radius-card')),
               border: parseFloat(style.borderTopWidth),
               overflow: element.scrollWidth > element.clientWidth,
               contentRight:
@@ -152,7 +153,7 @@ test('all seven column presets keep theme-based author footers readable in both 
           const surface = rgb(theme === 'light' ? '#fffbf5' : '#2d2520');
           const themeLine = rgb(theme === 'light' ? '#d6c5b4' : '#655143');
           const expected = themeLine.map((channel, index) =>
-            Math.round(channel * 0.24 + surface[index] * 0.76),
+            Math.round(channel * 0.33 + surface[index] * 0.67),
           );
           sample.background.forEach((channel, index) =>
             expect(Math.abs(channel - expected[index])).toBeLessThanOrEqual(1),
@@ -168,8 +169,8 @@ test('all seven column presets keep theme-based author footers readable in both 
           ).toBeGreaterThanOrEqual(4.5);
           expect(Number(sample.disabledOpacity)).toBe(0.45);
           if (width <= 360) expect(sample.compact).toBe(true);
-          expect(sample.padding).toEqual(width <= 360 ? [2, 2] : [6, 6]);
-          expect(sample.radius).toBe(4);
+          expect(sample.padding).toEqual(width <= 360 ? [2, 2] : [0, 0]);
+          expect(sample.radius).toBe(sample.cardRadius);
           expect(sample.border).toBe(0);
           expect(sample.overflow).toBe(false);
           expect(sample.controlsRight).toBeCloseTo(sample.contentRight, 0);

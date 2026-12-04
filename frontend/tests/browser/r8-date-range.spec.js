@@ -434,7 +434,7 @@ for (const width of [320, 1440])
     await control(page, 'apply-range').focus();
     await page.keyboard.press('Tab');
     await expect(popup).toHaveCount(0);
-    await expect(page.locator('.myboards-sort button')).toBeFocused();
+    await expect(page.locator('.board-tile-title').first()).toBeFocused();
     expect(mock.requests).toHaveLength(1);
     await openPicker(page);
     await expect(

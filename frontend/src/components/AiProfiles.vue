@@ -16,6 +16,7 @@ import { requestErrorCode } from '../lib/request-error';
 import { captureSession, isSessionCurrent, notify } from '../lib/session';
 import { t } from '../lib/i18n';
 import Modal from './Modal.vue';
+import Icon from './Icon.vue';
 import { useModalDiscard } from '../lib/modal-discard';
 import AiSummarySettings from './AiSummarySettings.vue';
 
@@ -187,11 +188,11 @@ onBeforeUnmount(() => {
       <button
         v-if="config"
         type="button"
-        class="button secondary"
+        class="button primary"
         :disabled="busy"
         @click="openEditor('generative', null, $event.currentTarget)"
       >
-        {{ m('createProfile') }}
+        <Icon name="plus" :size="16" />{{ m('createProfile') }}
       </button>
     </div>
     <p v-if="busy && !config" role="status">{{ m('loading') }}</p>
@@ -212,9 +213,9 @@ onBeforeUnmount(() => {
       </p>
       <ul v-else class="profile-list">
         <li v-for="item in config.profiles" :key="item.id">
-          <strong class="profile-row-name" :title="item.name">{{
+          <span class="profile-row-name" :title="item.name">{{
             item.name
-          }}</strong>
+          }}</span>
           <div class="profile-badges">
             <span class="status-badge status-badge-muted">{{
               m('generative')
@@ -230,11 +231,11 @@ onBeforeUnmount(() => {
               :disabled="busy"
               @click="openEditor(item.type, item, $event.currentTarget)"
             >
-              {{ m('profileEdit') }}
+              {{ t('app.edit') }}
             </button>
             <button
               type="button"
-              class="button secondary danger-text"
+              class="button danger-outline"
               :disabled="busy"
               @click="deleteProfile(item)"
             >
@@ -270,26 +271,34 @@ onBeforeUnmount(() => {
   </div>
 </template>
 <style scoped>
+.ai-profile {
+  gap: 10px;
+}
 .profiles-header {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: var(--space-3);
 }
 .profiles-header h3 {
   margin: 0;
+  font-size: 18px;
+  line-height: 24px;
 }
 .profile-list {
   margin: 0;
   padding: 0;
   list-style: none;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(13.75rem, max-content) auto;
+  column-gap: var(--space-3);
 }
 .profile-list li {
   display: grid;
-  grid-template-columns: minmax(0, min(30%, 15rem)) minmax(12.5rem, 1fr) auto;
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
   align-items: center;
-  gap: 12px;
-  padding-block: 10px;
+  padding-block: var(--space-3);
   overflow-wrap: anywhere;
 }
 .profile-list li + li {
@@ -297,17 +306,20 @@ onBeforeUnmount(() => {
 }
 .profile-row-name {
   min-width: 0;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  font-size: 15px;
+  line-height: 21px;
+  font-weight: 400;
 }
 .profile-badges {
   display: flex;
   align-items: center;
-  gap: 4px 6px;
+  gap: var(--space-1) 6px;
 }
 .profile-badges > span {
   white-space: nowrap;
+}
+.profile-list .ai-actions {
+  gap: 6px;
 }
 .profile-editor-fields {
   margin: 0;
@@ -316,9 +328,14 @@ onBeforeUnmount(() => {
   min-width: 0;
 }
 @media (max-width: 700px) {
+  .profiles-header {
+    gap: var(--space-2);
+  }
+  .profile-list {
+    grid-template-columns: minmax(0, 1fr);
+  }
   .profile-list li {
-    grid-template-columns: 1fr;
-    gap: 8px;
+    row-gap: 6px;
   }
   .profile-badges {
     flex-wrap: wrap;

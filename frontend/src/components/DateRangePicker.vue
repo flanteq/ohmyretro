@@ -569,7 +569,7 @@ onBeforeUnmount(() => {
 .date-range-trigger {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--control-gap);
   width: 100%;
   text-align: start;
   white-space: normal;
@@ -591,9 +591,9 @@ onBeforeUnmount(() => {
   overflow-y: auto;
   overscroll-behavior: contain;
   scrollbar-width: thin;
-  box-shadow: 0 12px 40px #0002;
+  box-shadow: var(--shadow-popover);
   padding: 10px;
-  border: 1px solid var(--line);
+  border: var(--border-width) solid var(--line);
   border-radius: var(--radius-panel);
   background: var(--surface);
   color: var(--text);
@@ -603,7 +603,7 @@ onBeforeUnmount(() => {
 }
 .date-range-popup > strong {
   display: block;
-  margin-bottom: 8px;
+  margin-bottom: var(--space-2);
 }
 .date-range-hint {
   font-size: 12px;
@@ -618,7 +618,7 @@ onBeforeUnmount(() => {
   display: flex;
   flex-wrap: nowrap;
   gap: 6px;
-  margin-top: 8px;
+  margin-top: var(--space-2);
   justify-content: end;
 }
 .date-range-popup .button {

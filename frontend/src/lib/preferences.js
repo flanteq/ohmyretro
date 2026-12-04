@@ -24,9 +24,15 @@ export function preparePreferences(value) {
     !validTimeZone(value.applicationTimeZone)
   )
     throw new Error('PROTOCOL_MISMATCH');
-  return { ...value, palette: normalizePalette(value.palette) };
+  return {
+    revision: value.revision,
+    timeZone: value.timeZone,
+    effectiveTimeZone: value.effectiveTimeZone,
+    applicationTimeZone: value.applicationTimeZone,
+    palette: normalizePalette(value.palette),
+  };
 }
-export function showCachedPalette(actorId) {
+export function showCachedAppearance(actorId) {
   if (preferences.actorId === actorId && preferences.value) return;
   if (preferences.actorId !== actorId) {
     preferences.actorId = actorId;

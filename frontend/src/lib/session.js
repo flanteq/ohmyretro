@@ -15,7 +15,7 @@ import {
   preparePreferences,
   commitPreferences,
   resetPreferences,
-  showCachedPalette,
+  showCachedAppearance,
 } from './preferences';
 
 export const session = reactive({
@@ -139,7 +139,7 @@ export async function loadSession(force = false, acceptLogin = false) {
         const displayTime = prepareDisplayTime(config);
         let loadedPreferences = null;
         if (auth.user) {
-          if (!session.ready) showCachedPalette(auth.user.sub);
+          if (!session.ready) showCachedAppearance(auth.user.sub);
           loadedPreferences = preparePreferences(
             await api('/api/preferences', {
               expectedSessionId: auth.sessionId,
@@ -238,19 +238,17 @@ export function notify(message, error = false) {
     if (index >= 0) toasts.splice(index, 1);
   }, 6000);
 }
-export function report(error) {
-  if (error?.cancelled || session.suspended) return;
+export function reportMessage(error) {
+  if (error?.cancelled || session.suspended) return '';
   const code = requestErrorCode(error, 'UNKNOWN_ERROR');
-  if (['COMMAND_CANCELLED', 'SESSION_CHANGED'].includes(code)) return;
+  if (['COMMAND_CANCELLED', 'SESSION_CHANGED'].includes(code)) return '';
+  if (code === 'NETWORK_ERROR') return t('app.networkError');
   const translated = t(`errors.${code}`);
-  notify(
-    code === 'NETWORK_ERROR'
-      ? t('app.networkError')
-      : translated !== `errors.${code}`
-        ? translated
-        : t('app.unavailable'),
-    true,
-  );
+  return translated !== `errors.${code}` ? translated : t('app.unavailable');
+}
+export function report(error) {
+  const message = reportMessage(error);
+  if (message) notify(message, true);
 }
 export function safeRedirect(value) {
   return typeof value === 'string' &&

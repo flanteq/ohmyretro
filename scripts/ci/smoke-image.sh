@@ -1,60 +1,161 @@
 #!/bin/sh
 set -eu
 : "${RELEASE_IMAGE:?Set RELEASE_IMAGE to the built local image}"
-# Optional harness argument is written into YAML; the application still reads
-# only /config/config.yml, never an environment base-path override.
-base_path="${1-}"
-run="ohmyretro-image-check-${GITHUB_RUN_ID:-local}-$$"
-network="$run-net"
-db="$run-db"
-app="$run-app"
-configdir="${TMPDIR:-$(pwd)/.work}/$run-config"
-mkdir -p "$configdir/certs"
-chmod 700 "$configdir" "$configdir/certs"
+cd -- "$(dirname -- "$0")/../.."
+
+export SMOKE_BASE_PATH="${1-}"
+mount_label=${SMOKE_BASE_PATH#/}
+mount_label=$(printf '%s' "${mount_label:-root}" | tr -c 'a-zA-Z0-9' '-')
+parent="${TMPDIR:-$PWD/.work}"
+mkdir -p "$parent"
+SMOKE_RUN_DIR=$(mktemp -d "$parent/ohmyretro-smoke.XXXXXX")
+project="ohmyretro-smoke-$(basename "$SMOKE_RUN_DIR" | cut -d. -f2 | tr '[:upper:]' '[:lower:]')"
+SMOKE_ARTIFACTS="${IMAGE_SMOKE_ARTIFACTS:-$PWD/test-results/image-smoke}/$mount_label"
+mkdir -p "$SMOKE_ARTIFACTS"
+SMOKE_ARTIFACTS=$(cd "$SMOKE_ARTIFACTS" && pwd)
+export SMOKE_RUN_DIR SMOKE_ARTIFACTS
+umask 077
+mkdir -p "$SMOKE_RUN_DIR/config/certs" "$SMOKE_RUN_DIR/tls" "$SMOKE_RUN_DIR/avatars"
+
+compose() {
+  docker compose --env-file /dev/null --project-name "$project" \
+    -f docker-compose.example.yml -f scripts/ci/smoke-compose.yml \
+    -f "$SMOKE_RUN_DIR/networks.yml" "$@"
+}
 cleanup() {
   result=$?
-  if [ "$result" -ne 0 ]; then docker logs "$app" 2>&1 || true; fi
-  docker rm -f -v "$app" "$db" >/dev/null 2>&1 || true
-  docker network rm "$network" >/dev/null 2>&1 || true
-  rm -rf -- "$configdir"
+  if [ -n "${stack_started-}" ]; then
+    compose --profile ai logs --no-color >"$SMOKE_ARTIFACTS/compose.log" 2>&1 || true
+    if [ "$result" -ne 0 ]; then tail -n 60 "$SMOKE_ARTIFACTS/compose.log"; fi
+    if ! compose --profile ai down --volumes --timeout 5 >&2; then
+      printf 'Smoke cleanup failed. Project: %s. Temporary files: %s\n' "$project" "$SMOKE_RUN_DIR" >&2
+      exit 1
+    fi
+  fi
+  rm -rf -- "$SMOKE_RUN_DIR"
   exit "$result"
 }
 trap cleanup EXIT
-docker image inspect "$RELEASE_IMAGE" --format '{{.Os}}/{{.Architecture}}' | grep -qx 'linux/amd64'
-# Optional test-harness subnet for hosts with exhausted automatic Docker pools.
-# This is not application configuration; the operator checks host-route overlap.
-if [ -n "${IMAGE_SMOKE_SUBNET:-}" ]; then
-  docker network create --internal --subnet "$IMAGE_SMOKE_SUBNET" "$network" >/dev/null
-else
-  docker network create --internal "$network" >/dev/null
-fi
-# Disposable tmpfs: no host data, anonymous PG volume or production connection.
-docker run -d --name "$db" --network "$network" --network-alias db \
-  --tmpfs /var/lib/postgresql/data:rw --env POSTGRES_HOST_AUTH_METHOD=trust \
-  --env POSTGRES_DB=retro_image_test postgres:16 >/dev/null
-i=0
-until docker exec "$db" pg_isready -U postgres >/dev/null 2>&1; do
-  i=$((i + 1)); [ "$i" -lt 60 ] || exit 1; sleep 1
-done
-# Generate a synthetic YAML-compatible JSON config outside the build context.
-docker run --rm --network none --entrypoint node \
-  --volume "$configdir:/config" "$RELEASE_IMAGE" -e '
-const fs=require("fs");fs.writeFileSync("/config/config.yml",JSON.stringify({
-version:1,app:{publicOrigins:["https://retro.example.invalid"],basePath:process.argv[1]},
-database:{host:"db",port:5432,name:"retro_image_test",user:"postgres",password:""},
-auth:{jwtSecret:"isolated-image-smoke-not-a-production-secret"}
-}),{mode:0o600,flag:"wx"});' "$base_path"
-docker run -d --name "$app" --network "$network" \
-  --mount "type=bind,source=$configdir,target=/config,readonly" \
-  --env NODE_ENV=production "$RELEASE_IMAGE" >/dev/null
-wait_ready() {
-  i=0
-  until docker exec "$app" node -e 'const c=require("/app/scripts/app-config.cjs").loadConfig();fetch("http://127.0.0.1:3000"+c.app.basePath+"/api/health/ready").then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))' >/dev/null 2>&1; do
-    i=$((i + 1)); [ "$i" -lt 60 ] || return 1; sleep 1
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
+IMAGE_SMOKE_IMAGE=$(docker image inspect --format '{{.Id}}' "$RELEASE_IMAGE")
+export IMAGE_SMOKE_IMAGE
+[ "$(docker image inspect "$IMAGE_SMOKE_IMAGE" --format '{{.Os}}/{{.Architecture}}')" = linux/amd64 ]
+printf 'SMOKE_IMAGE_ID=%s\n' "$IMAGE_SMOKE_IMAGE"
+
+# Optional test-harness-only subnets for hosts with exhausted Docker pools.
+{
+  printf 'networks:\n'
+  if [ -n "${IMAGE_SMOKE_SUBNET:-}" ]; then
+    printf '  default:\n    ipam:\n      config: [{subnet: "%s"}]\n' "$IMAGE_SMOKE_SUBNET"
+  else
+    printf '  default: {}\n'
+  fi
+  if [ -n "${IMAGE_SMOKE_EDGE_SUBNET:-}" ]; then
+    printf '  edge:\n    ipam:\n      config: [{subnet: "%s"}]\n' "$IMAGE_SMOKE_EDGE_SUBNET"
+  fi
+} >"$SMOKE_RUN_DIR/networks.yml"
+
+check_context() {
+  context="$SMOKE_RUN_DIR/context"
+  exported="$SMOKE_RUN_DIR/context-export"
+  mkdir "$context"
+  cp .dockerignore "$context"
+  for path in package.json frontend/public/icon.png migrations/001_initial.sql; do
+    mkdir -p "$context/$(dirname "$path")"
+    printf 'synthetic public build input\n' >"$context/$path"
   done
+  for path in \
+    docker-compose.yml docker-compose.override.yml compose.override.yaml \
+    .env .env.local config.yml config.local.yml config/certs/fixture.pem \
+    docs-internal/fixture.md static/avatars/fixture.png .work/fixture.log \
+    frontend/public/.env.local frontend/public/config.local.yml \
+    scripts/ci/docker-compose.override.yaml
+  do
+    mkdir -p "$context/$(dirname "$path")"
+    printf 'synthetic private build input\n' >"$context/$path"
+  done
+  docker build --quiet --output "type=local,dest=$exported" --file - "$context" <<'DOCKERFILE'
+FROM scratch
+COPY . /context/
+DOCKERFILE
+  [ -f "$exported/context/package.json" ]
+  [ -f "$exported/context/frontend/public/icon.png" ]
+  [ -f "$exported/context/migrations/001_initial.sql" ]
+  if grep -R -l 'synthetic private build input' "$exported/context"; then
+    echo 'Private fixture escaped .dockerignore' >&2
+    exit 1
+  fi
+  echo 'SMOKE_CONTEXT_PASS: allowlisted inputs present, local markers excluded'
 }
-wait_ready
-docker exec -i "$app" node < scripts/ci/image-probe.cjs
-docker restart "$app" >/dev/null
-wait_ready
-docker exec -i "$app" node < scripts/ci/image-probe.cjs
+if [ -z "$SMOKE_BASE_PATH" ]; then check_context; fi
+
+make_cert() {
+  openssl req -x509 -newkey rsa:2048 -nodes -days 1 -sha256 -subj "/CN=$2" \
+    -addext "subjectAltName=$3" -keyout "$SMOKE_RUN_DIR/tls/$1.key" \
+    -out "$SMOKE_RUN_DIR/tls/$1.crt" >/dev/null 2>&1
+}
+make_cert proxy 127.0.0.1 IP:127.0.0.1
+make_cert upstream upstream DNS:upstream
+cp "$SMOKE_RUN_DIR/tls/upstream.crt" "$SMOKE_RUN_DIR/config/certs/"
+SMOKE_PROXY_SPKI=$(openssl x509 -in "$SMOKE_RUN_DIR/tls/proxy.crt" -noout -pubkey |
+  openssl pkey -pubin -outform DER | openssl dgst -sha256 -binary | openssl base64 -A)
+export SMOKE_PROXY_SPKI
+
+stack_started=1
+compose up --detach --wait --wait-timeout 60 db proxy upstream
+SMOKE_ORIGIN="https://$(compose port proxy 443)"
+export SMOKE_ORIGIN
+proxy_subnet=$(docker network inspect "${project}_default" --format '{{(index .IPAM.Config 0).Subnet}}')
+upstream_ip=$(docker inspect "$(compose ps -q upstream)" \
+  --format '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}')
+
+make_config() {
+  docker run --rm --network none --entrypoint node -i "$IMAGE_SMOKE_IMAGE" - \
+    config "$SMOKE_BASE_PATH" "$SMOKE_ORIGIN" "$proxy_subnet" "$@" < scripts/ci/smoke-fixture.cjs
+}
+make_config "$upstream_ip" >"$SMOKE_RUN_DIR/config/config.yml"
+make_config >"$SMOKE_RUN_DIR/config/disabled.yml"
+
+compose up --detach --wait --wait-timeout 60 ohmyretro
+[ -z "$(compose --profile ai ps --all --quiet ai-worker)" ]
+
+assert_image() {
+  [ "$(docker inspect "$(compose --profile ai ps -q "$1")" --format '{{.Image}}')" = "$IMAGE_SMOKE_IMAGE" ]
+}
+assert_image ohmyretro
+compose exec -T ohmyretro node < scripts/ci/image-probe.cjs
+compose exec -T ohmyretro node - actor < scripts/ci/smoke-fixture.cjs > "$SMOKE_RUN_DIR/session.json"
+
+run_browser() {
+  if [ -n "${IMAGE_SMOKE_BROWSER_IMAGE:-}" ]; then
+    docker run --rm --network host --shm-size 256m --entrypoint node \
+      -e SMOKE_ORIGIN -e SMOKE_BASE_PATH -e SMOKE_PROXY_SPKI \
+      -e SMOKE_RUN_DIR=/smoke-run -e SMOKE_ARTIFACTS=/smoke-artifacts \
+      -e PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH="${PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH:-/usr/bin/chromium}" \
+      --mount "type=bind,source=$SMOKE_RUN_DIR,target=/smoke-run" \
+      --mount "type=bind,source=$SMOKE_ARTIFACTS,target=/smoke-artifacts" \
+      --mount "type=bind,source=$PWD/scripts/ci/smoke-browser.cjs,target=/smoke-run/smoke-browser.cjs,readonly" \
+      -e "NODE_PATH=$(docker image inspect "$IMAGE_SMOKE_BROWSER_IMAGE" --format '{{.Config.WorkingDir}}')/node_modules" \
+      "$IMAGE_SMOKE_BROWSER_IMAGE" /smoke-run/smoke-browser.cjs "$1"
+  else
+    node scripts/ci/smoke-browser.cjs "$1"
+  fi
+}
+run_browser before
+board_id=$(docker run --rm --network none --entrypoint node -i "$IMAGE_SMOKE_IMAGE" \
+  -e 'process.stdin.on("data", chunk => data += chunk).on("end", () => console.log(JSON.parse(data).boardId)); let data = "";' \
+  < "$SMOKE_RUN_DIR/state.json")
+compose exec -T ohmyretro node - close "$board_id" < scripts/ci/smoke-fixture.cjs
+
+previous_app=$(compose ps -q ohmyretro)
+compose up --detach --force-recreate --no-deps --wait --wait-timeout 60 ohmyretro
+[ "$(compose ps -q ohmyretro)" != "$previous_app" ]
+assert_image ohmyretro
+compose exec -T ohmyretro node < scripts/ci/image-probe.cjs
+compose --profile ai up --detach --wait --wait-timeout 60 ai-worker
+assert_image ai-worker
+run_browser after
+[ "$(compose logs --no-color upstream | grep -c 'SMOKE_UPSTREAM_GENERATION')" -eq 1 ]
+printf 'RELEASE_IMAGE_SMOKE_PASS mount=%s image=%s\n' "${SMOKE_BASE_PATH:-/}" "$IMAGE_SMOKE_IMAGE"

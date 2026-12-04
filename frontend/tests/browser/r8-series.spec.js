@@ -215,6 +215,20 @@ async function fixture(page, options = {}) {
           ? undefined
           : [series, { id: otherSeriesId, name: 'Platform' }],
       };
+      if (options.statusCombinations) {
+        body.columns[0].boards = Array.from({ length: 8 }, (_, index) => ({
+          ...tile(index % 2 ? 'A long meeting name for the tile' : 'Retro'),
+          id: `aaaaaaaa-aaaa-aaaa-aaaa-${String(index + 1).padStart(12, '0')}`,
+          role: ['owner', 'moderator', 'participant', 'readonly'][index % 4],
+          phase: index % 2 ? 'voting' : 'discussion',
+          board_type: index & 1 ? 'protected' : 'public',
+          anonymous: Boolean(index & 2),
+          aiSummary:
+            index & 4
+              ? { protocol: 'ai-summary-v1', revision: '1', status: 'complete' }
+              : null,
+        }));
+      }
       if (url.searchParams.get('view') === 'all') {
         const role = url.searchParams.get('role'),
           phase = url.searchParams.get('phase');
@@ -278,7 +292,10 @@ async function fixture(page, options = {}) {
           }
           if (url.searchParams.get('sort') === 'oldest') matching.reverse();
         }
-        const total = options.paged || role ? matching.length : 16;
+        const total =
+          options.paged || options.statusCombinations || role
+            ? matching.length
+            : 16;
         const pagination = pages(total, 1, 12);
         pagination.page = Math.min(
           Math.max(1, Number(url.searchParams.get('page') || 1)),
@@ -854,9 +871,7 @@ test('first Continue requires named series and blank child title, with optional 
   await expect(dialog.locator('input[type="password"]')).toHaveValue('');
   await access(dialog, page, 'С новым паролем');
   await dialog.locator('input[type="password"]').fill('new-only-password');
-  await dialog
-    .getByRole('button', { name: 'Создать следующую встречу', exact: true })
-    .click();
+  await dialog.getByRole('button', { name: 'Создать', exact: true }).click();
   await expect(page).toHaveURL(`/board/${childId}`);
   expect(mock.commands[0]).toMatchObject({
     seriesName: 'Delivery',
@@ -890,9 +905,7 @@ test('unknown Continue retries same immutable command; masked result never navig
     .getByLabel('Название новой встречи', { exact: true })
     .fill('Uncertain');
   await access(dialog, page, 'С новым паролем');
-  await dialog
-    .getByRole('button', { name: 'Создать следующую встречу', exact: true })
-    .click();
+  await dialog.getByRole('button', { name: 'Создать', exact: true }).click();
   await expect(dialog).toContainText('Результат создания пока неизвестен');
   await expect(
     dialog.getByLabel('Название новой встречи', { exact: true }),
@@ -922,9 +935,7 @@ test('stale token needs refresh and a new explicit replacement command', async (
     .getByLabel('Название новой встречи', { exact: true })
     .fill('Replacement');
   await access(dialog, page);
-  await dialog
-    .getByRole('button', { name: 'Создать следующую встречу', exact: true })
-    .click();
+  await dialog.getByRole('button', { name: 'Создать', exact: true }).click();
   await dialog
     .locator('.modal-actions')
     .getByRole('button', { name: 'Обновить', exact: true })
@@ -957,9 +968,7 @@ test('conflict opens the projected live successor across a deleted intermediate'
     .getByLabel('Название новой встречи', { exact: true })
     .fill('Conflict');
   await access(dialog, page);
-  await dialog
-    .getByRole('button', { name: 'Создать следующую встречу', exact: true })
-    .click();
+  await dialog.getByRole('button', { name: 'Создать', exact: true }).click();
   await dialog
     .locator('.modal-actions')
     .getByRole('button', { name: 'Обновить', exact: true })
@@ -1568,7 +1577,7 @@ for (const width of [1440, 390])
         const style = (s) => getComputedStyle(document.querySelector(s));
         return {
           current: style(
-            '.current-action-items > .action-item-list > li:last-child',
+            '.current-action-items .action-item-group > .action-item-list > li:last-child',
           ).borderBottomWidth,
           between: style('.inherited-action-items').borderTopWidth,
           last: style('.inherited-item-list > li:last-child').borderBottomWidth,
@@ -1866,9 +1875,7 @@ test('Continue optional password validates72UTF8 bytes and empty explicitly crea
   const password = dialog.locator('input[type="password"]');
   await expect(password).toHaveValue('');
   await password.fill('я'.repeat(37));
-  await dialog
-    .getByRole('button', { name: 'Создать следующую встречу', exact: true })
-    .click();
+  await dialog.getByRole('button', { name: 'Создать', exact: true }).click();
   await expect(
     page.getByText('Пароль доски не должен превышать 72 байта UTF-8.', {
       exact: true,
@@ -1876,9 +1883,7 @@ test('Continue optional password validates72UTF8 bytes and empty explicitly crea
   ).toBeVisible();
   expect(mock.commands).toHaveLength(0);
   await password.fill('');
-  await dialog
-    .getByRole('button', { name: 'Создать следующую встречу', exact: true })
-    .click();
+  await dialog.getByRole('button', { name: 'Создать', exact: true }).click();
   await expect.poll(() => mock.commands.length).toBe(1);
   expect(mock.commands[0].board.access).toEqual({ mode: 'public' });
   expect(mock.errors).toEqual([]);
@@ -1903,7 +1908,7 @@ test('one MyBoards header refresh preserves the unified page and updates capacit
   );
   await expect(page.locator('.myboards-refresh')).toHaveCount(1);
   await expect(
-    page.locator('.board-section .section-heading button'),
+    page.locator('.myboards-search-panel .myboards-sort button'),
   ).toHaveCount(1);
   await expect(
     page.locator('.board-capacity .capacity-top button'),
@@ -1971,14 +1976,26 @@ for (const width of [320, 390, 1440])
       await closeFilters(page);
       const slots = page.locator('.board-capacity-inline');
       await expect(slots).toContainText('Подключений на доску: 20');
-      await expect(slots.locator('.capacity-slot-description')).toHaveCount(0);
+      const info = slots.getByRole('button', { name: 'Как это считается' });
+      const tooltip = page.getByRole('tooltip');
+      await expect(tooltip).toBeHidden();
       const beforeReads = mock.requests.filter(
         (r) => r.path === '/api/boards/my',
       ).length;
-      await slots
-        .getByRole('button', { name: 'Как это считается', exact: true })
-        .click();
-      await expect(slots.locator('.capacity-slot-description')).toBeVisible();
+      const beforeHeight = (await slots.boundingBox()).height;
+      await info.focus();
+      await expect(tooltip).toBeVisible();
+      await expect(tooltip).toContainText(
+        'Учитываются открытые у участников доски и доски, ожидающие переподключения.',
+      );
+      await expect(tooltip).toContainText(
+        'Доску можно создать даже при отсутствии свободных слотов.',
+      );
+      await expect(tooltip).not.toContainText('Данные сервера');
+      const bounds = await tooltip.boundingBox();
+      expect(bounds.x).toBeGreaterThanOrEqual(0);
+      expect(bounds.x + bounds.width).toBeLessThanOrEqual(width);
+      expect((await slots.boundingBox()).height).toBe(beforeHeight);
       expect(
         mock.requests.filter((r) => r.path === '/api/boards/my'),
       ).toHaveLength(beforeReads);
@@ -2008,6 +2025,9 @@ for (const width of [320, 390, 1440])
         path: test.info().outputPath(`panels-${width}-${theme}.png`),
         fullPage: true,
       });
+      await info.press('Escape');
+      await expect(tooltip).toBeHidden();
+      await expect(info).toBeFocused();
       expect(mock.errors).toEqual([]);
     });
 
@@ -2032,7 +2052,9 @@ test('compact capacity preserves stale and failed snapshots and CreateBoard stat
   await page.getByRole('button', { name: 'Новая доска', exact: true }).click();
   const create = page.getByRole('dialog');
   await expect(create.locator('.board-capacity-form')).toContainText('0 из 8');
-  await expect(create.locator('.capacity-info-trigger')).toHaveCount(0);
+  await expect(
+    create.getByRole('button', { name: 'Как это считается' }),
+  ).toHaveCount(0);
   await expect(create.locator('.capacity-top button')).toBeVisible();
   expect(mock.errors).toEqual([]);
 });
@@ -2267,7 +2289,7 @@ for (const width of [1440, 320])
     const slots = page.locator('.board-capacity-inline'),
       search = page.locator('.myboards-search-panel');
     await expect(slots).toContainText(/Слоты: 7 свободно.*Активных ретро: 1/);
-    await expect(slots.locator('.capacity-slot-description')).toHaveCount(0);
+    await expect(page.getByRole('tooltip')).toBeHidden();
     await expect(slots).toContainText('Подключений на доску: 37');
     await expect(
       search.getByRole('button', { name: 'Доп. фильтры', exact: true }),
@@ -2488,9 +2510,10 @@ for (const width of [320, 390, 1440])
     await page.goto('/myboards');
     const group = page.locator('.board-section');
     await expect(group).toHaveCount(1);
-    await expect(group.getByRole('heading', { level: 2 })).toContainText(
-      'Доски',
+    await expect(page.locator('.myboards-title-row')).toContainText(
+      'Мои доски',
     );
+    await expect(group.getByRole('heading', { level: 2 })).toHaveCount(0);
     await expect(group.locator('.board-tile')).toHaveCount(12);
     await expect(group.locator('.board-tile-role')).toHaveText(
       Array.from({ length: 3 }, () => [
@@ -2584,6 +2607,34 @@ for (const width of [320, 390, 1440])
     expect(mock.errors).toEqual([]);
   });
 
+test.describe('narrow touch sorting', () => {
+  test.use({ hasTouch: true, viewport: { width: 320, height: 900 } });
+
+  test('keeps the selected sort order on one readable line', async ({
+    page,
+  }) => {
+    await fixture(page, { paged: true });
+    await page.goto('/myboards');
+    const sort = page.getByRole('button', {
+      name: 'Сортировка: Сначала новые',
+    });
+    await clickControl(page, sort);
+    await page
+      .getByRole('menuitemradio', { name: 'Сначала старые', exact: true })
+      .click();
+    const label = page
+      .getByRole('button', { name: 'Сортировка: Сначала старые' })
+      .locator('.choice-label');
+    await expect(label).toBeVisible();
+    await expect(label).toHaveCSS('white-space', 'nowrap');
+    await expect
+      .poll(() =>
+        label.evaluate((element) => element.scrollWidth - element.clientWidth),
+      )
+      .toBeLessThanOrEqual(1);
+  });
+});
+
 for (const width of [320, 1440])
   test(`MyBoards phase, oldest sort and direct Go/Enter preserve AND filters and server clamp ${width}`, async ({
     page,
@@ -2599,7 +2650,34 @@ for (const width of [320, 1440])
       query = () =>
         mock.requests.filter((r) => r.path === '/api/boards/my').at(-1).query;
     await expect(group.locator('.board-tile')).toHaveCount(12);
-    await expect(group.locator('.section-heading .count')).toHaveText('637');
+    const counter = page.locator('.myboards-title-row .count');
+    await expect(counter).toHaveText('637');
+    if (width === 320) {
+      const filters = page.locator('.myboards-filters-trigger');
+      const search = page.getByRole('searchbox');
+      const sort = page.locator('.myboards-sort button');
+      const [searchBox, sortBox, filtersBox] = await Promise.all([
+        search.boundingBox(),
+        sort.boundingBox(),
+        filters.boundingBox(),
+      ]);
+      expect(sortBox.width).toBeCloseTo(searchBox.width, 0);
+      expect(sortBox.y).toBeGreaterThanOrEqual(searchBox.y + searchBox.height);
+      expect(filtersBox.y).toBeGreaterThanOrEqual(sortBox.y + sortBox.height);
+      await search.focus();
+      await page.keyboard.press('Tab');
+      await expect(sort).toBeFocused();
+      await page.keyboard.press('Tab');
+      await expect(filters).toBeFocused();
+      await filters.press('Enter');
+      await expect(filters).toHaveAttribute('aria-expanded', 'true');
+      for (const name of [/^Роль:/, /^Фаза:/, /^Задачи:/]) {
+        await page.keyboard.press('Tab');
+        await expect(
+          page.locator('.myboards-search-panel').getByRole('button', { name }),
+        ).toBeFocused();
+      }
+    }
     await clickControl(page, page.locator('.myboards-sort button'));
     await page
       .getByRole('menuitemradio', { name: 'Сначала старые', exact: true })
@@ -2640,7 +2718,7 @@ for (const width of [320, 1440])
     };
     await expect.poll(query).toEqual(expected);
     await closeFilters(page);
-    await expect(group.locator('.section-heading .count')).toHaveText('31');
+    await expect(counter).toHaveText('Найдено 31');
     await expect(group.locator('.board-tile')).toHaveCount(12);
     await expect(group.locator('.board-tile-title').first()).toHaveText(
       'Meeting 619',
@@ -2668,6 +2746,7 @@ for (const width of [320, 1440])
     await expect(group.locator('.board-tile-title').first()).toHaveText(
       'Meeting 637',
     );
+    await expect(counter).toHaveText('637');
     await clickControl(page, page.locator('.myboards-sort button'));
     await page
       .getByRole('menuitemradio', { name: 'Сначала новые', exact: true })
@@ -2832,9 +2911,7 @@ for (const width of [320, 1440])
       await expect(page.locator('.myboards-sort > span')).toHaveCount(0);
       await expect(page.getByRole('searchbox')).toHaveAttribute(
         'placeholder',
-        language === 'ru'
-          ? 'Поиск по названию доски…'
-          : 'Search by board title…',
+        language === 'ru' ? 'Поиск досок' : 'Search boards',
       );
       await expect(
         page.getByRole('button', {
@@ -2944,6 +3021,70 @@ for (const width of [320, 1440])
       expect(mock.errors).toEqual([]);
     });
 
+test('workspace controls, badges and surfaces inherit their own visual tokens', async ({
+  page,
+}) => {
+  const mock = await fixture(page);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto('/myboards');
+  const board = page.locator('.board-tile').first();
+  await expect(board).toBeVisible();
+  const background = await board.evaluate(
+    (element) => getComputedStyle(element).backgroundColor,
+  );
+  await page.evaluate(() => {
+    const root = document.documentElement;
+    for (const [token, value] of Object.entries({
+      'radius-control': '17px',
+      'radius-panel': '23px',
+      'radius-badge': '9px',
+      'control-gap': '13px',
+      'action-height': '48px',
+      'space-3': '15px',
+      'space-6': '28px',
+    }))
+      root.style.setProperty(`--${token}`, value);
+  });
+  const create = page.getByRole('button', { name: 'Новая доска' });
+  await expect(create).toHaveCSS('min-height', '48px');
+  await expect(create).toHaveCSS('border-top-left-radius', '17px');
+  await expect(page.getByRole('searchbox')).toHaveCSS(
+    'border-top-left-radius',
+    '17px',
+  );
+  await expect(board).toHaveCSS('border-top-left-radius', '23px');
+  await expect(board).toHaveCSS('background-color', background);
+  await expect(board.locator('.phase-label')).toHaveCSS(
+    'border-top-left-radius',
+    '9px',
+  );
+  await expect(page.locator('.workspace-title-row')).toHaveCSS(
+    'column-gap',
+    '15px',
+  );
+  const sort = page.getByRole('button', { name: /^Сортировка:/ });
+  await expect(sort).toHaveCSS('border-top-left-radius', '17px');
+  await expect(sort).toHaveCSS('column-gap', '13px');
+  await clickControl(page, sort);
+  const menu = page.getByRole('menu');
+  await expect(menu).toHaveCSS('border-top-left-radius', '23px');
+  await expect(menu.getByRole('menuitemradio').first()).toHaveCSS(
+    'border-top-left-radius',
+    '17px',
+  );
+  await page.keyboard.press('Escape');
+  await create.click();
+  const dialog = page.getByRole('dialog', { name: 'Новая доска' });
+  await expect(dialog).toHaveCSS('border-top-left-radius', '23px');
+  await expect(dialog).toHaveCSS('padding-top', '28px');
+  await expect(dialog.locator('.form-stack')).toHaveCSS('gap', '15px');
+  await expect(dialog.getByRole('button', { name: 'Отмена' })).toHaveCSS(
+    'min-height',
+    '48px',
+  );
+  expect(mock.errors).toEqual([]);
+});
+
 test('legacy summary with no members count shows unknown and never invents zero', async ({
   page,
 }) => {
@@ -2957,6 +3098,79 @@ test('legacy summary with no members count shows unknown and never invents zero'
   await expect(page.locator('.tile-meta-tasks button')).toHaveCount(0);
   expect(mock.errors).toEqual([]);
 });
+
+for (const language of ['ru', 'en'])
+  test(`tile badges and three status icons share one row in ${language}`, async ({
+    page,
+  }) => {
+    await page.addInitScript((lang) => {
+      document.cookie = `lang=${lang}; path=/`;
+    }, language);
+    const mock = await fixture(page, { statusCombinations: true });
+    await page.goto('/myboards');
+    const headers = page.locator('.board-tile .tile-top-row');
+    await expect(headers).toHaveCount(8);
+    await expect(page.locator('.myboards-title-row .count')).toHaveText('8');
+    const refreshLabel = page.locator('.myboards-refresh > span');
+    await expect(refreshLabel).toHaveText(
+      language === 'ru' ? 'Обновить' : 'Refresh',
+    );
+    for (const width of [320, 390, 430, 760, 761, 1149, 1150, 1440]) {
+      await page.setViewportSize({ width, height: 900 });
+      await expect(refreshLabel).toBeVisible();
+      const buttons = await page
+        .locator('.myboards-heading-actions > .button')
+        .evaluateAll((nodes) =>
+          nodes.map((node) => {
+            const { width, height } = node.getBoundingClientRect();
+            return { width, height };
+          }),
+        );
+      expect(buttons).toHaveLength(2);
+      expect(buttons[0].height).toBe(buttons[1].height);
+      if (width <= 760)
+        expect(buttons[0].width).toBeCloseTo(buttons[1].width, 0);
+      const geometry = await headers.evaluateAll((nodes) =>
+        nodes.map((row) => {
+          const bounds = row.getBoundingClientRect();
+          const items = [
+            ...row.querySelectorAll('.tile-badges > *, .tile-status-icons > *'),
+          ];
+          const label = row.querySelector('.tile-role-label');
+          return {
+            icons: items.length - 2,
+            anchors: items.map((item) => {
+              const rect = item.getBoundingClientRect();
+              return {
+                left: rect.left,
+                right: rect.right,
+                center: (rect.top + rect.bottom) / 2,
+              };
+            }),
+            left: bounds.left,
+            right: bounds.right,
+            clipped: label.scrollWidth > label.clientWidth + 1,
+          };
+        }),
+      );
+      expect(geometry.map(({ icons }) => icons)).toEqual([
+        0, 1, 1, 2, 1, 2, 2, 3,
+      ]);
+      for (const row of geometry) {
+        expect(row.clipped, `role label at ${width}px`).toBe(false);
+        for (const [index, item] of row.anchors.entries()) {
+          expect(
+            Math.abs(item.center - row.anchors[0].center),
+          ).toBeLessThanOrEqual(1);
+          expect(item.left).toBeGreaterThanOrEqual(
+            (row.anchors[index - 1]?.right ?? row.left) - 1,
+          );
+          expect(item.right).toBeLessThanOrEqual(row.right + 1);
+        }
+      }
+    }
+    expect(mock.errors).toEqual([]);
+  });
 
 test('task groups share one window selection and keep one dirty confirmation for the latest request', async ({
   page,
@@ -2980,6 +3194,31 @@ test('task groups share one window selection and keep one dirty confirmation for
     'Срок',
   ]);
   await expect(past.locator('.action-items-columns')).toHaveCount(0);
+  const frames = await page
+    .locator('.action-items-dialog .action-item-group')
+    .evaluateAll((groups) =>
+      groups.map((group) => {
+        const frame = getComputedStyle(group);
+        const heading = group.querySelector('.action-item-group-heading');
+        return [
+          frame.borderTop,
+          frame.borderRadius,
+          frame.padding,
+          Math.round(heading.getBoundingClientRect().height),
+          getComputedStyle(heading).backgroundColor,
+        ];
+      }),
+    );
+  expect(frames).toHaveLength(3);
+  expect(frames[0][0]).toMatch(/^1px solid/);
+  for (const frame of frames) expect(frame).toEqual(frames[0]);
+  const rowHeights = await page
+    .locator('.action-items-dialog .action-item-group .action-item-row')
+    .evaluateAll((rows) =>
+      rows.map((row) => row.getBoundingClientRect().height),
+    );
+  expect(rowHeights.length).toBeGreaterThan(1);
+  for (const height of rowHeights) expect(height).toBe(44);
   await current.locator('.action-item-row').first().click();
   await expect(current.locator('.action-item-detail')).toBeVisible();
   const first = groups.first().locator('.action-item-row').first(),

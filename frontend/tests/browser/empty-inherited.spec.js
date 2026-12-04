@@ -201,12 +201,14 @@ for (const sample of [
         /current-action-items-with-inherited/,
       );
       await expect(refresh(page)).toBeEnabled();
-      const list = current(page).locator(':scope > .action-item-list');
+      const frame = current(page).locator(':scope > .action-item-group');
+      await expect(frame).toHaveCSS('border-bottom-width', '1px');
+      const list = frame.locator(':scope > .action-item-list');
       const rows = list.locator(':scope > li');
       await expect(rows).toHaveCount(2);
       await expect(rows.first()).toHaveCSS('border-bottom-width', '1px');
       await expect(rows.last()).toHaveCSS('border-bottom-width', '0px');
-      await expect(rows.last()).toHaveCSS('padding-bottom', '0px');
+      await expect(rows.last()).toHaveCSS('padding-bottom', '2px');
       await expect(list).toHaveCSS('margin-bottom', '0px');
       await page.screenshot({
         path: test.info().outputPath('known-empty.png'),

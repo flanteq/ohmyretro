@@ -143,6 +143,13 @@ function outside(event) {
   if (!inside(event.target)) close();
 }
 function scroll(event) {
+  // Blurring a long text input can scroll its text back to the start.
+  // This late event from a sibling does not move the menu's anchor.
+  if (
+    event.target instanceof HTMLInputElement &&
+    !scrollPositions.has(event.target)
+  )
+    return;
   if (!menu.value?.contains(event.target) && scrollMoved(event.target)) close();
 }
 function triggerEscape(event) {

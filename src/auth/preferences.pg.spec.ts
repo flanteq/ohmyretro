@@ -16,7 +16,7 @@ import { ExportRepository } from '../boards/export/export.repository';
 import { ExportService } from '../boards/export/export.service';
 import { exportOptions } from '../boards/export/export.types';
 import type { PoolClient } from 'pg';
-import { PALETTES, type Palette } from './preferences.types';
+import { PALETTES } from './preferences.types';
 
 r3Describe('R15 self preferences, real HTTP and PostgreSQL concurrency', () => {
   let f: Awaited<ReturnType<typeof r3Fixture>>,
@@ -59,8 +59,8 @@ r3Describe('R15 self preferences, real HTTP and PostgreSQL concurrency', () => {
     await app?.close();
     await f?.close();
   });
-  async function actor() {
-    const original = await f.user('google');
+  async function actor(type: 'google' | 'guest' = 'google') {
+    const original = await f.user(type);
     const issued = await f.sessions.transaction((db) =>
       f.sessions.issue(original, db),
     );
@@ -78,11 +78,12 @@ r3Describe('R15 self preferences, real HTTP and PostgreSQL concurrency', () => {
   const row = async (user: AuthUserExtended) =>
     (
       await f.observer.query<{
-        palette: Palette;
+        palette: string;
         display_time_zone: string | null;
+        visual_style: string;
         revision: string;
       }>(
-        'SELECT palette,display_time_zone,revision::text FROM user_preferences WHERE user_id=$1',
+        'SELECT palette,display_time_zone,visual_style,revision::text FROM user_preferences WHERE user_id=$1',
         [user.sub],
       )
     ).rows;
@@ -104,6 +105,7 @@ r3Describe('R15 self preferences, real HTTP and PostgreSQL concurrency', () => {
       revision: '0',
       palette: 'default',
       timeZone: 'auto',
+      visualStyle: 'classic',
       effectiveTimeZone: 'Pacific/Kiritimati',
       applicationTimeZone: 'Europe/Moscow',
     });
@@ -117,14 +119,14 @@ r3Describe('R15 self preferences, real HTTP and PostgreSQL concurrency', () => {
     });
     const noOp = await preferences.patch(a.user, {
       expectedRevision: '0',
-      patch: { palette: 'default' },
+      patch: { visualStyle: 'classic' },
     });
     expect(noOp.revision).toBe('0');
     expect(await row(a.user)).toEqual([]);
     await expect(
       preferences.patch(a.user, {
         expectedRevision: '1',
-        patch: { palette: 'default' },
+        patch: { visualStyle: 'classic' },
       }),
     ).rejects.toThrow('PREFERENCES_VERSION_CONFLICT');
     expect(await row(a.user)).toEqual([]);
@@ -142,7 +144,12 @@ r3Describe('R15 self preferences, real HTTP and PostgreSQL concurrency', () => {
       ).revision,
     ).toBe('1');
     expect(await row(a.user)).toEqual([
-      { palette: 'porcelain', display_time_zone: 'auto', revision: '1' },
+      {
+        palette: 'porcelain',
+        display_time_zone: 'auto',
+        visual_style: 'classic',
+        revision: '1',
+      },
     ]);
   });
 
@@ -205,7 +212,12 @@ r3Describe('R15 self preferences, real HTTP and PostgreSQL concurrency', () => {
       expect(state).toMatchObject({ palette, timeZone: null });
       const stored = await row(a.user);
       expect(stored).toEqual([
-        { palette, display_time_zone: null, revision: state.revision },
+        {
+          palette,
+          display_time_zone: null,
+          visual_style: 'classic',
+          revision: state.revision,
+        },
       ]);
       const repeated = await fetch(base + '/api/preferences', {
         method: 'PATCH',
@@ -262,6 +274,127 @@ r3Describe('R15 self preferences, real HTTP and PostgreSQL concurrency', () => {
     });
     expect(staleNoOp.status).toBe(409);
     expect(await preferences.get(a.user)).toEqual(final);
+  });
+
+  it.each(['google', 'guest'] as const)(
+    'uses Classic for a previous visual style in a %s session',
+    async (type) => {
+      const a = await actor(type);
+      const url = base + '/api/preferences';
+      const update = (expectedRevision: string, visualStyle: unknown) =>
+        fetch(url, {
+          method: 'PATCH',
+          headers: a.headers,
+          body: JSON.stringify({ expectedRevision, patch: { visualStyle } }),
+        });
+      expect((await update('0', 'modern')).status).toBe(400);
+      expect((await update('0', 'quiet-professional')).status).toBe(400);
+      expect(await row(a.user)).toEqual([]);
+      await f.pool.query(
+        'INSERT INTO user_preferences(user_id,visual_style,revision) VALUES($1,$2,1)',
+        [a.user.sub, 'quiet-professional'],
+      );
+      const read = await fetch(url, { headers: a.headers });
+      expect(read.status).toBe(200);
+      expect(await read.json()).toMatchObject({
+        revision: '1',
+        visualStyle: 'classic',
+        palette: 'default',
+        timeZone: 'auto',
+      });
+      expect((await row(a.user))[0]).toMatchObject({
+        revision: '1',
+        visual_style: 'quiet-professional',
+      });
+      const reset = await update('1', 'classic');
+      expect(reset.status).toBe(200);
+      expect(await reset.json()).toMatchObject({
+        revision: '2',
+        visualStyle: 'classic',
+      });
+      expect((await row(a.user))[0]).toMatchObject({
+        revision: '2',
+        visual_style: 'classic',
+      });
+    },
+  );
+
+  it('uses supported defaults for newer stored appearance preferences and preserves them on unrelated PATCH requests', async () => {
+    const a = await actor();
+    const futurePalette = 'future-palette';
+    const futureStyle = 'future-visual-style';
+    await f.pool.query(
+      'INSERT INTO user_preferences(user_id,palette,visual_style,revision) VALUES($1,$2,$3,7)',
+      [a.user.sub, futurePalette, futureStyle],
+    );
+    const url = base + '/api/preferences';
+    const update = (expectedRevision: string, patch: unknown) =>
+      fetch(url, {
+        method: 'PATCH',
+        headers: a.headers,
+        body: JSON.stringify({ expectedRevision, patch }),
+      });
+
+    const read = await fetch(url, { headers: a.headers });
+    expect(read.status).toBe(200);
+    const state: unknown = await read.json();
+    expect(state).toMatchObject({
+      revision: '7',
+      visualStyle: 'classic',
+      palette: 'default',
+    });
+    expect((await update('7', { palette: futurePalette })).status).toBe(400);
+    expect((await update('7', { visualStyle: futureStyle })).status).toBe(400);
+
+    const noOp = await update('7', { timeZone: 'auto' });
+    expect(noOp.status).toBe(200);
+    expect(await noOp.json()).toEqual(state);
+    expect((await row(a.user))[0]).toMatchObject({
+      revision: '7',
+      palette: futurePalette,
+      visual_style: futureStyle,
+    });
+
+    const changed = await update('7', { timeZone: null });
+    expect(changed.status).toBe(200);
+    expect(await changed.json()).toMatchObject({
+      revision: '8',
+      visualStyle: 'classic',
+      palette: 'default',
+      timeZone: null,
+    });
+    expect(await row(a.user)).toEqual([
+      {
+        revision: '8',
+        visual_style: futureStyle,
+        palette: futurePalette,
+        display_time_zone: null,
+      },
+    ]);
+
+    const resetPalette = await update('8', { palette: 'default' });
+    expect(resetPalette.status).toBe(200);
+    expect(await resetPalette.json()).toMatchObject({
+      revision: '9',
+      palette: 'default',
+    });
+    expect((await row(a.user))[0]).toMatchObject({
+      revision: '9',
+      palette: 'default',
+      visual_style: futureStyle,
+    });
+
+    const resetStyle = await update('9', { visualStyle: 'classic' });
+    expect(resetStyle.status).toBe(200);
+    expect(await resetStyle.json()).toMatchObject({
+      revision: '10',
+      visualStyle: 'classic',
+    });
+    expect((await row(a.user))[0]).toMatchObject({
+      revision: '10',
+      palette: 'default',
+      visual_style: 'classic',
+    });
   });
 
   it('enforces self-only input, session fences, origin, bounded headers and standard conflict errors over HTTP', async () => {
@@ -349,44 +482,89 @@ r3Describe('R15 self preferences, real HTTP and PostgreSQL concurrency', () => {
     expect(await row(b.user)).toEqual([]);
   });
 
-  it('serializes two sessions creating the same sparse row with one CAS winner and no partial overwrite', async () => {
-    const a = await actor();
-    const issued = await f.sessions.transaction((db) =>
-      f.sessions.issue(a.user, db),
-    );
-    const second = (await f.sessions.authenticate(issued.token))!.user;
-    const result = await Promise.allSettled([
-      preferences.patch(a.user, {
-        expectedRevision: '0',
-        patch: { palette: 'saffron' },
-      }),
-      preferences.patch(second, {
-        expectedRevision: '0',
-        patch: { timeZone: 'Europe/Berlin' },
-      }),
-    ]);
-    expect(result.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
-    const rejected = result.find(
-      (r) => r.status === 'rejected',
-    ) as PromiseRejectedResult;
-    const reason: unknown = rejected.reason;
-    expect(reason).toBeInstanceOf(Error);
-    if (!(reason instanceof Error)) throw new Error('Expected CAS error');
-    expect(reason.message).toBe('PREFERENCES_VERSION_CONFLICT');
-    const state = await preferences.get(a.user);
-    expect(state.revision).toBe('1');
-    if (state.palette === 'saffron') expect(state.timeZone).toBe('auto');
-    else
-      expect(state).toMatchObject({
-        palette: 'default',
-        timeZone: 'Europe/Berlin',
+  const stylePatch = { visualStyle: 'classic' } as const;
+  const legacyPatch = {
+    palette: 'saffron',
+    timeZone: 'Europe/Berlin',
+  } as const;
+  it.each([
+    { winner: 'style', firstPatch: stylePatch, secondPatch: legacyPatch },
+    { winner: 'legacy', firstPatch: legacyPatch, secondPatch: stylePatch },
+  ])(
+    'serializes independent patches with the $winner write first and preserves both on retry',
+    async ({ firstPatch, secondPatch }) => {
+      const a = await actor();
+      await f.pool.query(
+        'INSERT INTO user_preferences(user_id,visual_style) VALUES($1,$2)',
+        [a.user.sub, 'future-visual-style'],
+      );
+      const initial = await row(a.user);
+      const issued = await f.sessions.transaction((db) =>
+        f.sessions.issue(a.user, db),
+      );
+      const second = (await f.sessions.authenticate(issued.token))!.user;
+      const stored = gate(),
+        release = gate(),
+        contended = gate();
+      const save = repository.save.bind(
+        repository,
+      ) as PreferencesRepository['save'];
+      const lock = repository.lock.bind(
+        repository,
+      ) as PreferencesRepository['lock'];
+      jest.spyOn(repository, 'save').mockImplementationOnce(async (...args) => {
+        const result = await save(...args);
+        stored.release();
+        await release.wait;
+        return result;
       });
-    await preferences.patch(second, {
-      expectedRevision: '1',
-      patch: { palette: 'rosewood' },
-    });
-    expect((await preferences.get(a.user)).revision).toBe('2');
-  });
+      jest
+        .spyOn(repository, 'lock')
+        .mockImplementationOnce(lock)
+        .mockImplementationOnce((...args) => {
+          const waiting = lock(...args);
+          contended.release();
+          return waiting;
+        });
+      const first = preferences.patch(a.user, {
+        expectedRevision: '0',
+        patch: firstPatch,
+      });
+      await stored.wait;
+      const rejected = expect(
+        preferences.patch(second, {
+          expectedRevision: '0',
+          patch: secondPatch,
+        }),
+      ).rejects.toThrow('PREFERENCES_VERSION_CONFLICT');
+      try {
+        await contended.wait;
+        expect(await row(a.user)).toEqual(initial);
+      } finally {
+        release.release();
+      }
+      const committed = await first;
+      expect(committed).toMatchObject({
+        palette: 'default',
+        timeZone: 'auto',
+        visualStyle: 'classic',
+        ...firstPatch,
+        revision: '1',
+      });
+      await rejected;
+      expect(await preferences.get(second)).toEqual(committed);
+      const merged = await preferences.patch(second, {
+        expectedRevision: committed.revision,
+        patch: secondPatch,
+      });
+      expect(merged).toMatchObject({
+        ...stylePatch,
+        ...legacyPatch,
+        revision: '2',
+      });
+      expect(await preferences.get(a.user)).toEqual(merged);
+    },
+  );
 
   it('rolls back failed/final-expired writes and never exposes an uncommitted preference', async () => {
     const a = await actor();
@@ -462,7 +640,12 @@ r3Describe('R15 self preferences, real HTTP and PostgreSQL concurrency', () => {
       }),
     ).rejects.toThrow('AUTH_UNAUTHORIZED');
     expect(await row(a.user)).toEqual([
-      { palette: 'saffron', display_time_zone: 'auto', revision: '1' },
+      {
+        palette: 'saffron',
+        display_time_zone: 'auto',
+        visual_style: 'classic',
+        revision: '1',
+      },
     ]);
   });
 

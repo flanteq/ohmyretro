@@ -2,8 +2,9 @@
 import { ref, computed, onMounted, onBeforeUnmount, useId } from 'vue';
 import { useRouter, onBeforeRouteLeave } from 'vue-router';
 import Modal from './Modal.vue';
-import Icon from './Icon.vue';
-import SelectMenu from './SelectMenu.vue';
+import FormError from './FormError.vue';
+import { useBoardFormError } from '../lib/board-form-error';
+import BoardColumnFields from './BoardColumnFields.vue';
 import VisibilityOptions from './VisibilityOptions.vue';
 import AnonymityOption from './AnonymityOption.vue';
 import BoardCapacity from './BoardCapacity.vue';
@@ -11,12 +12,11 @@ import HintTooltip from './HintTooltip.vue';
 import { createBoardCapacity } from '../lib/board-capacity';
 import { api, createBoardApiScope } from '../lib/api';
 import { createSeriesResource } from '../lib/retro-series';
-import { captureSession, isSessionCurrent, report } from '../lib/session';
+import { captureSession, isSessionCurrent } from '../lib/session';
 import { boardCommandApplied, boardCommandError } from '../lib/board-command';
 import { rememberCreatedBoard } from '../lib/board-creation';
 import { validateText, validateBoardPassword } from '../lib/input-validation';
 import { t } from '../lib/i18n';
-import { COLUMN_COLORS } from '../../../src/columns/column-colors';
 import { capturedLifecycle } from '../lib/board-lifecycle';
 import { useModalDiscard } from '../lib/modal-discard';
 const props = defineProps({
@@ -30,6 +30,8 @@ let disposed = false,
   navigating = false,
   seeded = false;
 const current = () => !disposed && isSessionCurrent(actor);
+const errors = useBoardFormError();
+const { form } = errors;
 const passwordId = useId(),
   passwordHintId = useId();
 const localCapacity = props.capacity
@@ -117,15 +119,21 @@ async function close() {
 async function create() {
   if (busy.value || expired.value || (!unknown.value && !canSubmit.value))
     return;
+  errors.clear();
   if (!unknown.value) {
     const invalid =
-      validateText(name.value, { field: 'name', max: 150, name: true }) ||
       (!data.value.series &&
         validateText(seriesName.value, {
           field: 'seriesName',
           max: 150,
           name: true,
         })) ||
+      validateText(name.value, {
+        field: 'name',
+        max: 150,
+        name: true,
+        emptyCode: 'BOARD_EMPTY_NAME',
+      }) ||
       columns.value
         .map((column, index) =>
           validateText(column.name, {
@@ -136,7 +144,7 @@ async function create() {
         )
         .find(Boolean) ||
       validateBoardPassword(password.value);
-    if (invalid) return report(invalid);
+    if (invalid) return errors.showFailure(invalid);
     submitted.value = {
       ...capturedLifecycle(context.lifecycleGeneration),
       expectedContinuationVersion: data.value.continuation.version,
@@ -188,14 +196,14 @@ async function create() {
         )
       )
         stale.value = true;
-      report(boardCommandError(result));
+      errors.showFailure(boardCommandError(result));
     }
   } catch (error) {
     // API scope normally returns an unknown outcome, keep the original business
     // payload on an unexpected transport failure too.
     if (current()) {
       unknown.value = true;
-      report(error);
+      errors.showFailure(error);
     }
   } finally {
     busy.value = false;
@@ -245,8 +253,9 @@ onBeforeUnmount(() => {
       </button>
     </template>
     <template v-else-if="data">
-      <p v-if="data.series" class="hint">
-        {{ t('app.series.series') }}: {{ data.series.name }}
+      <p v-if="data.series" class="board-form-context continuation-series">
+        <span class="hint">{{ t('app.series.series') }}: </span>
+        <strong>{{ data.series.name }}</strong>
       </p>
       <p v-if="gone" class="action-item-notice" role="status">
         {{ t('app.series.gone') }}
@@ -268,69 +277,42 @@ onBeforeUnmount(() => {
           >{{ t('app.series.openNext') }}</RouterLink
         >
       </template>
-      <form v-else class="form-stack" @submit.prevent="create">
-        <p class="hint">
-          {{ t('app.series.inheritance') }} {{ t('app.series.emptyContent') }}
-        </p>
+      <form
+        v-else
+        ref="form"
+        class="form-stack"
+        novalidate
+        @input="errors.edited"
+        @change="errors.edited"
+        @submit.prevent="create"
+      >
+        <p class="hint">{{ t('app.series.inheritance') }}</p>
         <fieldset class="series-form-fields" :disabled="locked">
           <label v-if="!data.series"
             >{{ t('app.series.seriesName')
-            }}<input v-model="seriesName" maxlength="150" required
+            }}<input
+              v-model="seriesName"
+              v-bind="errors.attributes('seriesName')"
+              maxlength="150"
+              required
           /></label>
+          <FormError :error="errors.state" field="seriesName" />
           <label
             >{{ t('app.series.childName')
-            }}<input v-model="name" maxlength="150" required autofocus
+            }}<input
+              v-model="name"
+              v-bind="errors.attributes('name')"
+              maxlength="150"
+              required
+              autofocus
           /></label>
-          <fieldset>
-            <legend>{{ t('app.columns') }}</legend>
-            <div
-              v-for="(column, index) in columns"
-              :key="index"
-              class="column-input continuation-column"
-            >
-              <input
-                v-model="column.name"
-                :aria-label="`${t('ui.placeholders.columnName')} ${index + 1}`"
-                maxlength="100"
-                required
-              />
-              <SelectMenu
-                class="column-color-select"
-                v-model="column.color"
-                :label="`${t('app.columnColor')} ${index + 1}`"
-                :disabled="locked"
-                :options="
-                  COLUMN_COLORS.map((color) => ({
-                    value: color,
-                    label: t(`app.colors.${color}`),
-                    color,
-                  }))
-                "
-              />
-              <button
-                type="button"
-                class="icon-button"
-                :disabled="columns.length <= 2"
-                :aria-label="`${t('app.delete')} ${index + 1}`"
-                @click="columns.splice(index, 1)"
-              >
-                <Icon name="close" :size="16" />
-              </button>
-            </div>
-            <button
-              v-if="columns.length < 5"
-              type="button"
-              class="text-button"
-              @click="
-                columns.push({
-                  name: '',
-                  color: COLUMN_COLORS[columns.length % COLUMN_COLORS.length],
-                })
-              "
-            >
-              <Icon name="plus" :size="16" />{{ t('app.columns') }}
-            </button>
-          </fieldset>
+          <FormError :error="errors.state" field="name" />
+          <BoardColumnFields
+            v-model="columns"
+            :errors="errors"
+            :name-field="(index) => `columns.${index}.name`"
+            :disabled="locked"
+          />
           <VisibilityOptions v-model="blindMode" :disabled="locked" />
           <AnonymityOption v-model="anonymous" :disabled="locked" />
           <div class="form-field">
@@ -346,10 +328,12 @@ onBeforeUnmount(() => {
             <input
               :id="passwordId"
               v-model="password"
+              v-bind="errors.attributes('password')"
               type="password"
               :placeholder="t('app.optionalPassword')"
               autocomplete="new-password"
             />
+            <FormError :error="errors.state" field="password" />
           </div>
         </fieldset>
         <p v-if="unknown || expired" class="action-item-notice" role="status">
@@ -358,6 +342,7 @@ onBeforeUnmount(() => {
         <p v-if="stale" class="action-item-notice" role="status">
           {{ t('app.series.stale') }}
         </p>
+        <FormError :error="errors.state" />
         <div class="modal-actions">
           <button
             type="button"
@@ -373,10 +358,11 @@ onBeforeUnmount(() => {
             class="button secondary"
             @click="refresh"
           >
-            {{ t('app.series.refresh') }}
+            {{ t('app.refreshData') }}
           </button>
           <button
             v-else
+            type="submit"
             class="button primary"
             :disabled="busy || expired || (!unknown && !canSubmit)"
           >
@@ -388,7 +374,7 @@ onBeforeUnmount(() => {
                   : t(
                       data.continuation.mode === 'replacement'
                         ? 'app.series.replacement'
-                        : 'app.series.next',
+                        : 'ui.buttons.createBoard',
                     )
             }}
           </button>

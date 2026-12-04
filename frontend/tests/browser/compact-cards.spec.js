@@ -102,6 +102,16 @@ test('compact card footers keep controls aligned and mobile columns leave a prev
         .click();
     for (const width of [1440, 900, 760, 390, 320]) {
       await page.setViewportSize({ width, height: 950 });
+      // Include native scrollbar gutters in the visible space on both sides.
+      const columnBox = await page
+        .locator('.retro-column')
+        .first()
+        .boundingBox();
+      const cardBox = await parent.boundingBox();
+      expect(cardBox.x - columnBox.x).toBeCloseTo(
+        columnBox.x + columnBox.width - cardBox.x - cardBox.width,
+        0,
+      );
       await expect(rootFooter.locator('.card-author')).toHaveAttribute(
         'title',
         longName,
@@ -124,6 +134,7 @@ test('compact card footers keep controls aligned and mobile columns leave a prev
             padding: parseFloat(style.paddingRight),
             border: parseFloat(style.borderTopWidth),
             radius: parseFloat(style.borderTopLeftRadius),
+            cardRadius: parseFloat(style.getPropertyValue('--radius-card')),
             contentRight:
               footer.getBoundingClientRect().right -
               parseFloat(style.paddingRight) -
@@ -139,18 +150,14 @@ test('compact card footers keep controls aligned and mobile columns leave a prev
           false,
         );
         expect(geometry.actions.x - geometry.avatar.right).toBeCloseTo(
-          width <= 360 && geometry.compact
-            ? 0
-            : width <= 760 || geometry.compact
-              ? 3
-              : 6,
+          width <= 360 ? 2 : 4,
           0,
         );
         expect(geometry.actions.center).toBeCloseTo(geometry.avatar.center, 0);
         expect(geometry.controls.center).toBeCloseTo(geometry.avatar.center, 0);
-        expect(geometry.padding).toBeGreaterThan(0);
+        expect(geometry.padding).toBe(width <= 360 ? 2 : 0);
         expect(geometry.border).toBe(0);
-        expect(geometry.radius).toBe(4);
+        expect(geometry.radius).toBe(geometry.cardRadius);
         expect(geometry.controls.right).toBeCloseTo(geometry.contentRight, 0);
         if (footer === rootFooter) {
           const second = page

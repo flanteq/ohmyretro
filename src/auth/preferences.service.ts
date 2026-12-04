@@ -2,12 +2,18 @@ import { Inject, Injectable } from '@nestjs/common';
 import type { PoolClient } from 'pg';
 import { APP_CONFIG, type AppConfig } from '../config/app-config';
 import type { AuthUser } from './auth.context';
-import { PreferencesRepository } from './preferences.repository';
+import {
+  PreferencesRepository,
+  type StoredPreferences,
+} from './preferences.repository';
 import { SessionService } from './session.service';
-import type {
-  Preferences,
-  PreferencesPatch,
-  PreferencesState,
+import {
+  DEFAULT_PALETTE,
+  DEFAULT_VISUAL_STYLE,
+  isPalette,
+  isVisualStyle,
+  type PreferencesPatch,
+  type PreferencesState,
 } from './preferences.types';
 
 @Injectable()
@@ -18,10 +24,17 @@ export class PreferencesService {
     @Inject(APP_CONFIG) private readonly config: AppConfig,
   ) {}
 
-  private state(value: Preferences, deviceZone?: string): PreferencesState {
+  private state(
+    value: StoredPreferences,
+    deviceZone?: string,
+  ): PreferencesState {
     const applicationTimeZone = this.config.app.displayTimeZone || 'UTC';
     return {
       ...value,
+      palette: isPalette(value.palette) ? value.palette : DEFAULT_PALETTE,
+      visualStyle: isVisualStyle(value.visualStyle)
+        ? value.visualStyle
+        : DEFAULT_VISUAL_STYLE,
       effectiveTimeZone:
         value.timeZone === 'auto'
           ? deviceZone || applicationTimeZone
@@ -47,7 +60,8 @@ export class PreferencesService {
       const next = { ...current, ...input.patch };
       if (
         next.palette === current.palette &&
-        next.timeZone === current.timeZone
+        next.timeZone === current.timeZone &&
+        next.visualStyle === current.visualStyle
       )
         return this.state(current, deviceZone);
       return this.state(

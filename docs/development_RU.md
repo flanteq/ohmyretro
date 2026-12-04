@@ -174,8 +174,15 @@ instances. Нужны барьеры до/после send intent и счётчи
 Vue-компоненты и отделены от рабочего клиента. Браузерные тесты выполняются
 одним worker без повторов; release gate запрещает ошибки, пропуски и flaky-тесты.
 
-`node scripts/ci/check-test-results.cjs <report.json>` запрещает пустой прогон,
-ошибки и пропуски в JSON-отчётах серверных и клиентских тестов.
+[Список обязательных тестов](../scripts/ci/required-tests.cjs) задаёт файлы
+серверных и браузерных тестов для pull request и конкретные сценарии, которые
+обязательны для PR и полного прогона. Для Jest используется
+`node scripts/ci/check-test-results.cjs --server test-results/server.json`,
+для Vitest — `node scripts/ci/check-test-results.cjs test-results/client.json`,
+для Playwright — `node scripts/ci/check-browser-results.cjs test-results/browser.json`.
+Контроль отчётов проверяет исполненные сценарии и запрещает пустой прогон,
+ошибки и пропуски. Браузерный отчёт также отклоняется при ожидаемом
+падении теста или повторной попытке.
 `prepare-databases.cjs` предназначен только для свежего изолированного стенда:
 он требует `NODE_ENV=test`, адрес `db:5432/postgres` и отказывается использовать
 уже существующие тестовые базы. Это не команда подготовки рабочей установки.

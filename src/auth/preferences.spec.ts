@@ -4,7 +4,7 @@ import {
   preferenceTimeZone,
   preferencesPatch,
 } from './preferences.validation';
-import { PALETTES } from './preferences.types';
+import { PALETTES, VISUAL_STYLES } from './preferences.types';
 import {
   DEV_ALLOW_PAST_ACTION_ITEM_DUE_DATES,
   DEV_BYPASS_SYSTEM_AI_DAILY_QUOTA,
@@ -31,6 +31,27 @@ describe('R15 private preference validation', () => {
   it('ships with the server/client due-date lower bound enabled', () => {
     expect(DEV_ALLOW_PAST_ACTION_ITEM_DUE_DATES).toBe(false);
     expect(DEV_BYPASS_SYSTEM_AI_DAILY_QUOTA).toBe(false);
+  });
+  it('accepts Classic as a sparse style patch', () => {
+    expect(VISUAL_STYLES).toEqual(['classic']);
+    for (const visualStyle of VISUAL_STYLES) {
+      const request = { expectedRevision: '0', patch: { visualStyle } };
+      expect(preferencesPatch(request)).toEqual(request);
+    }
+    for (const visualStyle of [
+      null,
+      1,
+      [],
+      {},
+      '',
+      'quiet-professional',
+      'Quiet-Professional',
+      'modern',
+    ]) {
+      expect(() =>
+        preferencesPatch({ expectedRevision: '0', patch: { visualStyle } }),
+      ).toThrow('VALIDATION_ERROR');
+    }
   });
   it('accepts only sparse allowlisted patches and canonical revisions', () => {
     expect(
@@ -64,6 +85,11 @@ describe('R15 private preference validation', () => {
       { expectedRevision: '0', patch: { css: 'url(https://foreign.invalid)' } },
       { expectedRevision: '0', patch: { timeZone: '+03:00' } },
       { expectedRevision: '0', patch: { userId: 'foreign' } },
+      {
+        expectedRevision: '0',
+        patch: { palette: 'default' },
+        visualStyle: 'classic',
+      },
       {
         expectedRevision: '0',
         patch: { palette: 'default' },

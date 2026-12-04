@@ -20,6 +20,7 @@ const presence = (page) =>
     .locator('.participant-row')
     .filter({ hasText: 'Logout participant' })
     .locator('.participant-presence');
+const onlinePresence = (page) => presence(page).and(page.locator('.online'));
 
 test('explicit logout immediately ends all tabs of that session while another device stays online', async ({
   page,
@@ -77,11 +78,14 @@ test('explicit logout immediately ends all tabs of that session while another de
       'В сети',
     );
     await firstTab.getByRole('button', { name: 'Выйти', exact: true }).click();
-    // This deadline is deliberately shorter than the 8-second reconnect grace period.
-    await expect(presence(otherOwnerTab)).toHaveAttribute(
-      'aria-label',
-      'Не в сети',
-      { timeout: 2000 },
+    // A snapshot can omit guests without a lasting roster entry.
+    // The deadline is deliberately shorter than the 8-second reconnect grace.
+    await expect(onlinePresence(otherOwnerTab)).toHaveCount(0, {
+      timeout: 2000,
+    });
+    await expect(otherOwnerTab.locator('.board-page')).toHaveAttribute(
+      'data-connection',
+      'connected',
     );
     await expect(presence(page)).toHaveAttribute('aria-label', 'В сети');
     await expect(devicePage.locator('.board-page')).toHaveAttribute(
@@ -94,12 +98,17 @@ test('explicit logout immediately ends all tabs of that session while another de
         (await (await tab.request.get('/api/auth/me')).json()).user,
       ).toBeNull();
     }
+    await expect(presence(page)).toHaveAttribute('aria-label', 'В сети');
     await devicePage
       .getByRole('button', { name: 'Выйти', exact: true })
       .click();
-    await expect(presence(page)).toHaveAttribute('aria-label', 'Не в сети', {
+    await expect(onlinePresence(page)).toHaveCount(0, {
       timeout: 2000,
     });
+    await expect(page.locator('.board-page')).toHaveAttribute(
+      'data-connection',
+      'connected',
+    );
     await expect(devicePage.getByPlaceholder('Ваше имя')).toBeVisible();
   } finally {
     await sharedSession.close();

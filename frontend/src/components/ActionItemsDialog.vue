@@ -7,7 +7,9 @@ import {
   onBeforeRouteUpdate,
 } from 'vue-router';
 import { api, cancelledRequest } from '../lib/api';
-import { session, report, notify } from '../lib/session';
+import { session, report, reportMessage, notify } from '../lib/session';
+import { useFormError } from '../lib/form-error';
+import FormError from './FormError.vue';
 import {
   boardCommandApplied,
   boardCommandError,
@@ -137,6 +139,8 @@ const conflict = ref(false),
   metadataExpired = ref(false),
   statusExpired = ref(false);
 const detailToday = ref('');
+const errors = useFormError();
+const { form: editorForm } = errors;
 const today = computed(() => actionItemToday(detailToday.value || state.today));
 const original = computed(() =>
   initial.value ? JSON.parse(initial.value) : actionItemForm(),
@@ -146,9 +150,15 @@ const dueMin = computed(() =>
 );
 function changeDueDate(value) {
   form.dueDate = value;
-  errorText.value = actionItemDueDateError(form, original.value, today.value)
-    ? t('app.actionItems.dateInPast')
-    : '';
+  if (errors.state.field === 'dueDate') errors.clear();
+  if (actionItemDueDateError(form, original.value, today.value))
+    errors.show(t('app.actionItems.dateInPast'), 'dueDate');
+}
+function reportListFailure(error) {
+  if (opened.value && listVisible.value && view.value === 'list') {
+    const message = reportMessage(error);
+    if (message) errorText.value = message;
+  } else report(error);
 }
 const deletion = createActionItemDeletion({
   getGeneration: (item) => boardGeneration(item?.board) ?? scopeGeneration(),
@@ -181,7 +191,7 @@ const deletion = createActionItemDeletion({
       }
     } else if (error.status === 404) knownItemMissing(id);
   },
-  report,
+  report: reportListFailure,
 });
 const deleting = deletion.busy;
 const deleteUnknown = deletion.unknown;
@@ -335,6 +345,7 @@ async function allowDiscard(includePendingStatus = false) {
   }
 }
 function clearForm(preserveUncertain = false) {
+  errors.clear();
   Object.assign(form, actionItemForm());
   initial.value = JSON.stringify(form);
   sourceId.value = null;
@@ -889,6 +900,7 @@ async function save() {
     !current()
   )
     return;
+  errors.clear();
   const invalid = uncertain.value
     ? ''
     : actionItemFormError(form, {
@@ -896,7 +908,15 @@ async function save() {
         today: actionItemToday(detailToday.value || state.today),
       });
   if (invalid) {
-    errorText.value = t(`app.actionItems.${invalid}`);
+    const field = {
+      titleRequired: 'title',
+      titleLong: 'title',
+      descriptionLong: 'description',
+      invalidText: form.title.includes('\0') ? 'title' : 'description',
+      dateInPast: 'dueDate',
+      invalidDate: 'dueDate',
+    }[invalid];
+    errors.show(t(`app.actionItems.${invalid}`), field);
     return;
   }
   const proposed = editingId.value
@@ -970,16 +990,23 @@ async function submitMetadata(submitted) {
       }
       if (outcome.code === 'ACTION_ITEM_ASSIGNEE_INVALID')
         await loadCandidates();
-      if (
-        outcome.details?.issues?.some(
-          (issue) => issue.field === 'dueDate' && issue.code === 'DATE_IN_PAST',
-        )
-      )
-        errorText.value = t('app.actionItems.dateInPast');
+      const issue = outcome.details?.issues?.[0];
+      const field =
+        outcome.code === 'ACTION_ITEM_ASSIGNEE_INVALID'
+          ? 'assigneeId'
+          : issue?.field;
+      const error = boardCommandError(outcome);
+      const message =
+        field === 'dueDate' && issue?.code === 'DATE_IN_PAST'
+          ? t('app.actionItems.dateInPast')
+          : reportMessage(error);
       if (outcome.code === 'ACTION_ITEM_NOT_FOUND')
         knownItemMissing(submitted.payload.actionItemId);
-      report(boardCommandError(outcome));
+      if (view.value === 'editor') errors.show(message, field);
+      else reportListFailure(error);
     }
+  } catch (error) {
+    if (current() && view.value === 'editor') errors.show(reportMessage(error));
   } finally {
     saving.value = false;
     emit('settled');
@@ -1028,6 +1055,7 @@ async function status(nextStatus) {
     };
   }
   const pendingId = pendingStatus.value.actionItemId;
+  errorText.value = '';
   saving.value = true;
   try {
     const outcome = await props.board.command(
@@ -1038,7 +1066,8 @@ async function status(nextStatus) {
     statusExpired.value = outcome.code === 'COMMAND_EXPIRED';
     statusUnknown.value = outcome.status === 'unknown' || statusExpired.value;
     if (!statusUnknown.value) pendingStatus.value = null;
-    if (!boardCommandApplied(outcome)) report(boardCommandError(outcome));
+    if (!boardCommandApplied(outcome))
+      reportListFailure(boardCommandError(outcome));
     if (
       outcome.result?.resourceGone ||
       outcome.code === 'ACTION_ITEM_NOT_FOUND'
@@ -1281,7 +1310,7 @@ defineExpose({
         </p>
         <button
           type="button"
-          class="button secondary"
+          class="button danger"
           :disabled="saving || deleting || !ready || deleteExpired"
           @click="deletion.retry()"
         >
@@ -1385,7 +1414,7 @@ defineExpose({
             >
               <Icon name="refresh" :size="16" /><span
                 class="action-items-refresh-label"
-                >{{ t('app.actionItems.refresh') }}</span
+                >{{ t('app.refreshData') }}</span
               >
             </button>
             <button
@@ -1394,7 +1423,7 @@ defineExpose({
               class="button primary"
               @click="create()"
             >
-              <Icon name="plus" />{{ t('app.actionItems.create') }}
+              <Icon name="plus" :size="16" />{{ t('app.actionItems.newTitle') }}
             </button>
           </div>
         </div>
@@ -1434,8 +1463,11 @@ defineExpose({
           <h3>{{ t('app.actionItems.empty') }}</h3>
           <p v-if="!offboard">{{ t('app.actionItems.emptyHint') }}</p>
         </div>
-        <template v-else>
-          <div class="action-items-columns" aria-hidden="true">
+        <div v-else class="action-item-group">
+          <div
+            class="action-items-columns action-item-group-heading"
+            aria-hidden="true"
+          >
             <span>{{ t('app.actionItems.taskColumn') }}</span
             ><span>{{ t('app.actionItems.statusLabel') }}</span
             ><span>{{ t('app.actionItems.assignee') }}</span
@@ -1525,7 +1557,7 @@ defineExpose({
               </Transition>
             </li>
           </ul>
-        </template>
+        </div>
         <Transition
           name="action-item-expansion"
           :css="animateDetails"
@@ -1611,7 +1643,13 @@ defineExpose({
     :aria-busy="reading || saving"
     @close="back"
   >
-    <form class="form-stack action-item-form" @submit.prevent="save">
+    <form
+      ref="editorForm"
+      class="form-stack action-item-form"
+      novalidate
+      @input="errors.edited"
+      @submit.prevent="save"
+    >
       <p v-if="errorText" class="action-item-notice danger-text" role="alert">
         {{ errorText }}
       </p>
@@ -1687,13 +1725,16 @@ defineExpose({
           }}<input
             id="action-item-title"
             v-model="form.title"
+            v-bind="errors.attributes('title')"
             required
             autocomplete="off"
         /></label>
+        <FormError :error="errors.state" field="title" />
         <label
           >{{ t('app.actionItems.description')
           }}<textarea
             v-model="form.description"
+            v-bind="errors.attributes('description')"
             rows="5"
             :aria-label="t('app.actionItems.description')"
           ></textarea
@@ -1701,8 +1742,15 @@ defineExpose({
             t('app.actionItems.independent')
           }}</small></label
         >
+        <FormError :error="errors.state" field="description" />
         <div class="action-item-fields">
-          <div class="choice-field">
+          <div
+            class="choice-field"
+            role="group"
+            :aria-label="t('app.actionItems.assignee')"
+            tabindex="-1"
+            v-bind="errors.attributes('assigneeId')"
+          >
             <span>{{ t('app.actionItems.assignee') }}</span
             ><ChoiceDropdown
               v-model="form.assigneeId"
@@ -1711,9 +1759,19 @@ defineExpose({
               :disabled="
                 candidatesLoading || saving || Boolean(uncertain) || !canEdit
               "
+              @update:model-value="
+                errors.state.field === 'assigneeId' && errors.clear()
+              "
             />
+            <FormError :error="errors.state" field="assigneeId" />
           </div>
-          <div class="choice-field">
+          <div
+            class="choice-field"
+            role="group"
+            :aria-label="t('app.actionItems.dueDate')"
+            tabindex="-1"
+            v-bind="errors.attributes('dueDate')"
+          >
             <span>{{ t('app.actionItems.dueDate') }}</span>
             <DateRangePicker
               selection-mode="single"
@@ -1727,9 +1785,11 @@ defineExpose({
               @update:model-value="changeDueDate"
             />
             <small class="hint">{{ t('app.actionItems.dateHint') }}</small>
+            <FormError :error="errors.state" field="dueDate" />
           </div>
         </div>
       </fieldset>
+      <FormError :error="errors.state" />
       <p v-if="candidatesError" class="hint read-retry-notice" role="status">
         <span>{{ t('app.actionItems.candidatesFailed') }}</span>
         <button

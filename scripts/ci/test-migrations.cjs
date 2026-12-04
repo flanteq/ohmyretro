@@ -131,7 +131,7 @@ async function main() {
       target.pathname.slice(1),
     );
     await fixture(
-      'fresh final schema, sparse preferences, UTC/defaults, six palettes and exact repeat',
+      'fresh final schema, sparse preferences, defaults, extensible appearance and exact repeat',
       async ({ pool, run }) => {
         await run();
         const rows = (
@@ -178,25 +178,129 @@ async function main() {
           anonymous: false,
           lifecycle_generation: '0',
         });
-        for (const palette of [
-          'default',
-          'porcelain',
-          'saffron',
-          'rosewood',
-          'sage',
-          'lavender',
-        ])
-          await pool.query(
-            'INSERT INTO user_preferences(user_id,palette) VALUES($1,$2) ON CONFLICT(user_id) DO UPDATE SET palette=EXCLUDED.palette',
-            [owner.id, palette],
-          );
-        await assert.rejects(
-          pool.query("UPDATE user_preferences SET palette='graphite'"),
-          { code: '23514' },
+        const defaults = await pool.query(
+          'INSERT INTO user_preferences(user_id) VALUES($1) RETURNING palette,visual_style',
+          [owner.id],
+        );
+        assert.deepEqual(defaults.rows, [
+          { palette: 'default', visual_style: 'classic' },
+        ]);
+        await pool.query(
+          'UPDATE user_preferences SET palette=$2,visual_style=$3 WHERE user_id=$1',
+          [owner.id, 'future-palette', 'future-visual-style'],
         );
         const before = await snapshot(pool);
         await run();
         assert.equal(await snapshot(pool), before);
+      },
+    );
+    await fixture(
+      'appearance upgrade preserves existing preferences and sparse accounts',
+      async ({ pool, directory, run, url }) => {
+        const style = files.find(
+          ({ name }) => name === '003_visual_style_preferences.sql',
+        );
+        assert.ok(style);
+        const previous = join(directory, 'before-visual-style');
+        await fs.mkdir(previous);
+        for (const { version, name } of files) {
+          if (version < style.version)
+            await fs.copyFile(join(directory, name), join(previous, name));
+        }
+        await runMigrations({
+          config: testConfigForDatabase(url),
+          directory: previous,
+        });
+        const {
+          rows: [user],
+        } = await pool.query(
+          "INSERT INTO users(name,type) VALUES('Stored preferences','guest') RETURNING id",
+        );
+        await pool.query(
+          "INSERT INTO users(name,type) VALUES('Sparse preferences','guest')",
+        );
+        const userId = user.id;
+        await pool.query(
+          "INSERT INTO user_preferences(user_id,palette,display_time_zone,revision) VALUES($1,'sage',NULL,17)",
+          [userId],
+        );
+        const futurePalette = 'future-palette';
+        await assert.rejects(
+          pool.query(
+            'UPDATE user_preferences SET palette=$2 WHERE user_id=$1',
+            [userId, futurePalette],
+          ),
+          { code: '23514' },
+        );
+
+        await run();
+        const stored = async () =>
+          (
+            await pool.query(
+              'SELECT user_id,palette,display_time_zone,revision::text,visual_style FROM user_preferences',
+            )
+          ).rows;
+        assert.deepEqual(await stored(), [
+          {
+            user_id: userId,
+            palette: 'sage',
+            display_time_zone: null,
+            revision: '17',
+            visual_style: 'classic',
+          },
+        ]);
+        assert.deepEqual(
+          (
+            await pool.query(
+              'SELECT version FROM schema_migrations ORDER BY version',
+            )
+          ).rows,
+          files.map(({ version }) => ({ version })),
+        );
+        await assert.rejects(
+          pool.query('UPDATE user_preferences SET visual_style=NULL'),
+          { code: '23502' },
+        );
+        await assert.rejects(
+          pool.query('UPDATE user_preferences SET palette=NULL'),
+          { code: '23502' },
+        );
+        const futureStyle = 'future-visual-style';
+        await pool.query(
+          'UPDATE user_preferences SET visual_style=$2 WHERE user_id=$1',
+          [userId, futureStyle],
+        );
+        // An older API's upsert only writes palette and time zone.
+        await pool.query(
+          `INSERT INTO user_preferences(user_id,palette,display_time_zone,revision)
+           VALUES($1,'porcelain','auto',1) ON CONFLICT(user_id) DO UPDATE
+           SET palette=EXCLUDED.palette,display_time_zone=EXCLUDED.display_time_zone,
+               revision=user_preferences.revision+1`,
+          [userId],
+        );
+        assert.deepEqual(await stored(), [
+          {
+            user_id: userId,
+            palette: 'porcelain',
+            display_time_zone: 'auto',
+            revision: '18',
+            visual_style: futureStyle,
+          },
+        ]);
+        await pool.query(
+          'UPDATE user_preferences SET palette=$2 WHERE user_id=$1',
+          [userId, futurePalette],
+        );
+        await run();
+        assert.deepEqual(await stored(), [
+          {
+            user_id: userId,
+            palette: futurePalette,
+            display_time_zone: 'auto',
+            revision: '18',
+            visual_style: futureStyle,
+          },
+        ]);
       },
     );
     await fixture(

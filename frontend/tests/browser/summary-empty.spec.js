@@ -277,7 +277,7 @@ test('saved empty summary keeps manual editing available at RU320 without genera
     saved: true,
   });
   await dialog
-    .getByRole('button', { name: 'Редактировать', exact: true })
+    .getByRole('button', { name: 'Редактировать ИИ-сводку', exact: true })
     .click();
   const editor = page.getByRole('textbox', {
     name: 'Редактируемая сводка',

@@ -205,7 +205,7 @@
     "BOARD_INVALID_TYPE": "Invalid board type",
     "BOARD_JOIN_FORBIDDEN": "You can’t join this board",
     "BOARD_MANAGE_FORBIDDEN": "Only the owner or moderators can perform this action",
-    "BOARD_NOT_ALL_COLUMN_NAMES": "Please provide names for all selected columns",
+    "BOARD_NOT_ALL_COLUMN_NAMES": "Please provide names for all columns",
     "BOARD_INVALID_COLUMN_COLOR": "Choose a column color from the list",
     "BOARD_NOT_FOUND": "Board not found",
     "BOARD_TOO_LESS_COLUMNS": "Add at least two columns",

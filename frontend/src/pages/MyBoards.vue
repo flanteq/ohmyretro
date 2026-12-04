@@ -78,15 +78,50 @@ const actionItemsBoard = ref(null),
   continuingBoard = ref(null),
   historyBoard = ref(null);
 const trashOpen = ref(false),
-  trashTotal = ref(null);
+  trashTotal = ref(null),
+  trashFocusPending = ref(false);
 const filtersOpen = ref(false),
   filtersButton = ref(null),
   filtersId = useId(),
   sortOrder = ref('newest'),
   pageTarget = ref('1'),
   actionItemsFilter = ref('all');
+const filtersMedia = window.matchMedia('(max-width: 1149px)');
+const stackedFiltersMedia = window.matchMedia('(max-width: 760px)');
+const currentFilterLayout = () =>
+  stackedFiltersMedia.matches
+    ? 'stacked'
+    : filtersMedia.matches
+      ? 'below'
+      : 'inline';
+const filterLayout = ref(currentFilterLayout());
+const filterOrder = computed(
+  () =>
+    ({
+      stacked: ['sort', 'toggle', 'primary'],
+      below: ['toggle', 'primary', 'sort'],
+      inline: ['primary', 'sort', 'toggle'],
+    })[filterLayout.value],
+);
+function syncFilterOrder() {
+  const layout = currentFilterLayout();
+  if (layout === filterLayout.value) return;
+  const active = document.activeElement?.closest('.myboards-search-row button');
+  filterLayout.value = layout;
+  if (active) nextTick(() => active.focus({ preventScroll: true }));
+}
+filtersMedia.addEventListener('change', syncFilterOrder);
+stackedFiltersMedia.addEventListener('change', syncFilterOrder);
+onBeforeUnmount(() => {
+  filtersMedia.removeEventListener('change', syncFilterOrder);
+  stackedFiltersMedia.removeEventListener('change', syncFilterOrder);
+});
+function setFiltersButton(element) {
+  filtersButton.value = element;
+}
 const search = reactive(emptyBoardSearch()),
   appliedSearch = ref(emptyBoardSearch()),
+  resultsFiltered = ref(false),
   seriesOptions = ref([]);
 let searchTimer;
 const validDates = computed(() => validBoardSearchDates(search));
@@ -98,9 +133,13 @@ watch(summaryFiltersEnabled, (enabled) => {
 });
 const calendarLabel = (key) =>
   t(`app.series.${key}`).replace('{timeZone}', displayTimeZone.value || '');
-const hasFilters = computed(
-  () =>
-    Object.values(search).some(Boolean) || actionItemsFilter.value !== 'all',
+const filtersActive = (boardSearch, items) =>
+  Object.values(boardSearch).some(Boolean) || items !== 'all';
+const hasFilters = computed(() =>
+  filtersActive(search, actionItemsFilter.value),
+);
+const resultsTotal = computed(
+  () => groups.value.find((group) => group.id === 'all')?.pagination.total,
 );
 const phaseOptions = computed(() => [
   { value: '', label: t('app.series.allStates') },
@@ -534,16 +573,30 @@ function trashAvailability(total) {
 }
 function openTrash() {
   ++trashSequence;
+  trashFocusPending.value = false;
   trashOpen.value = true;
 }
-async function closeTrash() {
+function closeTrash() {
   trashOpen.value = false;
-  await nextTick();
-  if (isCurrent() && document.activeElement === document.body)
-    document
-      .querySelector('.board-trash-entry, .myboards-refresh')
-      ?.focus({ preventScroll: true });
+  trashFocusPending.value = true;
 }
+watch(
+  [trashFocusPending, loading],
+  ([pending, busy]) => {
+    if (!pending) return;
+    if (!isCurrent() || document.activeElement !== document.body) {
+      trashFocusPending.value = false;
+      return;
+    }
+    const entry = document.querySelector('.board-trash-entry');
+    if (!entry && busy) return;
+    trashFocusPending.value = false;
+    (entry || document.querySelector('.myboards-refresh'))?.focus({
+      preventScroll: true,
+    });
+  },
+  { flush: 'post' },
+);
 function trashChanged() {
   trashAvailability(null);
   actionItemsChanged();
@@ -657,6 +710,10 @@ async function load(group, page, quiet = false) {
   if (!quiet) loading.value = true;
   failed.value = false;
   try {
+    const filtered = filtersActive(
+      appliedSearch.value,
+      actionItemsFilter.value,
+    );
     const result = await capacity.read(boardsPath());
     if (isCurrent() && sequence === loadSequence && epoch === accessEpoch) {
       const previous = new Map(
@@ -701,6 +758,7 @@ async function load(group, page, quiet = false) {
       )
         closeAi();
       seriesOptions.value = result.seriesOptions || [];
+      resultsFiltered.value = filtered;
       loaded.value = true;
       for (const column of result.columns)
         pages[column.id] = column.pagination.page;
@@ -867,25 +925,41 @@ onBeforeUnmount(() => {
         {{ t('app.close') }}
       </button>
     </div>
-    <div class="page-heading">
+    <div class="page-heading workspace-collection-heading">
       <div>
         <span class="eyebrow">{{ t('app.identity.teamSpace') }}</span>
-        <h1>{{ t('app.boards') }}</h1>
+        <div class="myboards-title-row workspace-title-row">
+          <h1>{{ t('app.boards') }}</h1>
+          <span
+            v-if="resultsTotal !== undefined && !failed"
+            class="count"
+            role="status"
+          >
+            {{
+              resultsFiltered
+                ? t('app.series.foundBoards').replace('{count}', resultsTotal)
+                : resultsTotal
+            }}
+          </span>
+        </div>
         <p class="muted">{{ t('ui.hints.appDescription') }}</p>
       </div>
       <div class="myboards-heading-actions">
         <button
-          class="button secondary myboards-refresh"
+          class="button secondary myboards-refresh workspace-heading-button"
           :disabled="loading"
           :aria-label="t('ui.buttons.refreshBoards')"
           @click="refreshBoards"
         >
           <Icon name="refresh" :size="16" /><span>{{
-            t('app.capacity.refresh')
+            t('app.refreshData')
           }}</span>
         </button>
-        <button class="button primary" @click="creating = true">
-          <Icon name="plus" />{{ t('app.newBoard') }}
+        <button
+          class="button primary workspace-heading-button"
+          @click="creating = true"
+        >
+          <Icon name="plus" :size="16" />{{ t('app.newBoard') }}
         </button>
       </div>
     </div>
@@ -910,44 +984,57 @@ onBeforeUnmount(() => {
             :placeholder="t('app.series.searchPlaceholder')"
           />
         </label>
-        <div
-          class="myboards-primary-filters"
-          :class="{ 'is-open': filtersOpen }"
-        >
-          <div class="form-field">
+        <template v-for="control in filterOrder" :key="control">
+          <div
+            v-if="control === 'primary'"
+            class="myboards-primary-filters"
+            :class="{ 'is-open': filtersOpen }"
+          >
+            <div class="form-field">
+              <ChoiceDropdown
+                v-model="search.role"
+                show-label
+                :icon="search.role || 'users'"
+                :label="t('app.series.roleFilter')"
+                :options="roleChoices"
+              />
+            </div>
+            <div class="form-field">
+              <ChoiceDropdown
+                v-model="search.phase"
+                show-label
+                icon="clock"
+                :label="t('app.series.state')"
+                :options="phaseOptions"
+              />
+            </div>
+          </div>
+          <div v-else-if="control === 'sort'" class="form-field myboards-sort">
             <ChoiceDropdown
-              v-model="search.role"
+              v-model="sortOrder"
               show-label
-              :icon="search.role || 'users'"
-              :label="t('app.series.roleFilter')"
-              :options="roleChoices"
+              icon="sort"
+              :label="t('app.series.sort')"
+              :options="sortChoices"
             />
           </div>
-          <div class="form-field">
-            <ChoiceDropdown
-              v-model="search.phase"
-              show-label
-              icon="clock"
-              :label="t('app.series.state')"
-              :options="phaseOptions"
+          <button
+            v-else
+            :ref="setFiltersButton"
+            type="button"
+            class="button secondary myboards-filters-trigger"
+            :aria-expanded="filtersOpen"
+            :aria-controls="filtersOpen ? filtersId : undefined"
+            @click="toggleFilters"
+          >
+            <Icon name="filter" :size="16" />{{ t('app.series.moreFilters') }}
+            <Icon
+              name="down"
+              :size="14"
+              :class="{ 'filters-chevron-open': filtersOpen }"
             />
-          </div>
-        </div>
-        <button
-          ref="filtersButton"
-          type="button"
-          class="button secondary myboards-filters-trigger"
-          :aria-expanded="filtersOpen"
-          :aria-controls="filtersOpen ? filtersId : undefined"
-          @click="toggleFilters"
-        >
-          <Icon name="filter" :size="16" />{{ t('app.series.moreFilters') }}
-          <Icon
-            name="down"
-            :size="14"
-            :class="{ 'filters-chevron-open': filtersOpen }"
-          />
-        </button>
+          </button>
+        </template>
       </div>
       <Transition
         name="myboards-filters"
@@ -1050,22 +1137,12 @@ onBeforeUnmount(() => {
       </button>
     </div>
     <template v-else
-      ><section v-for="group in groups" :key="group.id" class="board-section">
-        <div class="section-heading myboards-results-heading">
-          <h2>
-            {{ t('app.series.boards') }}
-            <span class="count">{{ group.pagination.total }}</span>
-          </h2>
-          <div class="myboards-sort">
-            <ChoiceDropdown
-              v-model="sortOrder"
-              show-label
-              icon="sort"
-              :label="t('app.series.sort')"
-              :options="sortChoices"
-            />
-          </div>
-        </div>
+      ><section
+        v-for="group in groups"
+        :key="group.id"
+        class="board-section"
+        :aria-label="t('app.boards')"
+      >
         <div v-if="!group.boards.length" class="empty-state compact">
           <Icon name="boards" :size="32" />
           <p>
@@ -1092,9 +1169,11 @@ onBeforeUnmount(() => {
                     class="board-tile-role"
                     :data-role="board.role"
                     :aria-label="`${t('app.series.roleFilter')}: ${roleLabel(board.role)}`"
-                    ><Icon :name="board.role" :size="12" />{{
-                      roleLabel(board.role)
-                    }}</span
+                    :title="roleLabel(board.role)"
+                    ><Icon :name="board.role" :size="12" /><span
+                      class="tile-role-label"
+                      >{{ roleLabel(board.role) }}</span
+                    ></span
                   >
                 </span>
                 <span class="tile-status-icons">
@@ -1131,11 +1210,14 @@ onBeforeUnmount(() => {
                     :title="t('app.anonymity.label')"
                     ><Icon name="anonymous" :size="20"
                   /></span>
-                  <Icon
+                  <span
                     v-if="board.board_type === 'protected'"
-                    name="lock"
-                    :size="20"
-                  />
+                    class="tile-password-flag"
+                    role="img"
+                    :aria-label="t('app.locked')"
+                    :title="t('app.locked')"
+                    ><Icon name="lock" :size="20" />
+                  </span>
                 </span>
               </div>
             </div>
@@ -1472,10 +1554,105 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
+.myboards-search-row > .myboards-sort {
+  width: 100%;
+}
+.myboards-page .tile-top {
+  container-type: inline-size;
+}
+.tile-top-row {
+  gap: 6px;
+}
+.tile-badges {
+  flex-wrap: nowrap;
+  gap: var(--space-1);
+}
+.tile-badges > .phase-label {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+.board-tile-role {
+  min-width: 0;
+  gap: var(--space-1);
+}
+.tile-role-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.tile-status-icons {
+  gap: 6px;
+}
+.tile-password-flag {
+  display: inline-flex;
+  align-items: center;
+}
+@container (max-width: 300px) {
+  .tile-top-row:has(.tile-status-icons > :nth-child(2)) .tile-badges > span {
+    padding-inline: 4px;
+    font-size: 10px;
+  }
+  .tile-top-row:has(.tile-status-icons > :nth-child(2))
+    .board-tile-role
+    > :deep(svg) {
+    display: none;
+  }
+  .tile-status-icons {
+    gap: 4px;
+  }
+  .tile-anonymous-flag > :deep(svg),
+  .tile-password-flag > :deep(svg) {
+    width: 16px;
+    height: 16px;
+  }
+}
+@media (min-width: 761px) and (max-width: 1149px) {
+  .myboards-search-row {
+    grid-template-columns: minmax(0, 1.4fr) minmax(300px, 1fr);
+  }
+  .myboards-primary-filters {
+    grid-column: 1;
+    grid-row: 2;
+  }
+  .myboards-filters-trigger {
+    justify-self: end;
+  }
+}
+@media (min-width: 1150px) {
+  .myboards-search-row {
+    grid-template-columns:
+      minmax(180px, 1.3fr) repeat(2, minmax(0, 0.8fr))
+      minmax(300px, 1.2fr) auto;
+  }
+  .myboards-primary-filters {
+    grid-column: span 2;
+  }
+}
+@media (max-width: 760px) {
+  .myboards-search-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .myboards-primary-filters,
+  .myboards-filters-trigger {
+    grid-column: auto;
+    grid-row: auto;
+  }
+  .myboards-filters-trigger {
+    justify-content: flex-start;
+  }
+  .myboards-filters-trigger > :deep(svg:last-child) {
+    display: block;
+    margin-left: auto;
+  }
+}
+@media (max-width: 375px) {
+  .myboards-sort :deep(.choice-label) {
+    font-size: 0.8125rem;
+  }
+}
 .tile-actions {
   display: flex;
   align-items: center;
   flex-shrink: 0;
-  gap: 4px;
+  gap: var(--space-1);
 }
 </style>

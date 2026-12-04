@@ -4,7 +4,7 @@ import {
   preferences,
   preparePreferences,
   resetPreferences,
-  showCachedPalette,
+  showCachedAppearance,
 } from '../src/lib/preferences';
 import { normalizePalette, PALETTE_PRESETS } from '../src/lib/palettes';
 const state = (patch = {}) => ({
@@ -39,16 +39,39 @@ describe('personal preference isolation', () => {
     expect(localStorage.setItem.mock.calls[0][0]).toBe(
       'retro-preferences:actor-a',
     );
-    showCachedPalette('unknown-actor');
+    showCachedAppearance('unknown-actor');
     expect(preferences.palette).toBe('default');
     resetPreferences();
-    showCachedPalette('new-guest');
+    showCachedAppearance('new-guest');
     expect(preferences.palette).toBe('default');
     expect(preferences.value).toBeNull();
   });
+  it('restores the current actor palette and ignores a stale response', () => {
+    const stored = state({
+      revision: '4',
+      palette: 'sage',
+      visualStyle: 'quiet-professional',
+    });
+    localStorage.getItem.mockImplementation((key) =>
+      key === 'retro-preferences:owner' ? JSON.stringify(stored) : null,
+    );
+    showCachedAppearance('owner');
+    expect(preferences.palette).toBe('sage');
+    expect(preferences.value).toBeNull();
+    commitPreferences('owner', stored);
+    expect(preferences.value).toEqual(
+      state({ revision: '4', palette: 'sage' }),
+    );
+    commitPreferences('owner', state({ revision: '3' }));
+    expect(preferences.palette).toBe('sage');
+    showCachedAppearance('guest');
+    expect(preferences.palette).toBe('default');
+    resetPreferences();
+    expect(preferences.palette).toBe('default');
+  });
   it('survives malformed cache and unavailable storage', () => {
     localStorage.getItem.mockReturnValue('{broken');
-    showCachedPalette('actor');
+    showCachedAppearance('actor');
     localStorage.setItem.mockImplementation(() => {
       throw new Error('Storage disabled');
     });
@@ -59,7 +82,7 @@ describe('personal preference isolation', () => {
     localStorage.getItem.mockReturnValue(
       JSON.stringify(state({ palette: 'porcelain' })),
     );
-    showCachedPalette('actor');
+    showCachedAppearance('actor');
     expect(preferences.palette).toBe('rosewood');
   });
   it('rejects malformed authoritative revisions and zones before publication', () => {

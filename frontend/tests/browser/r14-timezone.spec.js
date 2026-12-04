@@ -173,10 +173,16 @@ for (const [width, theme] of [
     mock.releaseUi();
     await expect(page.locator('.board-tile time')).toHaveText('11/18/2026');
     await expect(page.locator('.board-tile')).toContainText('Nov 18, 2026');
-    await page.locator('.capacity-info-trigger').click();
-    await expect(page.locator('.capacity-slot-description')).toContainText(
-      '4:30:00 PM',
+    const capacityHint = page.getByRole('button', {
+      name: 'How this is counted',
+    });
+    await capacityHint.click();
+    const tooltip = page.getByRole('tooltip');
+    await expect(tooltip).toContainText(
+      'Includes boards open for participants',
     );
+    await expect(tooltip).not.toContainText('Server data as of');
+    await capacityHint.press('Escape');
     await page.locator('.myboards-filters-trigger').click();
     const picker = page.locator('[data-test="range-trigger"]');
     await expect(picker).toHaveAccessibleName(

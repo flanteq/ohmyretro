@@ -5,6 +5,116 @@ import { timerFixture } from './timer-fixture';
 const baseline = process.env.SIDEBAR_BASELINE === '1';
 const settings = (page) => page.locator('.timer-auto-transition input');
 
+for (const width of [320, 390, 1440]) {
+  test(`normal board panels keep keyboard focus visible at ${width}px`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: width === 320 ? 568 : 844 });
+    await timerFixture(page, {
+      language: 'ru',
+      theme: width === 390 ? 'dark' : 'light',
+      role: 'owner',
+    });
+    await page.goto(`/board/${aiBoard}`);
+    await expect(page.locator('.board-page')).toHaveAttribute(
+      'data-connection',
+      'connected',
+    );
+    const trigger = page.locator('.controls-toggle');
+    const panel = page.locator('#board-controls');
+    const minutes = panel.locator('#timer-minutes');
+    await trigger.focus();
+    await page.keyboard.press('Enter');
+    await expect(minutes).toBeVisible();
+    if (width > 1100) {
+      await expect(trigger).toBeFocused();
+      await minutes.focus();
+      await page.keyboard.press('Escape');
+      await expect(trigger).toHaveAttribute('aria-expanded', 'true');
+      await expect(minutes).toBeFocused();
+      return;
+    }
+
+    await expect(panel.getByRole('heading', { level: 2 })).toBeFocused();
+    const close = panel.getByRole('button', { name: 'Закрыть панель' });
+    const last = panel.locator('button.danger-outline');
+    await page.keyboard.press('Shift+Tab');
+    await expect(last).toBeFocused();
+    await page.keyboard.press('Tab');
+    await expect(close).toBeFocused();
+    await page.keyboard.press('Shift+Tab');
+    await expect(last).toBeFocused();
+    const phases = panel.locator('.phase-menu-trigger');
+    await phases.press('Enter');
+    await expect(panel.getByRole('menuitem').first()).toBeFocused();
+    await page.keyboard.press('Escape');
+    await expect(phases).toBeFocused();
+    await expect(trigger).toHaveAttribute('aria-expanded', 'true');
+    await minutes.focus();
+    await page.keyboard.press('Escape');
+    await expect(trigger).toHaveAttribute('aria-expanded', 'false');
+    await expect(trigger).toBeFocused();
+
+    await trigger.click();
+    await expect(panel.getByRole('heading', { level: 2 })).toBeInViewport();
+    const people = page.locator('.participants-toggle');
+    await people.click();
+    const participants = page.locator('#board-participants');
+    await expect(trigger).toHaveAttribute('aria-expanded', 'false');
+    await expect(participants.getByRole('heading', { level: 2 })).toBeFocused();
+    await page.keyboard.press('Tab');
+    await expect(participants.locator('.board-panel-close')).toBeFocused();
+    await page.keyboard.press('Escape');
+    await expect(people).toBeFocused();
+    await expect(people).toHaveAttribute('aria-expanded', 'false');
+  });
+}
+
+for (const [both, focus, kept] of [
+  [false, '.card-author', 'board-controls'],
+  [true, '.card-author', 'board-controls'],
+  [true, '#timer-minutes', 'board-controls'],
+  [true, '#board-participants h2', 'board-participants'],
+]) {
+  test(`resize to an overlay with ${both ? 'both panels' : 'management'} open and focus on ${focus}`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await timerFixture(page, { language: 'ru', theme: 'dark', role: 'owner' });
+    await page.goto(`/board/${aiBoard}`);
+    await expect(page.locator('.board-page')).toHaveAttribute(
+      'data-connection',
+      'connected',
+    );
+    const people = page.locator('.participants-toggle');
+    const controls = page.locator('.controls-toggle');
+    if (!both) await people.click();
+    await controls.click();
+    const focused = page.locator(focus).first();
+    await focused.focus();
+    await expect(focused).toBeFocused();
+    await page.setViewportSize({ width: 390, height: 844 });
+    const keepPeople = kept === 'board-participants';
+    const panel = page.locator(`#${kept}`);
+    const trigger = keepPeople ? people : controls;
+    await expect(trigger).toHaveAttribute('aria-expanded', 'true');
+    await expect(keepPeople ? controls : people).toHaveAttribute(
+      'aria-expanded',
+      'false',
+    );
+    const expectedFocus =
+      focus === '.card-author' ? panel.locator('h2') : focused;
+    await expect(expectedFocus).toBeFocused();
+    await page.keyboard.press('Tab');
+    await expect(panel.locator(':focus')).toHaveCount(1);
+    await page.keyboard.press('Shift+Tab');
+    await expect(panel.locator(':focus')).toHaveCount(1);
+    await page.keyboard.press('Escape');
+    await expect(trigger).toHaveAttribute('aria-expanded', 'false');
+    await expect(trigger).toBeFocused();
+  });
+}
+
 async function settled(page) {
   await expect(
     page.locator(
@@ -60,6 +170,19 @@ async function timerLayout(page) {
     '.timer-auto-transition',
     '.timer-options .hint-tooltip-trigger',
   ]);
+}
+
+async function actionSizes(controls) {
+  const { minimum, heights } = await controls.evaluate((panel) => ({
+    minimum: parseFloat(
+      getComputedStyle(panel).getPropertyValue('--action-height'),
+    ),
+    heights: [...panel.querySelectorAll('.control-section .button')].map(
+      (button) => button.getBoundingClientRect().height,
+    ),
+  }));
+  expect(heights.length).toBeGreaterThanOrEqual(2);
+  for (const height of heights) expect(height).toBeCloseTo(minimum, 1);
 }
 
 async function fitsPanel(panel, selectors) {
@@ -172,6 +295,7 @@ for (const [width, language, theme] of [
       const setting = await page.locator('.timer-options').boundingBox();
       expect(setting.y).toBeGreaterThanOrEqual(row.y + row.height);
       await timerLayout(page);
+      await actionSizes(controls);
     }
     const setting = settings(page);
     await expect(setting).toBeChecked();
@@ -194,7 +318,8 @@ for (const [width, language, theme] of [
     fixture.setPhase('closed');
     await expect(setting).toHaveCount(0);
     await expect(page.locator('#timer-minutes')).toHaveCount(0);
-    await expect(page.locator('.board-aside')).toBeVisible();
+    await expect(controls).toBeVisible();
+    if (!baseline) await actionSizes(controls);
     fixture.setPhase('created');
     await expect(setting).toHaveCount(0);
     await expect(page.locator('#timer-minutes')).toHaveCount(0);

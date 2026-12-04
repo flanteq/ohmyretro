@@ -113,7 +113,7 @@ function manual(close) {
 <style scoped>
 .ai-model-entry {
   display: flex;
-  gap: 8px;
+  gap: var(--control-gap);
   min-width: 0;
 }
 .ai-model-entry > input {
@@ -129,7 +129,7 @@ function manual(close) {
 }
 .ai-model-field label {
   display: block;
-  margin-bottom: 8px;
+  margin-bottom: var(--form-field-gap);
 }
 .ai-model-field :deep(.choice-option) {
   overflow-wrap: anywhere;

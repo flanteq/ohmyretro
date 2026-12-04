@@ -889,7 +889,9 @@ onBeforeUnmount(() => {
               </div>
             </dd>
           </dl>
-          <p class="ai-notice">{{ m('disclosure') }} {{ m('privacy') }}</p>
+          <p class="ai-notice ai-disclosure">
+            {{ m('disclosure') }} {{ m('privacy') }}
+          </p>
           <p
             v-if="state.preview || state.previewBusy"
             class="hint ai-consent-cost"
@@ -910,7 +912,7 @@ onBeforeUnmount(() => {
             {{ m('previewExpired') }}
           </p>
         </template>
-        <div class="ai-actions">
+        <div class="ai-actions modal-actions">
           <button
             class="button secondary"
             type="button"
@@ -937,7 +939,7 @@ onBeforeUnmount(() => {
             {{ state.busy ? m('working') : m('confirm') }}</button
           ><button
             v-else-if="!state.previewBusy && (!routing || selectedRoute)"
-            class="button primary"
+            class="button secondary"
             type="button"
             :disabled="state.busy || !state.fresh || !canPrepare"
             @click="prepare"
@@ -1006,7 +1008,7 @@ onBeforeUnmount(() => {
         >
           {{ m('freshnessUnavailable') }}
         </p>
-        <div class="ai-actions ai-viewer-actions">
+        <div class="ai-actions ai-viewer-actions modal-actions">
           <button
             type="button"
             class="button secondary"
@@ -1110,7 +1112,7 @@ onBeforeUnmount(() => {
           </p>
           <button
             v-if="state.data.capabilities.canCancel"
-            class="button secondary"
+            class="button danger-outline"
             type="button"
             data-ai-owner
             :disabled="state.busy || !state.fresh || Boolean(state.recovery)"
@@ -1192,7 +1194,7 @@ onBeforeUnmount(() => {
             state.data?.capabilities.canConfirmFreshness ||
             state.data?.capabilities.canEditResult
           "
-          class="ai-actions ai-viewer-actions"
+          class="ai-actions ai-viewer-actions modal-actions"
         >
           <button
             v-if="
@@ -1219,6 +1221,7 @@ onBeforeUnmount(() => {
             v-if="role === 'owner' && state.data?.capabilities.canEditResult"
             type="button"
             class="button secondary"
+            :aria-label="m('editResult')"
             :disabled="
               state.busy ||
               state.sourceLoading ||
@@ -1228,7 +1231,7 @@ onBeforeUnmount(() => {
             "
             @click="beginEdit"
           >
-            {{ m('editResult') }}
+            {{ t('app.edit') }}
           </button>
           <button
             v-if="role === 'owner' && state.data?.capabilities.canRevertResult"
@@ -1248,7 +1251,7 @@ onBeforeUnmount(() => {
           <button
             v-if="showDeleteResult"
             type="button"
-            class="button secondary danger-text ai-delete-result"
+            class="button danger-outline ai-delete-result"
             data-ai-owner
             :disabled="
               state.busy ||
@@ -1420,6 +1423,9 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
+.ai-summary-content .modal-actions {
+  margin-top: 0;
+}
 .ai-profile-setup {
   grid-column: 1 / -1;
 }

@@ -6,6 +6,35 @@ import { aiFixture, aiBoard, openAiViewer } from './r16-ai-summary-fixture';
 test.use({ trace: 'off' });
 const confirm = (page) => page.locator('dialog.confirmation-dialog');
 const closeButton = (dialog) => dialog.locator('.modal-header > button');
+async function expectCompactActions(dialog) {
+  const footer = dialog.locator('.modal-actions').first();
+  await expect(footer).toBeVisible();
+  const metrics = await footer.evaluate((element) => {
+    const dialog = element.closest('dialog');
+    const touch = matchMedia('(pointer: coarse)').matches;
+    return {
+      padding: getComputedStyle(dialog).paddingTop,
+      expectedPadding: matchMedia('(max-width: 600px)').matches
+        ? '16px'
+        : '24px',
+      expectedHeight: touch ? 44 : 36,
+      bounds: [...element.querySelectorAll(':scope > .button')].map((button) =>
+        button.getBoundingClientRect().toJSON(),
+      ),
+      overflow: dialog.scrollWidth - dialog.clientWidth,
+    };
+  });
+  expect(metrics.padding).toBe(metrics.expectedPadding);
+  expect(metrics.overflow).toBeLessThanOrEqual(1);
+  expect(metrics.bounds.length).toBeGreaterThanOrEqual(2);
+  for (const [index, button] of metrics.bounds.entries()) {
+    expect(button.height).toBeGreaterThanOrEqual(metrics.expectedHeight);
+    for (const neighbor of metrics.bounds.slice(0, index)) {
+      if (Math.abs(button.y - neighbor.y) < 1)
+        expect(button.height).toBeCloseTo(neighbor.height, 0);
+    }
+  }
+}
 async function fixture(page, options) {
   const mock = await aiFixture(page, options);
   await page.route('**/api/boards/trash?*', (route) =>
@@ -27,6 +56,7 @@ async function dragOutside(page, control) {
 }
 async function rejectDiscard(page, dialog, draft, value) {
   await expect(confirm(page)).toBeVisible();
+  await expectCompactActions(confirm(page));
   await expect(closeButton(confirm(page))).toHaveCount(0);
   await outside(page);
   await expect(confirm(page)).toBeVisible();
@@ -339,6 +369,7 @@ for (const sample of samples) {
     ru = language === 'ru';
   const cancel = ru ? 'Отмена' : 'Cancel';
   test.describe(`${language}/${theme}/${width}`, () => {
+    test.use({ hasTouch: width < 600 });
     test.beforeEach(async ({ page }) =>
       page.setViewportSize({ width, height: 1000 }),
     );
@@ -348,6 +379,7 @@ for (const sample of samples) {
       const mock = await fixture(page, sample);
       await page.goto('/myboards');
       let dialog = await openCreate(page, ru);
+      await expectCompactActions(dialog);
       await dialog.getByRole('button', { name: cancel, exact: true }).click();
       await expect(dialog).toHaveCount(0);
       await expect(confirm(page)).toHaveCount(0);
@@ -384,6 +416,61 @@ for (const sample of samples) {
       await expect(dialog).toHaveCount(0);
       expect(mock.errors).toEqual([]);
     });
+    test('create: local validation stays in the dialog and focuses the first invalid control', async ({
+      page,
+    }) => {
+      await fixture(page, sample);
+      await page.goto('/myboards');
+      const dialog = await openCreate(page, ru);
+      const name = dialog.locator('input[autofocus]');
+      const submit = dialog.locator('form button.primary');
+      await name.fill('   ');
+      await submit.click();
+      const message = dialog.getByRole('alert');
+      await expect(message).toBeVisible();
+      await expect(name).toBeFocused();
+      await expect(name).toHaveAccessibleDescription(await message.innerText());
+      await name.fill('A new retrospective');
+      await expect(message).toHaveCount(0);
+      const columns = dialog.locator('fieldset[data-form-field="columns"]');
+      const remove = columns.getByRole('button', {
+        name: ru ? 'Удалить колонку 3' : 'Remove column 3',
+      });
+      await remove.focus();
+      await page.keyboard.press('Enter');
+      await expect(columns.getByRole('textbox')).toHaveCount(2);
+      await expect(columns.locator('.icon-button').last()).toBeDisabled();
+      await page.route('**/api/boards', (route) =>
+        route.fulfill({
+          status: 400,
+          json: { code: 'BOARD_TOO_LESS_COLUMNS' },
+        }),
+      );
+      await submit.click();
+      await expect(columns).toBeFocused();
+      await expect(columns).toHaveAccessibleDescription(
+        await message.innerText(),
+      );
+      await columns.locator('.text-button').click();
+      await expect(message).toHaveCount(0);
+      const second = columns.getByRole('textbox').nth(1);
+      await columns.getByRole('textbox').last().fill('More');
+      await second.fill('   ');
+      await submit.click();
+      await expect(second).toBeFocused();
+      await expect(second).toHaveAccessibleDescription(
+        await message.innerText(),
+      );
+      await second.fill('Next');
+      await page.route('**/api/boards', (route) =>
+        route.fulfill({ status: 403, json: { code: 'ACCESS_DENIED' } }),
+      );
+      await submit.click();
+      await expect(message).toBeFocused();
+      await expect(message).toBeInViewport();
+      await expect(name).toHaveValue('A new retrospective');
+      await expect(page.locator('.toast-error')).toHaveCount(0);
+    });
     test('create: delayed request disables all closing, rejected request releases guard', async ({
       page,
     }) => {
@@ -413,6 +500,8 @@ for (const sample of samples) {
       await expect.poll(() => Boolean(release)).toBe(true);
       release();
       await expect(closeButton(dialog)).toBeEnabled();
+      await expect(dialog.locator('input[autofocus]')).toBeFocused();
+      await expect(dialog.getByRole('alert')).toBeVisible();
       await page.keyboard.press('Escape');
       await rejectDiscard(
         page,
@@ -459,17 +548,25 @@ for (const sample of samples) {
           })
           .click();
         const dialog = page.locator('dialog.continue-retro-dialog');
-        await expect(
-          dialog.locator('.continuation-column input').first(),
-        ).toHaveValue('Seed A');
+        await expect(dialog.locator('.column-input input').first()).toHaveValue(
+          'Seed A',
+        );
         return dialog;
       }
       let dialog = await open();
+      await expectCompactActions(dialog);
       await page.keyboard.press('Escape');
       await expect(dialog).toHaveCount(0);
       await expect(confirm(page)).toHaveCount(0);
       dialog = await open();
-      const column = dialog.locator('.continuation-column input').first();
+      const column = dialog.locator('.column-input input').first();
+      await dialog.locator('input[autofocus]').fill('Next meeting');
+      await column.fill('   ');
+      await dialog.locator('form button.primary').click();
+      await expect(column).toBeFocused();
+      await expect(column).toHaveAccessibleDescription(
+        await dialog.getByRole('alert').innerText(),
+      );
       await column.fill('Edited seed');
       await dialog.getByRole('button', { name: cancel, exact: true }).click();
       await rejectDiscard(page, dialog, column, 'Edited seed');
@@ -500,6 +597,9 @@ for (const sample of samples) {
         .filter({ has: page.locator('.crop-preview') });
       await page.locator('input[type=file]').setInputFiles(file);
       await expect(dialog).toBeVisible();
+      if (width < 600) await page.setViewportSize({ width: 320, height: 900 });
+      await expectCompactActions(dialog);
+      if (width < 600) await page.setViewportSize({ width, height: 1000 });
       await dialog.getByRole('button', { name: cancel, exact: true }).click();
       await expect(dialog).toHaveCount(0);
       await expect(confirm(page)).toHaveCount(0);
@@ -555,7 +655,7 @@ for (const sample of samples) {
         ),
         dialog = page.locator('dialog.action-items-editor'),
         create = parent.getByRole('button', {
-          name: ru ? 'Создать задачу' : 'Create action item',
+          name: ru ? 'Новая задача' : 'New action item',
           exact: true,
         });
       const parentNode = await parent.elementHandle();
@@ -655,7 +755,7 @@ for (const sample of samples) {
         .click();
       await page
         .getByRole('menuitem', {
-          name: ru ? 'Создать задачу' : 'Make an action item',
+          name: ru ? 'Новая задача' : 'New action item',
           exact: true,
         })
         .click();
@@ -690,7 +790,7 @@ for (const sample of samples) {
           exact: true,
         }),
         create = parent.getByRole('button', {
-          name: ru ? 'Создать задачу' : 'Create action item',
+          name: ru ? 'Новая задача' : 'New action item',
           exact: true,
         });
       const assertPreview = async () => {
@@ -813,7 +913,7 @@ for (const sample of samples) {
         await trigger.click();
         await page
           .getByRole('menuitem', {
-            name: ru ? 'Создать задачу' : 'Make an action item',
+            name: ru ? 'Новая задача' : 'New action item',
             exact: true,
           })
           .click();
@@ -1166,7 +1266,7 @@ for (const sample of samples) {
       const dialog = page.locator('dialog.ai-summary-dialog');
       await dialog
         .getByRole('button', {
-          name: ru ? 'Редактировать' : 'Edit summary',
+          name: ru ? 'Редактировать ИИ-сводку' : 'Edit summary',
           exact: true,
         })
         .click();

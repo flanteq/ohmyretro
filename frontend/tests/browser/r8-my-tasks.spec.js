@@ -7,7 +7,7 @@ const id = (n) => `33333333-3333-4333-8333-${String(n).padStart(12, '0')}`;
 const todayUtc = '2030-01-10';
 async function fixture(
   page,
-  { paged = false, language = 'ru', theme = 'light' } = {},
+  { paged = false, language = 'ru', theme = 'light', legacy = false } = {},
 ) {
   await page.addInitScript(
     ({ language, theme }) => {
@@ -132,6 +132,11 @@ async function fixture(
           today: todayUtc,
           timeZone: 'UTC',
           todayUtc,
+          ...(!legacy && {
+            activeTotal: records.filter((item) =>
+              ['open', 'in_progress'].includes(item.status),
+            ).length,
+          }),
           sections: {
             overdue: window(urgent, query.overduePage),
             tasks: window(normal, query.tasksPage),
@@ -178,6 +183,11 @@ async function fixture(
     clearOverdue() {
       records = records.filter((item) => !overdue(item));
     },
+    clearActive() {
+      records = records.filter((item) =>
+        ['done', 'cancelled'].includes(item.status),
+      );
+    },
   };
 }
 const upper = (page) => page.locator('.personal-section-overdue');
@@ -218,6 +228,8 @@ test('MyTasks B independent pages, lower-only status/sort and exact section quer
 }) => {
   const mock = await fixture(page, { paged: true });
   await page.goto('/my-action-items');
+  const active = page.getByRole('status', { name: 'Активные задачи: 44' });
+  await expect(active).toHaveText('44');
   await expect(upper(page).locator('.action-item-row')).toHaveCount(20);
   await expect(lower(page).locator('.action-item-row')).toHaveCount(20);
   expect(mock.queries[0]).toEqual({
@@ -243,6 +255,7 @@ test('MyTasks B independent pages, lower-only status/sort and exact section quer
   await expect(lower(page).locator('.action-item-row strong')).toHaveText([
     'Task 5',
   ]);
+  await expect(active).toHaveText('44');
   await choose(page, 'Сортировка', 'По сроку');
   await clickControl(
     page,
@@ -262,6 +275,45 @@ test('MyTasks B independent pages, lower-only status/sort and exact section quer
   await expect(
     page.locator('.my-action-items-page > a[href="/myboards"]'),
   ).toHaveCount(0);
+  expect(mock.errors).toEqual([]);
+});
+
+test('active task count reaches zero without counting finished tasks', async ({
+  page,
+}) => {
+  const mock = await fixture(page);
+  await page.goto('/my-action-items');
+  await expect(
+    page.getByRole('status', { name: 'Активные задачи: 4' }),
+  ).toHaveText('4');
+  await choose(page, 'Статус', 'Любой');
+  await expect(lower(page).locator('.action-item-row strong')).toContainText([
+    'Task 5',
+    'Task 6',
+  ]);
+  mock.clearActive();
+  await page.getByRole('button', { name: 'Обновить задачи' }).click();
+  await expect(
+    page.getByRole('status', { name: 'Активные задачи: 0' }),
+  ).toHaveText('0');
+  await expect(lower(page).locator('.action-item-row')).toHaveCount(2);
+  await expect(upper(page)).toHaveCount(0);
+  expect(mock.errors).toEqual([]);
+});
+
+test('legacy section totals are used only for the unfinished filter', async ({
+  page,
+}) => {
+  const mock = await fixture(page, { legacy: true, language: 'en' });
+  await page.goto('/my-action-items');
+  const active = page.getByRole('status', { name: /^Active tasks:/ });
+  await expect(active).toHaveText('4');
+  await choose(page, 'Status', 'Done');
+  await expect(lower(page).locator('.action-item-row strong')).toHaveText([
+    'Task 5',
+  ]);
+  await expect(active).toHaveCount(0);
+  expect(mock.queries).toHaveLength(2);
   expect(mock.errors).toEqual([]);
 });
 
@@ -396,11 +448,14 @@ test('MyTasks B read error retains overdue, authoritative zero hides it and a fr
   const mock = await fixture(page);
   await page.goto('/my-action-items');
   await expect(upper(page).locator('.action-item-row')).toHaveCount(2);
+  const active = page.getByRole('status', { name: /^Активные задачи:/ });
+  await expect(active).toHaveText('4');
   mock.fail();
   await page
     .getByRole('button', { name: 'Обновить задачи', exact: true })
     .click();
   await expect(page.locator('.connection-banner')).toBeVisible();
+  await expect(active).toHaveCount(0);
   await expect(upper(page).locator('.action-item-row')).toHaveCount(2);
   await expect(upper(page).locator('.personal-section-count')).toHaveCount(0);
   mock.fail(false);
@@ -410,6 +465,7 @@ test('MyTasks B read error retains overdue, authoritative zero hides it and a fr
     .click();
   await expect(upper(page)).toHaveCount(0);
   await expect(lower(page).locator('.action-item-row')).toHaveCount(2);
+  await expect(active).toHaveText('2');
   expect(mock.errors).toEqual([]);
 });
 
@@ -457,21 +513,42 @@ test('MyTasks B aligned columns, full-height red marker, accessible local filter
   for (const [width, language, theme] of [
     [1440, 'ru', 'light'],
     [390, 'ru', 'dark'],
+    [320, 'ru', 'light'],
     [320, 'en', 'dark'],
   ]) {
     const context = await browser.newContext({
       baseURL,
       viewport: { width, height: 1000 },
+      hasTouch: width < 600,
     });
     const page = await context.newPage();
     const mock = await fixture(page, { language, theme });
     await page.goto('/my-action-items');
+    const heading = page.locator('.my-action-items-page .page-heading');
+    const refresh = heading.getByRole('button', {
+      name: language === 'ru' ? 'Обновить задачи' : 'Refresh action items',
+    });
+    await expect(refresh).toBeVisible();
+    expect((await refresh.boundingBox()).height).toBe(width < 600 ? 44 : 36);
+    await expect(
+      heading.getByRole('status', {
+        name: language === 'ru' ? 'Активные задачи: 4' : 'Active tasks: 4',
+      }),
+    ).toHaveText('4');
     await row(upper(page), 1).click();
     await expect(page.locator('.action-item-detail')).toHaveAttribute(
       'data-action-item-id',
       id(1),
     );
     await settled(page);
+    await expect(page.locator('.action-item-detail')).toHaveCSS(
+      'padding-top',
+      '4px',
+    );
+    await expect(page.locator('.action-item-detail')).toHaveCSS(
+      'padding-bottom',
+      '12px',
+    );
     const metrics = await page.evaluate(() => {
       const urgent = document.querySelector(
           '.personal-section-overdue .action-item-row',
@@ -480,6 +557,21 @@ test('MyTasks B aligned columns, full-height red marker, accessible local filter
           '.personal-section-tasks .action-item-row',
         );
       const marker = getComputedStyle(urgent.parentElement, '::before');
+      const markerAlignment = [
+        ...document.querySelectorAll('.personal-section-overdue li.is-overdue'),
+      ].map((item) => {
+        const marker = getComputedStyle(item, '::before');
+        const row = item.querySelector('.action-item-row');
+        const detail = item.querySelector('.action-item-expansion');
+        const contentTop = item.getBoundingClientRect().top + item.clientTop;
+        const markerTop = contentTop + parseFloat(marker.top);
+        const markerBottom =
+          contentTop + item.clientHeight - parseFloat(marker.bottom);
+        return {
+          top: markerTop - row.getBoundingClientRect().top,
+          bottom: markerBottom - (detail || row).getBoundingClientRect().bottom,
+        };
+      });
       const headings = [
         ...document.querySelectorAll('.personal-action-items-columns > span'),
       ]
@@ -493,8 +585,9 @@ test('MyTasks B aligned columns, full-height red marker, accessible local filter
         markerWidth: marker.borderLeftWidth,
         markerColor: marker.borderLeftColor,
         markerPosition: marker.position,
-        markerTop: marker.top,
-        markerBottom: marker.bottom,
+        markerAlignment,
+        rowHeight: urgent.getBoundingClientRect().height,
+        rowMinimum: getComputedStyle(urgent).minHeight,
         danger: getComputedStyle(document.documentElement)
           .getPropertyValue('--danger')
           .trim(),
@@ -522,10 +615,16 @@ test('MyTasks B aligned columns, full-height red marker, accessible local filter
     expect(metrics.titleDelta).toBeLessThan(0.1);
     expect(metrics.markerWidth).toBe('2px');
     expect(metrics.markerPosition).toBe('absolute');
-    expect(metrics.markerTop).toBe('6px');
-    expect(metrics.markerBottom).toBe('6px');
-    if (width > 760)
+    expect(metrics.markerAlignment).toHaveLength(2);
+    for (const { top, bottom } of metrics.markerAlignment) {
+      expect(Math.abs(top)).toBeLessThanOrEqual(1);
+      expect(Math.abs(bottom)).toBeLessThanOrEqual(1);
+    }
+    if (width > 760) {
+      expect(metrics.rowMinimum).toBe('44px');
+      expect(metrics.rowHeight).toBeGreaterThan(44);
       for (const delta of metrics.columnDeltas) expect(delta).toBeLessThan(0.1);
+    }
     expect(metrics.retroTitle).toBe(
       'Long retrospective name that wraps without hiding its full meaning',
     );
@@ -545,6 +644,10 @@ test('MyTasks B aligned columns, full-height red marker, accessible local filter
     ).toHaveText(
       language === 'ru' ? ['Статус:', 'Сортировка:'] : ['Status:', 'Sort:'],
     );
+    const sortOverflow = await lower(page)
+      .locator('.personal-sort .choice-label')
+      .evaluate((label) => label.scrollWidth - label.clientWidth);
+    expect(sortOverflow).toBeLessThanOrEqual(1);
     await page.screenshot({
       path: test
         .info()

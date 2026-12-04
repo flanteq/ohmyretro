@@ -175,11 +175,13 @@ r3Describe('R8 independent personal task sections', () => {
     }
     const first = await sections(user);
     expect(Object.keys(first).sort()).toEqual([
+      'activeTotal',
       'sections',
       'timeZone',
       'today',
       'todayUtc',
     ]);
+    expect(first.activeTotal).toBe(42);
     expect(first.todayUtc).toBe(day.today);
     expect(first.sections.overdue.pagination).toEqual({
       total: 21,
@@ -207,6 +209,7 @@ r3Describe('R8 independent personal task sections', () => {
         overduePage: '2',
         tasksPage: '3',
       });
+      expect(jumped.activeTotal).toBe(42);
       expect(jumped.sections.overdue.pagination).toEqual({
         total: 21,
         page: 2,
@@ -236,6 +239,7 @@ r3Describe('R8 independent personal task sections', () => {
           overduePage: String(Math.min(page, 2)),
           tasksPage: String(page),
         });
+        expect(value.activeTotal).toBe(42);
         expect(value.sections.overdue.items.length).toBeLessThanOrEqual(20);
         expect(value.sections.tasks.items.length).toBeLessThanOrEqual(20);
         if (page <= 2) overdueIds.push(...ids(value.sections.overdue));
@@ -282,6 +286,7 @@ r3Describe('R8 independent personal task sections', () => {
         tasksFilter,
         tasksPage: '9007199254740991',
       });
+      expect(value.activeTotal).toBe(42);
       const pages = Math.max(1, Math.ceil(matching.length / 20));
       expect(value.sections.overdue.pagination).toEqual({
         total: 21,
@@ -361,6 +366,7 @@ r3Describe('R8 independent personal task sections', () => {
         );
       });
       expect(rows.map((row) => row.today_utc)).toEqual([day.today, day.today]);
+      expect(rows.map((row) => row.active_total)).toEqual([2, 2]);
       expect(rows.find((row) => row.section === 'overdue')).toMatchObject({
         total: 0,
         page: 1,
@@ -385,12 +391,17 @@ r3Describe('R8 independent personal task sections', () => {
     expect(ids(value.sections.tasks).sort()).toEqual(
       normal.map((item) => item.id).sort(),
     );
+    const filteredEmpty = await sections(user, { tasksFilter: 'in_progress' });
+    expect(filteredEmpty.activeTotal).toBe(2);
+    expect(filteredEmpty.sections.overdue.pagination.total).toBe(0);
+    expect(filteredEmpty.sections.tasks.pagination.total).toBe(0);
     const emptyUser = await f.user('google');
     const empty = await sections(emptyUser, {
       tasksFilter: 'cancelled',
       overduePage: '999',
       tasksPage: '999',
     });
+    expect(empty.activeTotal).toBe(0);
     expect(empty.sections.overdue).toEqual(empty.sections.tasks);
     expect(empty.sections.tasks.pagination).toEqual({
       total: 0,
@@ -400,6 +411,7 @@ r3Describe('R8 independent personal task sections', () => {
     const activeOnly = await f.user('github');
     const overdue = await seed(s, activeOnly, day.past);
     const emptyLower = await sections(activeOnly, { tasksFilter: 'done' });
+    expect(emptyLower.activeTotal).toBe(1);
     expect(ids(emptyLower.sections.overdue)).toEqual([overdue.id]);
     expect(emptyLower.sections.tasks).toEqual({
       items: [],
@@ -449,7 +461,8 @@ r3Describe('R8 independent personal task sections', () => {
       day = await days();
     const protectedSource = await source('isolated-only'),
       publicSource = await source(),
-      hidden = await source('isolated-only');
+      hidden = await source('isolated-only'),
+      trashed = await source();
     await f.boards.roleSet(
       protectedSource.board.id,
       user.sub,
@@ -465,12 +478,20 @@ r3Describe('R8 independent personal task sections', () => {
     const reassigned = await seed(publicSource, user, null);
     await seed(hidden, user, day.past);
     await seed(publicSource, other, day.past);
+    await seed(trashed, user, day.past);
+    await f.pool.query(
+      `UPDATE boards SET trashed_at=statement_timestamp(),trash_purge_at=statement_timestamp()+interval '7 days',
+        trashed_by=$2,lifecycle_generation=lifecycle_generation+1,commit_revision=commit_revision+1 WHERE id=$1`,
+      [trashed.board.id, trashed.owner.sub],
+    );
     const read = () => sections(user, { tasksFilter: 'all' });
     const assertVisible = (
       value: Sections,
       taskIds: string[],
       leader: boolean,
+      activeTotal: number,
     ) => {
+      expect(value.activeTotal).toBe(activeTotal);
       expect(value.sections.overdue.pagination.total).toBe(1);
       expect(ids(value.sections.overdue)).toEqual([overdue.id]);
       expect(value.sections.tasks.pagination.total).toBe(taskIds.length);
@@ -488,7 +509,7 @@ r3Describe('R8 independent personal task sections', () => {
         );
       }
     };
-    assertVisible(await read(), [done.id, reassigned.id], true);
+    assertVisible(await read(), [done.id, reassigned.id], true, 2);
     const writer = await f.observer.connect();
     try {
       await writer.query('BEGIN');
@@ -500,9 +521,9 @@ r3Describe('R8 independent personal task sections', () => {
         'UPDATE action_items SET assignee_id=$2,version=version+1 WHERE id=$1',
         [reassigned.id, other.sub],
       );
-      assertVisible(await read(), [done.id, reassigned.id], true);
+      assertVisible(await read(), [done.id, reassigned.id], true, 2);
       await writer.query('COMMIT');
-      assertVisible(await read(), [done.id], false);
+      assertVisible(await read(), [done.id], false, 1);
       const detail = await fetch(
         `${base}/api/action-items/my/${reassigned.id}`,
         {
@@ -518,9 +539,10 @@ r3Describe('R8 independent personal task sections', () => {
         'UPDATE board_members SET role=NULL WHERE board_id=$1 AND user_id=$2',
         [protectedSource.board.id, user.sub],
       );
-      assertVisible(await read(), [done.id], false);
+      assertVisible(await read(), [done.id], false, 1);
       await writer.query('COMMIT');
       const revoked = await read();
+      expect(revoked.activeTotal).toBe(0);
       for (const section of Object.values(revoked.sections))
         expect(section).toEqual({
           items: [],
@@ -539,6 +561,7 @@ r3Describe('R8 independent personal task sections', () => {
     );
     const unqualified = await seed(protectedSource, readonly, day.past);
     const allowed = await sections(readonly);
+    expect(allowed.activeTotal).toBe(1);
     expect(ids(allowed.sections.overdue)).toEqual([unqualified.id]);
     expect(
       allowed.sections.overdue.items[0].capabilities.allowedStatuses,
@@ -565,6 +588,7 @@ r3Describe('R8 independent personal task sections', () => {
       tasksPage: '999',
     });
     const id = before.sections.overdue.items[0].id;
+    expect(before.activeTotal).toBe(21);
     expect(before.sections.overdue.pagination).toEqual({
       total: 21,
       page: 2,
@@ -582,6 +606,7 @@ r3Describe('R8 independent personal task sections', () => {
       overduePage: '2',
       tasksPage: '999',
     });
+    expect(completed.activeTotal).toBe(20);
     expect(completed.sections.overdue.pagination).toEqual({
       total: 20,
       page: 1,
@@ -607,6 +632,7 @@ r3Describe('R8 independent personal task sections', () => {
       overduePage: '2',
       tasksPage: '999',
     });
+    expect(moved.activeTotal).toBe(21);
     expect(moved.sections.overdue.pagination).toEqual({
       total: 20,
       page: 1,

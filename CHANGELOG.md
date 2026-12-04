@@ -4,6 +4,51 @@
 
 ## [unreleased]
 
+## [1.2.0]
+
+### Changed
+
+- The Classic interface is more cohesive and compact across retro boards,
+  dialogs, profiles, My Boards and My Action Items. Buttons, fields, badges and
+  panels use consistent shapes, spacing and typography. Column colors highlight
+  headers and card counts, and the toolbar and forms adapt to narrow screens.
+
+- New boards start with the columns from the selected template. Both board
+  setup forms let you add and remove columns directly and create the two to
+  five columns shown in the form. When continuing a series, the form explains
+  who retains access to the next meeting.
+
+- Presentation shows the current card’s column. The timer displays minutes
+  and explains the valid range when a value falls outside it.
+
+- The container build uses explicit inputs and a separate runtime stage, keeping
+  local configuration and test files out of the published image.
+
+### Fixed
+
+- Opening the board's Participants or Management overlay on a narrow screen
+  puts keyboard focus inside it. Escape closes the panel and returns focus
+  to its button.
+
+- Board, task and avatar forms show validation and save errors in the open
+  dialog and preserve the draft.
+
+- Retrying a profile save after a conflict preserves settings changed on
+  another device in fields you left untouched.
+
+- After restoring the last board from Trash, closing the dialog returns
+  keyboard focus to the refresh button once the board list has loaded.
+
+- The AI worker survives losing an idle PostgreSQL connection. Active attempts
+  retain their existing recovery and duplicate-delivery safeguards.
+
+### Developer notes
+
+- Pull requests run focused server and browser regressions. The release
+  workflow checks both changelogs, named critical tests and the built image
+  under both root and prefixed URLs. It only publishes a version after GHCR
+  confirms the tag is available.
+
 ## [1.1.0] — 2026-12-02
 
 ### Added

@@ -12,6 +12,7 @@ import { captureSession, isSessionCurrent } from '../lib/session';
 import { createSeriesResource } from '../lib/retro-series';
 import { isUuid } from '../lib/action-items';
 import { t } from '../lib/i18n';
+import Icon from './Icon.vue';
 const props = defineProps({
   boardId: { type: String, required: true },
   isCurrent: { type: Function, default: () => true },
@@ -124,11 +125,11 @@ onBeforeUnmount(() => {
     ref="actionButton"
     type="button"
     :role="menuOnly ? 'menuitem' : undefined"
-    :class="menuOnly ? undefined : 'button secondary full-width'"
+    :class="menuOnly ? undefined : 'button primary full-width'"
     :disabled="disabled"
     @click="continueSeries"
   >
-    {{ t('app.series.continue') }}
+    <Icon name="plus" :size="16" />{{ t('app.series.continue') }}
   </button>
   <RouterLink
     v-else-if="!menuOnly && nextBoard && !disabled"

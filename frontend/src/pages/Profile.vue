@@ -6,6 +6,7 @@ import {
   session,
   notify,
   report,
+  reportMessage,
   loadSession,
   captureSession,
   isSessionCurrent,
@@ -17,6 +18,7 @@ import LanguageFlag from '../components/LanguageFlag.vue';
 import Avatar from '../components/Avatar.vue';
 import Icon from '../components/Icon.vue';
 import Modal from '../components/Modal.vue';
+import FormError from '../components/FormError.vue';
 import ChoiceDropdown from '../components/ChoiceDropdown.vue';
 import PaletteSwatch from '../components/PaletteSwatch.vue';
 import { preferences } from '../lib/preferences';
@@ -26,6 +28,7 @@ import { requestErrorCode } from '../lib/request-error';
 import AiSummarySettings from '../components/AiSummarySettings.vue';
 import AiProfiles from '../components/AiProfiles.vue';
 import { useModalDiscard } from '../lib/modal-discard';
+import { useFormError } from '../lib/form-error';
 const route = useRoute();
 const activeTab = ref('personalization'),
   personalizationTab = ref(null),
@@ -35,6 +38,11 @@ const languageOptions = [
   { value: 'ru', label: 'Русский' },
   { value: 'en', label: 'English' },
 ];
+const providerName = computed(() => {
+  const key = `app.authProvider.${session.user?.type}`;
+  const name = t(key);
+  return name === key ? '' : name;
+});
 const aiAvailable = computed(
   () =>
     session.user?.type !== 'guest' &&
@@ -82,6 +90,8 @@ const cropping = ref(false),
   offsetX = ref(0),
   offsetY = ref(0),
   cropBaseline = ref(null);
+const cropError = useFormError();
+const { form: cropForm } = cropError;
 let image, sourceUrl, pointer;
 const actorSession = captureSession();
 let disposed = false;
@@ -106,32 +116,44 @@ async function closeCrop() {
     return;
   cleanup();
 }
-const palette = ref(preferences.value?.palette || 'default'),
-  timeZone = ref(
-    preferences.value?.timeZone === null
-      ? '__application__'
-      : preferences.value?.timeZone || 'auto',
-  ),
-  preferenceRevision = ref(preferences.value?.revision || '0'),
-  preferencesBusy = ref(false),
+// Keep draft and revision on the same server snapshot until Save or a conflict read.
+const preferenceBaseline = ref(
+  preferences.value ?? {
+    revision: '0',
+    palette: 'default',
+    timeZone: 'auto',
+  },
+);
+function editablePreferences(value) {
+  return {
+    palette: value.palette,
+    timeZone: value.timeZone,
+  };
+}
+const draft = ref(editablePreferences(preferenceBaseline.value));
+const timeZone = computed({
+  get: () => draft.value.timeZone ?? '__application__',
+  set: (value) => {
+    draft.value.timeZone = value === '__application__' ? null : value;
+  },
+});
+const preferencesBusy = ref(false),
   preferencesConflict = ref(false),
   preferencesFailed = ref(false);
-const storedZone = () =>
-  timeZone.value === '__application__' ? null : timeZone.value;
-const preferenceBaseline = ref({
-  palette: palette.value,
-  timeZone: storedZone(),
-});
-const draftChanged = computed(
-  () =>
-    palette.value !== preferenceBaseline.value.palette ||
-    storedZone() !== preferenceBaseline.value.timeZone,
+const preferencePatch = computed(() =>
+  Object.fromEntries(
+    Object.entries(draft.value).filter(
+      ([field, value]) => value !== preferenceBaseline.value[field],
+    ),
+  ),
 );
 const preferencesChanged = computed(
-  () =>
-    palette.value !== preferences.value?.palette ||
-    storedZone() !== preferences.value?.timeZone,
+  () => Object.keys(preferencePatch.value).length > 0,
 );
+function adoptPreferences(value, edits = {}) {
+  draft.value = { ...editablePreferences(value), ...edits };
+  preferenceBaseline.value = value;
+}
 const paletteOptions = computed(() =>
   PALETTE_PRESETS.map((preset) => ({
     value: preset.value,
@@ -174,16 +196,7 @@ const zoneOptions = computed(() => {
 watch(
   () => preferences.value,
   (value) => {
-    if (value && !draftChanged.value) {
-      palette.value = value.palette;
-      timeZone.value =
-        value.timeZone === null ? '__application__' : value.timeZone;
-      preferenceRevision.value = value.revision;
-      preferenceBaseline.value = {
-        palette: value.palette,
-        timeZone: value.timeZone,
-      };
-    }
+    if (value && !preferencesChanged.value) adoptPreferences(value);
   },
 );
 async function savePersonalPreferences() {
@@ -193,18 +206,12 @@ async function savePersonalPreferences() {
   preferencesFailed.value = false;
   preferencesConflict.value = false;
   try {
-    const patch = {};
-    if (palette.value !== preferences.value.palette)
-      patch.palette = palette.value;
-    if (storedZone() !== preferences.value.timeZone)
-      patch.timeZone = storedZone();
-    const value = await savePreferences(preferenceRevision.value, patch);
+    const value = await savePreferences(
+      preferenceBaseline.value.revision,
+      preferencePatch.value,
+    );
     if (!isCurrent() || !value) return;
-    preferenceRevision.value = value.revision;
-    preferenceBaseline.value = {
-      palette: value.palette,
-      timeZone: value.timeZone,
-    };
+    adoptPreferences(value);
     notify(t('app.preferences.saved'));
   } catch (error) {
     if (!isCurrent()) return;
@@ -212,7 +219,8 @@ async function savePersonalPreferences() {
       preferencesConflict.value = true;
       try {
         const value = await reloadPreferences();
-        if (isCurrent() && value) preferenceRevision.value = value.revision;
+        if (isCurrent() && value)
+          adoptPreferences(value, preferencePatch.value);
       } catch (refreshError) {
         if (isCurrent()) {
           preferencesFailed.value = true;
@@ -233,6 +241,7 @@ function cleanup() {
   image = null;
   cropping.value = false;
   cropBaseline.value = null;
+  cropError.clear();
   pointer = null;
 }
 onBeforeUnmount(() => {
@@ -310,6 +319,7 @@ function pan(event) {
 async function save() {
   if (busy.value || !isCurrent()) return;
   busy.value = true;
+  cropError.clear();
   try {
     const blob = await new Promise((resolve) =>
       canvas.value.toBlob(resolve, 'image/png'),
@@ -325,7 +335,7 @@ async function save() {
     cleanup();
     notify(t('app.avatarSaved'));
   } catch (error) {
-    if (isCurrent()) report(error);
+    if (isCurrent()) await cropError.show(reportMessage(error));
   } finally {
     busy.value = false;
   }
@@ -357,7 +367,7 @@ async function remove() {
         <Avatar :user="session.user" large />
         <div>
           <h2>{{ session.user.name }}</h2>
-          <span class="muted">{{ session.user.type }}</span>
+          <span v-if="providerName" class="muted">{{ providerName }}</span>
         </div>
       </div>
       <div
@@ -455,7 +465,7 @@ async function remove() {
           <div class="profile-preference-field">
             <span>{{ t('app.preferences.palette') }}</span>
             <ChoiceDropdown
-              v-model="palette"
+              v-model="draft.palette"
               :label="t('app.preferences.palette')"
               :options="paletteOptions"
               :disabled="preferencesBusy"
@@ -521,38 +531,47 @@ async function remove() {
       :title="t('app.avatarCrop')"
       :close-disabled="cropCloseDisabled"
       @close="closeCrop"
-      ><div class="crop-preview">
-        <canvas
-          ref="canvas"
-          width="256"
-          height="256"
-          :aria-label="t('app.avatarCrop')"
-          @pointerdown="panStart"
-          @pointermove="pan"
-          @pointerup="pointer = null"
-          @pointercancel="pointer = null"
-        ></canvas>
-      </div>
-      <label
-        >{{ t('app.scale')
-        }}<input
-          v-model.number="scale"
-          type="range"
-          min="1"
-          max="4"
-          step="0.01"
-          @input="draw"
-      /></label>
-      <div class="modal-actions">
-        <button
-          class="button secondary"
-          :disabled="cropCloseDisabled"
-          @click="closeCrop"
-        >
-          {{ t('app.cancel') }}</button
-        ><button class="button primary" :disabled="busy" @click="save">
-          {{ busy ? t('app.saving') : t('app.save') }}
-        </button>
+      ><div ref="cropForm">
+        <div class="crop-preview">
+          <canvas
+            ref="canvas"
+            width="256"
+            height="256"
+            :aria-label="t('app.avatarCrop')"
+            @pointerdown="panStart"
+            @pointermove="pan"
+            @pointerup="pointer = null"
+            @pointercancel="pointer = null"
+          ></canvas>
+        </div>
+        <label class="form-field"
+          >{{ t('app.scale')
+          }}<input
+            v-model.number="scale"
+            type="range"
+            min="1"
+            max="4"
+            step="0.01"
+            @input="draw"
+        /></label>
+        <FormError :error="cropError.state" />
+        <div class="modal-actions">
+          <button
+            type="button"
+            class="button secondary"
+            :disabled="cropCloseDisabled"
+            @click="closeCrop"
+          >
+            {{ t('app.cancel') }}</button
+          ><button
+            type="button"
+            class="button primary"
+            :disabled="busy"
+            @click="save"
+          >
+            {{ busy ? t('app.saving') : t('app.save') }}
+          </button>
+        </div>
       </div></Modal
     >
   </div>

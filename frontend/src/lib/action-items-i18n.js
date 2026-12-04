@@ -11,6 +11,7 @@ export const actionItemMessages = {
       'Новый срок не может быть раньше сегодняшней даты по календарю приложения.',
     title: 'Задачи',
     myTitle: 'Мои задачи',
+    activeTotal: 'Активные задачи: {count}',
     intro:
       'Принятые обязательства этой встречи. Исходные идеи остаются на доске.',
     myIntro: 'Задачи из доступных досок, назначенные вам.',
@@ -25,8 +26,6 @@ export const actionItemMessages = {
     otherSection: 'Задачи',
     retroColumn: 'Ретроспектива',
     filteredItemsEmpty: 'Нет задач по выбранному фильтру',
-    create: 'Создать задачу',
-    fromCard: 'Создать задачу',
     newTitle: 'Новая задача',
     edit: 'Редактировать задачу',
     editTitle: 'Редактирование задачи',
@@ -119,6 +118,7 @@ export const actionItemMessages = {
       'A new due date cannot be before today in the application calendar.',
     title: 'Action items',
     myTitle: 'My action items',
+    activeTotal: 'Active tasks: {count}',
     intro:
       'Commitments from this meeting. The original ideas stay on the board.',
     myIntro: 'Items assigned to you from boards you can access.',
@@ -136,8 +136,6 @@ export const actionItemMessages = {
     otherSection: 'Action items',
     retroColumn: 'Retrospective',
     filteredItemsEmpty: 'No items match this filter',
-    create: 'Create action item',
-    fromCard: 'Make an action item',
     newTitle: 'New action item',
     edit: 'Edit action item',
     editTitle: 'Edit action item',

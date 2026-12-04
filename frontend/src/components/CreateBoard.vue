@@ -2,39 +2,36 @@
 import { ref, computed, onBeforeUnmount, useId } from 'vue';
 import { useRouter } from 'vue-router';
 import Modal from './Modal.vue';
+import FormError from './FormError.vue';
+import { useBoardFormError } from '../lib/board-form-error';
 import BoardCapacity from './BoardCapacity.vue';
 import { rememberCreatedBoard } from '../lib/board-creation';
 import { useModalDiscard } from '../lib/modal-discard';
-import Icon from './Icon.vue';
 import SelectMenu from './SelectMenu.vue';
 import VisibilityOptions from './VisibilityOptions.vue';
 import AnonymityOption from './AnonymityOption.vue';
 import HintTooltip from './HintTooltip.vue';
 import { createBoardApiScope } from '../lib/api';
 import { boardCommandApplied, boardCommandError } from '../lib/board-command';
-import {
-  session,
-  report,
-  captureSession,
-  isSessionCurrent,
-} from '../lib/session';
+import { session, captureSession, isSessionCurrent } from '../lib/session';
 import { t } from '../lib/i18n';
 import {
   INPUT_LIMITS,
   validateText,
   validateBoardPassword,
 } from '../lib/input-validation';
-import {
-  COLUMN_COLORS,
-  DEFAULT_COLUMN_COLORS,
-} from '../../../src/columns/column-colors';
+import { DEFAULT_COLUMN_COLORS } from '../../../src/columns/column-colors';
+import BoardColumnFields from './BoardColumnFields.vue';
 defineProps({ capacity: { type: Object, required: true } });
 const emit = defineEmits(['close', 'refresh-capacity']);
 const router = useRouter();
 const passwordId = useId(),
   passwordHintId = useId();
+const templateDescriptionId = useId();
 const actorId = session.user.id;
 const actorSession = captureSession();
+const errors = useBoardFormError();
+const { form } = errors;
 const mutate = createBoardApiScope(actorId, () =>
   isSessionCurrent(actorSession),
 );
@@ -48,11 +45,13 @@ const template = ref('classic_scrum'),
 const templates = computed(() => t('pages.myboards.templates'));
 const columns = ref([]);
 function selectTemplate() {
-  columns.value = Array.from({ length: 5 }, (_, i) => ({
-    name: templates.value[template.value].columns[i] || '',
-    color: columns.value[i]?.color || DEFAULT_COLUMN_COLORS[i],
-    enabled: Boolean(templates.value[template.value].columns[i]),
-  }));
+  errors.clear();
+  columns.value = templates.value[template.value].columns.map(
+    (name, index) => ({
+      name,
+      color: DEFAULT_COLUMN_COLORS[index],
+    }),
+  );
 }
 selectTemplate();
 const formSnapshot = () =>
@@ -81,36 +80,29 @@ async function close() {
   emit('close');
 }
 async function create() {
-  if (busy.value) return;
-  const selected = columns.value
-    .map((column, i) => (column.enabled ? String(i) : null))
-    .filter((i) => i !== null);
-  if (selected.length < 2) {
-    report({ message: 'BOARD_TOO_LESS_COLUMNS' });
-    return;
-  }
+  if (busy.value || !discard.isCurrent()) return;
+  errors.clear();
   const invalid =
     validateText(name.value, {
-      field: 'board_name',
+      field: 'name',
       max: INPUT_LIMITS.boardName,
       name: true,
       emptyCode: 'BOARD_EMPTY_NAME',
     }) ||
+    (columns.value.length < 2 && { code: 'BOARD_TOO_LESS_COLUMNS' }) ||
     columns.value
       .map((column, index) =>
-        column.enabled
-          ? validateText(column.name, {
-              field: `column_names.${index}`,
-              max: INPUT_LIMITS.columnName,
-              name: true,
-              emptyCode: 'BOARD_NOT_ALL_COLUMN_NAMES',
-            })
-          : null,
+        validateText(column.name, {
+          field: `column_names.${index}`,
+          max: INPUT_LIMITS.columnName,
+          name: true,
+          emptyCode: 'BOARD_NOT_ALL_COLUMN_NAMES',
+        }),
       )
       .find(Boolean) ||
     validateBoardPassword(password.value);
   if (invalid) {
-    report(invalid);
+    errors.showFailure(invalid);
     return;
   }
   busy.value = true;
@@ -120,7 +112,7 @@ async function create() {
       method: 'POST',
       body: {
         board_name: name.value.trim(),
-        columns: selected,
+        columns: columns.value.map((_, index) => String(index)),
         column_names: columns.value.map((column) => column.name.trim()),
         column_colors: columns.value.map((column) => column.color),
         password: password.value || null,
@@ -129,11 +121,12 @@ async function create() {
         anonymous: anonymous.value,
       },
     });
+    if (!discard.isCurrent()) return;
     if (!boardCommandApplied(board)) {
-      if (board.status !== 'cancelled') report(boardCommandError(board));
+      if (board.status !== 'cancelled')
+        errors.showFailure(boardCommandError(board));
       return;
     }
-    if (!isSessionCurrent(actorSession)) return;
     if (board.boardId && !board.result?.resourceGone && !board.resourceGone)
       rememberCreatedBoard(board.boardId, actorSession);
     emit('close');
@@ -143,7 +136,7 @@ async function create() {
         : `/board/${board.boardId}`,
     );
   } catch (error) {
-    report(error);
+    if (discard.isCurrent()) errors.showFailure(error);
   } finally {
     busy.value = false;
   }
@@ -154,7 +147,14 @@ async function create() {
     :title="t('app.newBoard')"
     :close-disabled="closeDisabled"
     @close="close"
-    ><form class="form-stack" @submit.prevent="create">
+    ><form
+      ref="form"
+      class="form-stack"
+      novalidate
+      @input="errors.edited"
+      @change="errors.edited"
+      @submit.prevent="create"
+    >
       <BoardCapacity
         :state="capacity"
         compact
@@ -164,12 +164,19 @@ async function create() {
         >{{ t('ui.placeholders.boardName')
         }}<input
           v-model="name"
+          v-bind="errors.attributes('name')"
           :placeholder="t('app.boardName')"
           :maxlength="INPUT_LIMITS.boardName"
           autofocus
           required
       /></label>
-      <div class="form-field">
+      <FormError :error="errors.state" field="name" />
+      <div
+        class="form-field"
+        role="group"
+        :aria-label="t('app.template')"
+        :aria-describedby="templateDescriptionId"
+      >
         <span>{{ t('app.template') }}</span>
         <SelectMenu
           v-model="template"
@@ -182,41 +189,16 @@ async function create() {
           "
           @update:model-value="selectTemplate"
         />
+        <p :id="templateDescriptionId" class="board-form-context">
+          {{ templates[template].description }}
+        </p>
       </div>
-      <p class="hint">{{ templates[template].description }}</p>
-      <fieldset>
-        <legend>{{ t('app.columns') }}</legend>
-        <div
-          v-for="(column, index) in columns"
-          :key="index"
-          class="column-input"
-        >
-          <input
-            v-model="column.enabled"
-            type="checkbox"
-            :aria-label="`${t('app.columns')} ${index + 1}`"
-          /><input
-            v-model="column.name"
-            :required="column.enabled"
-            :disabled="!column.enabled"
-            :aria-label="`${t('ui.placeholders.columnName')} ${index + 1}`"
-            :placeholder="t('ui.placeholders.columnName')"
-            :maxlength="INPUT_LIMITS.columnName"
-          /><SelectMenu
-            v-model="column.color"
-            class="column-color-select"
-            :label="`${t('app.columnColor')} ${index + 1}`"
-            :disabled="!column.enabled"
-            :options="
-              COLUMN_COLORS.map((color) => ({
-                value: color,
-                label: t(`app.colors.${color}`),
-                color,
-              }))
-            "
-          />
-        </div>
-      </fieldset>
+      <BoardColumnFields
+        v-model="columns"
+        :errors="errors"
+        :name-field="(index) => `column_names.${index}`"
+        :disabled="busy"
+      />
       <VisibilityOptions v-model="blindMode" :disabled="busy" />
       <AnonymityOption v-model="anonymous" :disabled="busy" />
       <div class="form-field">
@@ -232,14 +214,17 @@ async function create() {
         <input
           :id="passwordId"
           v-model="password"
+          v-bind="errors.attributes('password')"
           type="password"
           :placeholder="t('app.optionalPassword')"
           autocomplete="new-password"
         />
+        <FormError :error="errors.state" field="password" />
       </div>
       <p v-if="session.user.type === 'guest'" class="hint">
         {{ t('app.expiration') }}
       </p>
+      <FormError :error="errors.state" />
       <div class="modal-actions">
         <button
           type="button"
@@ -248,10 +233,8 @@ async function create() {
           @click="close"
         >
           {{ t('app.cancel') }}</button
-        ><button class="button primary" :disabled="busy">
-          <Icon name="plus" />{{
-            busy ? t('app.saving') : t('ui.buttons.createBoard')
-          }}
+        ><button type="submit" class="button primary" :disabled="busy">
+          {{ busy ? t('app.saving') : t('ui.buttons.createBoard') }}
         </button>
       </div>
     </form></Modal

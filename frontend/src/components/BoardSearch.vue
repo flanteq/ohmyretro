@@ -107,7 +107,6 @@ onBeforeUnmount(close);
     type="button"
     class="button secondary board-search-trigger"
     :class="{ active: opened }"
-    :aria-label="t('app.boardSearch.title')"
     :title="t('app.boardSearch.title')"
     aria-haspopup="dialog"
     :aria-expanded="opened"
@@ -116,6 +115,7 @@ onBeforeUnmount(close);
     @click="open"
   >
     <Icon name="search" :size="16" />
+    <span>{{ t('app.boardSearch.shortLabel') }}</span>
   </button>
   <Modal
     v-if="opened"
@@ -131,11 +131,7 @@ onBeforeUnmount(close);
       role="search"
       @submit.prevent="groups[0]?.items[0] && choose(groups[0].items[0])"
     >
-      <label :for="`${id}-input`" class="board-search-label">{{
-        t('app.boardSearch.label')
-      }}</label>
       <input
-        :id="`${id}-input`"
         ref="input"
         v-model="query"
         type="search"
@@ -143,6 +139,7 @@ onBeforeUnmount(close);
         autocomplete="off"
         :disabled="!ready || !available"
         :maxlength="200"
+        :aria-label="t('app.boardSearch.label')"
         :placeholder="t('app.boardSearch.placeholder')"
       />
     </form>
@@ -153,15 +150,12 @@ onBeforeUnmount(close);
       aria-atomic="true"
     >
       <template v-if="!ready">{{ t('app.serverConnecting') }}</template>
-      <template v-else-if="!query.trim()">{{
-        t('app.boardSearch.hint')
-      }}</template>
-      <template v-else-if="!resultCount">{{
-        t('app.boardSearch.noMatches')
-      }}</template>
-      <template v-else
-        >{{ t('app.boardSearch.found') }} {{ resultCount }}</template
-      >
+      <template v-else-if="query.trim()">
+        <template v-if="resultCount">
+          {{ t('app.boardSearch.found') }} {{ resultCount }}
+        </template>
+        <template v-else>{{ t('app.boardSearch.noMatches') }}</template>
+      </template>
     </p>
     <div class="board-search-results">
       <section

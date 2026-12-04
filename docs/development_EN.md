@@ -173,8 +173,15 @@ component test hosts and enables their checks. These hosts reuse actual Vue
 components and are separate from the production client. Browser runs use one
 worker and no retries; the release gate rejects failures, skips and flaky tests.
 
-`node scripts/ci/check-test-results.cjs <report.json>` rejects empty runs,
-failures and skipped tests in server and client JSON test reports.
+The [required tests](../scripts/ci/required-tests.cjs) select the server and
+browser files for pull requests and name the critical cases that both the PR
+and full release reports must include. Run
+`node scripts/ci/check-test-results.cjs --server test-results/server.json` for
+Jest and `node scripts/ci/check-test-results.cjs test-results/client.json` for
+Vitest. Use `node scripts/ci/check-browser-results.cjs test-results/browser.json`
+for Playwright. The checkers validate the executed tests and reject empty,
+failed or skipped runs. The browser report also rejects expected failures
+and retried executions.
 `prepare-databases.cjs` is intended only for a fresh isolated test environment:
 it requires `NODE_ENV=test` and `db:5432/postgres`, and refuses to use existing
 test databases. It is not a command for preparing a production installation.

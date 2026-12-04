@@ -41,6 +41,7 @@ async function openAi(page, language = 'ru') {
 }
 
 for (const [width, theme, language] of [
+  [320, 'dark', 'ru'],
   [390, 'dark', 'en'],
   [1440, 'light', 'ru'],
   [390, 'light', 'ru'],
@@ -86,6 +87,13 @@ for (const [width, theme, language] of [
       expect(
         Math.abs(box.width - (await controls.first().boundingBox()).width),
       ).toBeLessThanOrEqual(1);
+      await openMenu(page, control);
+      const menu = page.getByRole('menu');
+      await expect(menu).toBeVisible();
+      await expect(menu.locator(':focus')).toHaveCount(1);
+      await page.keyboard.press('Escape');
+      await expect(menu).toHaveCount(0);
+      await expect(control).toBeFocused();
     }
     const languageTrigger = page.locator('.profile-language .choice-trigger');
     await expect(languageTrigger).toContainText(

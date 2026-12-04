@@ -6,6 +6,7 @@ import { effectiveSort, votesHidden, voteCount } from '../lib/board-visibility';
 import { columnColor } from '../../../src/columns/column-colors';
 import SortMenu from './SortMenu.vue';
 import Icon from './Icon.vue';
+import BoardPanelHeading from './BoardPanelHeading.vue';
 const props = defineProps({
   board: Object,
   initialSort: { type: String, default: 'time' },
@@ -61,9 +62,11 @@ const current = computed(() =>
     class="presentation-picker panel"
     :aria-label="t('app.presentation.cards')"
   >
-    <div class="presentation-panel-heading">
-      <h2><Icon name="presentation" />{{ t('app.presentation.cards') }}</h2>
-    </div>
+    <BoardPanelHeading
+      :title="t('app.presentation.cards')"
+      icon="presentation"
+      @close="$emit('close')"
+    />
     <button
       v-if="board.canPresent.value"
       type="button"

@@ -415,7 +415,41 @@ async function openMyBoardsActions(page) {
   await expect(menu(page)).toBeVisible();
 }
 
-for (const width of [320, 390, 430])
+for (const theme of ['light', 'dark']) {
+  test(`participant count uses the idle button surface while open, ${theme}`, async ({
+    page,
+  }) => {
+    await fixture(page, { people: 12 });
+    await page.setViewportSize({ width: 471, height: 844 });
+    await openBoard(page);
+    await page.evaluate((theme) => {
+      document.documentElement.dataset.theme = theme;
+    }, theme);
+    const people = page.locator('.board-toolbar .participants-toggle');
+    const badge = people.locator('.count');
+    await expect(badge).toBeVisible();
+    const background = (el) => getComputedStyle(el).backgroundColor;
+    const idleButton = await people.evaluate(async (el) => {
+      await Promise.all(
+        el.getAnimations().map((animation) => animation.finished),
+      );
+      return getComputedStyle(el).backgroundColor;
+    });
+    const idleBadge = await badge.evaluate(background);
+    await people.hover();
+    await expect(people).toHaveCSS('background-color', idleBadge);
+    await expect(badge).toHaveCSS('background-color', idleBadge);
+    await people.click();
+    await expect(people).toHaveAttribute('aria-expanded', 'true');
+    await expect(badge).toHaveCSS('background-color', idleButton);
+    await page.mouse.move(0, 0);
+    await expect(badge).toHaveCSS('background-color', idleButton);
+    await page.locator('#board-participants .board-panel-close').click();
+    await expect(badge).toHaveCSS('background-color', idleBadge);
+  });
+}
+
+for (const width of [320, 390, 430, 470])
   for (const phase of ['closed', 'voting', 'voting-timer'])
     test(`mobile toolbar one row ${width} ${phase} long title series and management`, async ({
       page,
@@ -483,11 +517,31 @@ for (const width of [320, 390, 430])
           'Осталось голосов: 5',
         );
       else await expect(toolbar.locator('.timer-pill')).toBeVisible();
-      await expect(toolbar.locator('.participants-toggle .count')).toHaveText(
-        '50',
-      );
-      if (phase === 'closed') await expect(exportButton(page)).toBeVisible();
-      else await expect(exportButton(page)).toBeHidden();
+      const people = toolbar.locator('.participants-toggle');
+      await expect(people).toHaveAccessibleName('Участники: 50');
+      await expect(people.locator('.count')).toBeVisible({
+        visible: width > 470,
+      });
+      if (phase === 'closed') {
+        const exportTrigger = exportButton(page);
+        const settings = toolbar.locator('.controls-toggle');
+        await expect(exportTrigger).toBeVisible();
+        await expect(exportTrigger).toHaveCSS('border-top-style', 'solid');
+        await expect(exportTrigger).toHaveCSS(
+          'border-top-color',
+          await settings.evaluate(
+            (button) => getComputedStyle(button).borderTopColor,
+          ),
+        );
+        await expect(actions(page)).toHaveCSS('border-top-style', 'none');
+        await actions(page).focus();
+        await page.keyboard.press('Tab');
+        await expect(exportTrigger).toBeFocused();
+        await page.keyboard.press('Tab');
+        await expect(settings).toBeFocused();
+      } else {
+        await expect(exportButton(page)).toBeHidden();
+      }
       await actions(page).click();
       await expect(
         menu(page).getByRole('menuitem', { name: /^Задачи/ }),
@@ -503,13 +557,19 @@ for (const width of [320, 390, 430])
       expect(bounds.x + bounds.width).toBeLessThanOrEqual(width);
       await page.keyboard.press('Escape');
       await expect(actions(page)).toBeFocused();
-      await toolbar.locator('.sort-trigger').click();
-      await page
-        .getByRole('menuitemradio', { name: 'По голосам', exact: true })
-        .click();
-      await expect(toolbar.locator('.sort-trigger')).toHaveAttribute(
-        'aria-label',
-        /По голосам/,
+      const sort = toolbar.locator('.sort-trigger');
+      await expect(sort.locator('.sort-trigger-criterion')).toBeVisible();
+      await expect(sort).toHaveCSS('padding-inline', '5px');
+      await sort.click();
+      const byVotes = toolbar.getByRole('menuitemradio', {
+        name: 'По голосам',
+        exact: true,
+      });
+      await expect(byVotes.locator('svg').first()).toHaveCSS('width', '16px');
+      await byVotes.click();
+      await expect(sort).toHaveAccessibleName('Сортировка: По голосам');
+      await expect(sort.locator('.sort-trigger-criterion')).toHaveClass(
+        /thumbs-up/,
       );
       await page.screenshot({
         path: test.info().outputPath(`toolbar-${width}-${phase}.png`),
@@ -666,6 +726,113 @@ test('guest sound control keeps keyboard focus across the 360px breakpoint', asy
   expect(mock.errors).toEqual([]);
 });
 
+test('compact link label keeps the full desktop toolbar on one row', async ({
+  page,
+}) => {
+  await fixture(page, { people: 50 });
+  await page.setViewportSize({ width: 1160, height: 915 });
+  await openBoard(page);
+  const toolbar = page.locator('.board-page > .board-toolbar');
+  const sort = toolbar.locator('.sort-trigger');
+  await expect(sort).toHaveCSS('padding-inline', '12px');
+  await expect(sort.locator('.sort-trigger-label')).toHaveCSS(
+    'color',
+    await toolbar
+      .locator('.board-search-trigger')
+      .evaluate((button) => getComputedStyle(button).color),
+  );
+  await sort.click();
+  await toolbar
+    .getByRole('menuitemradio', { name: 'По комментариям', exact: true })
+    .click();
+  const copyLink = toolbar.getByRole('button', { name: 'Ссылка', exact: true });
+  await expect(copyLink).toHaveAccessibleDescription('Скопировать ссылку');
+  for (const selector of [
+    '.action-items-trigger',
+    '.series-history-trigger',
+    '.export-trigger',
+    '.controls-toggle',
+  ]) {
+    await expect(toolbar.locator(selector)).toBeVisible();
+  }
+  for (const width of [1160, 1192]) {
+    await page.setViewportSize({ width, height: 915 });
+    await expect(
+      toolbar.getByRole('button', { name: 'Поиск', exact: true }),
+    ).toBeVisible();
+    await expect
+      .poll(() =>
+        toolbar.evaluate((node) => {
+          const heights = [...node.children]
+            .map((child) => child.getBoundingClientRect())
+            .filter((box) => box.width && box.height);
+          return (
+            Math.max(...heights.map((box) => box.bottom)) -
+            Math.min(...heights.map((box) => box.top))
+          );
+        }),
+      )
+      .toBeLessThanOrEqual(33);
+  }
+});
+
+for (const [language, shortLabel, title, inputLabel, placeholder] of [
+  [
+    'ru',
+    'Поиск',
+    'Найти карточку',
+    'Текст карточки',
+    'Текст карточки или идеи',
+  ],
+  ['en', 'Search', 'Find a card', 'Card text', 'Card or idea text'],
+]) {
+  test(`board search label follows the toolbar breakpoint and keeps dialog focus (${language})`, async ({
+    page,
+    baseURL,
+  }) => {
+    await page
+      .context()
+      .addCookies([{ name: 'lang', value: language, url: baseURL }]);
+    await fixture(page);
+    await page.setViewportSize({ width: 761, height: 915 });
+    await openBoard(page);
+    const toolbar = page.locator('.board-toolbar');
+    const button = toolbar.getByRole('button', {
+      name: shortLabel,
+      exact: true,
+    });
+    await expect(button).toHaveAccessibleDescription(title);
+    await expect(button.locator('span')).toBeVisible();
+    await button.focus();
+    await button.press('Enter');
+    const dialog = page.getByRole('dialog', { name: title, exact: true });
+    const input = dialog.getByRole('searchbox', {
+      name: inputLabel,
+      exact: true,
+    });
+    await expect(input).toBeFocused();
+    await expect(input).toHaveAttribute('placeholder', placeholder);
+    await expect(dialog.locator('label')).toHaveCount(0);
+    const status = dialog.locator('.board-search-status');
+    await expect(status).toBeEmpty();
+    await expect(status).toHaveCSS('margin-top', '0px');
+    await input.fill('release');
+    await page.setViewportSize({ width: 760, height: 915 });
+    await expect(input).toBeFocused();
+    await expect(input).toHaveValue('release');
+    await input.press('Escape');
+    const mobileButton = toolbar.getByRole('button', {
+      name: title,
+      exact: true,
+    });
+    await expect(mobileButton).toBeFocused();
+    await expect(mobileButton.locator('span')).toBeHidden();
+    await expect(mobileButton).toHaveCSS('width', '32px');
+    await page.setViewportSize({ width: 761, height: 915 });
+    await expect(button).toBeFocused();
+  });
+}
+
 test('desktop retains visible actions and mobile participant has no management', async ({
   page,
 }) => {
@@ -817,6 +984,20 @@ test('one mobile export controller survives menu close PDF MD authors and cancel
   ).toBeVisible();
   expect(mock.downloads).toHaveLength(2);
   expect(mock.errors).toEqual([]);
+});
+
+test('MyBoards tile export uses the borderless compact control', async ({
+  page,
+}) => {
+  await fixture(page);
+  await page.goto('/myboards');
+  const tileExport = page.locator('.board-tile .export-control button');
+  await expect(tileExport).toBeVisible();
+  await expect(tileExport).toHaveCSS('border-top-style', 'none');
+  await tileExport.click();
+  await expect(exportMenu(page)).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(tileExport).toBeFocused();
 });
 
 test('MyBoards reads continuation only for open menu and hides occupied continuation', async ({

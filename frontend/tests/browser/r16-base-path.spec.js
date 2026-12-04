@@ -421,9 +421,9 @@ for (const prefix of ['', '/retro', '/tools/retro']) {
       'data-connection',
       'connected',
     );
-    await page
-      .getByRole('button', { name: 'Скопировать ссылку', exact: true })
-      .click();
+    const copyLink = page.getByRole('button', { name: 'Ссылка', exact: true });
+    await expect(copyLink).toHaveAccessibleDescription('Скопировать ссылку');
+    await copyLink.click();
     expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(
       page.url(),
     );

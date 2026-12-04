@@ -27,6 +27,20 @@ Use this as a **small evidence-based checklist**, not as a mechanical demand to 
 - Mobile widths (~390px, optionally 320px) do not clip cards, menus, text, controls or column affordances.
 - Long names and Russian translations do not break layout.
 
+## Classic verification
+
+- Check the 10/7/6 px panel, card, and control hierarchy across the board, lists, forms, profile, and dialogs. Inspect how closely nested corners meet and where shadows end at a scrolling edge.
+- Compare the same cards, columns, and open states before and after shared token changes. Check leading and trailing column shadows, expanded stacks and comments, and the same author-and-action surface on nested and standalone cards.
+- Sample existing palettes in light and dark modes. Verify the contrast of column headings, card counts, phases, roles, and active states against their rendered surfaces. Color reinforces the visible labels for columns and controls.
+- Check narrow screens at 320, 390, and 430 px and desktop at 1440 px, including RU/EN text, focus return in overlay panels, and usable touch targets. Record clipped or shortened labels with the exact width and state.
+
+## Follow-up audit and classification
+
+- Verify previously agreed changes against their acceptance criteria. Explore additional user journeys in a separate pass and record their findings separately.
+- Compare Nielsen scores using the same journeys, application states, viewports, and criteria. Give any expanded assessment its own scope and score. Record which baseline was tested, which cases were comparable, and which comparisons remain unverified.
+- Classify findings as reproduced functional defects, measured accessibility or readability failures, confirmed regressions, pre-existing behavior, expert hypotheses or preferences, or deliberate product trade-offs. Reproduce a claimed regression on the candidate and check the same steps on the agreed baseline before assigning that label.
+- Use detector flags and expert proposals as leads for verification. Implementation scope follows evidence and Product Owner decisions. Preserve approved interactions, density, and the Classic design system. The audit checks the quality of the changes against the agreed criteria.
+
 ## Common model-generated design smells — inspect, don't blindly ban
 
 - Repeated glowing gradients, gratuitous glass panels and accent-purple everywhere.

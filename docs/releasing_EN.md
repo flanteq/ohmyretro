@@ -7,8 +7,8 @@ The [release-image.yml](../.github/workflows/release-image.yml) workflow publish
 for example `v1.0.0`. A normal push to the main branch triggers neither an image
 build nor publication. The first supported platform is `linux/amd64`.
 
-Create the release tag after committing the version, changelog and verified
-sources. Preparing the workflow alone does not publish an image.
+Create the release tag after committing the version and both changelogs and
+verifying that exact commit with the manual workflow.
 
 ## What is checked
 
@@ -19,17 +19,27 @@ retained as artifacts for 14 days. The browser gate's coverage is described in
 the [development guide](development_EN.md). Load testing and external OAuth/LDAP
 providers are tested separately.
 
-The tag must exactly match `package.json` and the version entry in `CHANGELOG.md`.
+Pull requests run the type, lint and client checks, a focused set of server
+PostgreSQL and browser regressions, and the application build. The report checks
+require named critical tests and validate individual results. The manual and
+tagged workflows build container images. Tag pushes control publication.
+
+The tag must exactly match `package.json` and a release heading in both
+`CHANGELOG.md` and `CHANGELOG_RU.md`.
 Stable `vMAJOR.MINOR.PATCH` versions are supported, without prerelease suffixes.
 The image is built locally on the runner, started with a separate temporary
 database through its normal entrypoint and checked again after a restart. Checks
-cover server readiness, pages and assets, and PDF creation with real fonts and
-the compiled worker. Only after success does the workflow log in to GHCR and
-push that same image without rebuilding it.
+cover server readiness, assets, PDF with bundled fonts, a browser with WebSocket
+through a TLS proxy, the AI worker with a synthetic provider, and avatar
+persistence. The smoke runs at both the root URL and `/retro`. After success,
+the tag workflow logs in to GHCR and pushes that same image without rebuilding it.
 
-Only the specific version tag is published; there is no automatic `latest`.
-Do not reuse published version tags. Assign a new version to fix a release.
-OCI labels contain the repository, commit and version.
+The workflow publishes only the specific version tag. It pushes only after
+GHCR confirms the version is available. If the tag exists or GHCR cannot
+confirm availability, the workflow stops. Assign a new version to fix an
+already published release. Restrict write access to the package so release
+publishers follow the same policy. OCI labels contain the repository, commit
+and version.
 
 ## One-time GitHub setup
 
@@ -48,16 +58,20 @@ and the [GitHub Actions guide to publishing images](https://docs.github.com/en/a
 
 ## Once the release is approved
 
-Update the version and changelog, run checks and commit the changes. Verify the
-presence of [LICENSE](../LICENSE), third-party notices and the SPDX identifier
-`AGPL-3.0-only` in package and image metadata. Then push the agreed tag (the
-example below uses version `1.0.0`):
+Update the version and both changelogs, run checks and commit the changes. Open
+**Release container** in Actions, select **Run workflow** and enter the full
+commit SHA as `candidate_sha` and the planned version tag as `release_tag`.
+Wait for the full check and image smoke jobs to pass. The manual run uploads
+reports and skips publication. Verify the presence of [LICENSE](../LICENSE),
+third-party notices and the SPDX identifier `AGPL-3.0-only` in package and
+image metadata. Set `CANDIDATE_SHA` to the checked commit and push the agreed
+tag. This example uses version `1.0.0`.
 
 ```sh
-git tag v1.0.0
+git tag v1.0.0 "${CANDIDATE_SHA:?Set the checked commit SHA}"
 git push origin v1.0.0
 ```
 
 Creating a GitHub Release alone does not trigger the workflow: a tag push is
-required. Monitor both jobs in Actions. If a check fails, the image is not
-published. This workflow does not deploy to a server.
+required. Monitor the release checks and publish jobs in Actions. If a check
+fails, the image is not published. This workflow does not deploy to a server.

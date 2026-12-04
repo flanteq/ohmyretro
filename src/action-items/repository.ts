@@ -246,6 +246,7 @@ export class ActionItemsRepository {
       paging AS (
         SELECT *,LEAST(CASE WHEN section='overdue' THEN $2::int ELSE $3::int END,pages) AS page FROM totals)
       SELECT p.*,(SELECT utc_today::text FROM utc) AS today_utc,(SELECT today::text FROM utc) AS today,
+        (SELECT count(*)::int FROM accessible WHERE status IN ('open','in_progress')) AS active_total,
         COALESCE((SELECT json_agg(to_jsonb(r) || jsonb_build_object(
           'created_at',to_char(r.created_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"'),
           'updated_at',to_char(r.updated_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"'),

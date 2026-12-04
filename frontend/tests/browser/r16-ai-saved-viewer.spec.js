@@ -97,14 +97,15 @@ async function fixture(page, options = {}) {
   await expect(page.locator('.ai-summary-dialog')).toBeVisible();
   return mock;
 }
+const touchTest = test.extend({ hasTouch: true });
 for (const [language, width, theme] of [
   ['ru', 1440, 'light'],
   ['en', 390, 'dark'],
   ['ru', 390, 'light'],
-])
-  test(`saved viewer bounds long Markdown and keeps controls visible at ${width}/${theme}`, async ({
-    page,
-  }) => {
+]) {
+  const viewerTest = width === 390 ? touchTest : test;
+  const scenario = `saved viewer bounds long Markdown and keeps controls visible at ${width}/${theme}`;
+  viewerTest(scenario, async ({ page }) => {
     await page.setViewportSize({ width, height: 960 });
     const mock = await fixture(page, { language, theme });
     const ru = language === 'ru',
@@ -211,6 +212,7 @@ for (const [language, width, theme] of [
     expect(mock.mutations).toEqual([]);
     expect(mock.errors).toEqual([]);
   });
+}
 
 test('saved viewer keeps short legacy text literal without a scroll hint or owner controls for readers', async ({
   page,

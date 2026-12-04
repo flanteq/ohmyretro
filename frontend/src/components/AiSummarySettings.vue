@@ -605,6 +605,7 @@ onBeforeUnmount(() => {
   <section class="ai-profile" :aria-label="m('settings')">
     <form
       class="ai-settings-form"
+      :class="{ 'ai-profile-editor-form': named }"
       @submit.prevent="save()"
       :aria-busy="busy || loading"
     >
@@ -859,7 +860,10 @@ onBeforeUnmount(() => {
         </p>
         <div
           class="ai-actions"
-          :class="{ 'profile-create-actions': named?.creating }"
+          :class="{
+            'modal-actions': named,
+            'profile-create-actions': named?.creating,
+          }"
         >
           <button
             class="button primary ai-save-connection"
@@ -960,15 +964,19 @@ onBeforeUnmount(() => {
   </section>
 </template>
 <style scoped>
+.ai-profile-editor-form {
+  gap: var(--modal-section-gap);
+}
+.ai-settings-form .modal-actions {
+  justify-content: flex-end;
+  margin-top: 0;
+}
 .ai-profile-name {
   font-size: inherit;
   font-weight: inherit;
 }
-.profile-create-actions {
-  gap: 8px;
-}
 .profile-create-actions .button {
-  padding-inline: 12px;
+  padding-inline: var(--space-3);
 }
 .ai-delete-settings {
   justify-self: start;

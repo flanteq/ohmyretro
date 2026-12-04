@@ -4,7 +4,10 @@ test.use({ timezoneId: 'Pacific/Kiritimati' });
 const actor = '11111111-1111-4111-8111-111111111111';
 const appZone = 'America/Los_Angeles';
 
-async function fixture(page, { palette = 'default', theme = 'light' } = {}) {
+async function fixture(
+  page,
+  { palette = 'default', theme = 'light', timeZone = 'auto' } = {},
+) {
   await page.addInitScript(
     ({ theme }) => {
       document.cookie = 'lang=en;path=/';
@@ -31,7 +34,7 @@ async function fixture(page, { palette = 'default', theme = 'light' } = {}) {
     patches = [],
     reads = [],
     boardReads = [];
-  let value = { revision: '0', palette, timeZone: 'auto' },
+  let value = { revision: '0', palette, timeZone },
     conflict = false,
     nextBoardHold,
     releaseBoard;
@@ -68,8 +71,12 @@ async function fixture(page, { palette = 'default', theme = 'light' } = {}) {
         const submitted = request.postDataJSON();
         patches.push(submitted);
         if (conflict) {
+          value = {
+            ...value,
+            ...conflict,
+            revision: String(BigInt(value.revision) + 1n),
+          };
           conflict = false;
-          value = { ...value, revision: '1', palette: 'porcelain' };
           await route.fulfill({
             status: 409,
             json: {
@@ -140,8 +147,8 @@ async function fixture(page, { palette = 'default', theme = 'light' } = {}) {
       });
     },
     releaseBoard: () => releaseBoard?.(),
-    conflict: () => {
-      conflict = true;
+    conflict: (changes = { palette: 'porcelain' }) => {
+      conflict = changes;
     },
   };
 }
@@ -178,6 +185,78 @@ test('profile preserves draft on CAS conflict and requires an explicit retry', a
   ]);
   expect(mock.errors).toEqual([]);
 });
+
+for (const scenario of [
+  {
+    name: 'local zone retains null while palette refreshes',
+    edits: { timeZone: null },
+    remote: { palette: 'sage' },
+  },
+  {
+    name: 'local palette accepts server null zone',
+    edits: { palette: 'rosewood' },
+    remote: { timeZone: null },
+  },
+  {
+    name: 'local palette and auto zone survive a conflicting remote palette',
+    initialZone: null,
+    edits: { palette: 'rosewood', timeZone: 'auto' },
+    remote: { palette: 'sage' },
+  },
+]) {
+  test(`preference conflict: ${scenario.name}`, async ({ page }) => {
+    const mock = await fixture(page, { timeZone: scenario.initialZone });
+    await page.goto('/profile');
+    const zone = page.getByRole('button', { name: /^Time zone:/ });
+    const palette = page.getByRole('button', { name: /^Palette:/ });
+    const save = page.getByRole('button', { name: 'Save', exact: true });
+    const zoneLabel = (value) =>
+      value === null ? `Application time zone · ${appZone}` : 'Auto';
+    async function choose(trigger, label) {
+      await trigger.click();
+      await page
+        .getByRole('menuitemradio', { name: label, exact: true })
+        .click();
+    }
+    if ('timeZone' in scenario.edits)
+      await choose(zone, zoneLabel(scenario.edits.timeZone));
+    if (scenario.edits.palette) await choose(palette, 'Rosewood');
+    mock.conflict(scenario.remote);
+    await save.click();
+    await expect(
+      page.getByText(/Settings changed on another device/),
+    ).toBeVisible();
+    const merged = {
+      palette: 'default',
+      timeZone: 'auto',
+      ...scenario.remote,
+      ...scenario.edits,
+    };
+    await expect(zone).toHaveAccessibleName(
+      'Time zone: ' + zoneLabel(merged.timeZone),
+    );
+    await expect(palette).toHaveAccessibleName(
+      'Palette: ' + { sage: 'Sage', rosewood: 'Rosewood' }[merged.palette],
+    );
+    expect(mock.patches).toEqual([
+      { expectedRevision: '0', patch: scenario.edits },
+    ]);
+    await save.click();
+    await expect(save).toBeDisabled();
+    expect(mock.patches).toEqual([
+      { expectedRevision: '0', patch: scenario.edits },
+      { expectedRevision: '1', patch: scenario.edits },
+    ]);
+    await page.reload();
+    await expect(zone).toHaveAccessibleName(
+      'Time zone: ' + zoneLabel(merged.timeZone),
+    );
+    await expect(page.locator('html')).toHaveAttribute(
+      'data-palette',
+      merged.palette,
+    );
+  });
+}
 
 test('AUTO discovers device changes locally and drops an old MyBoards calendar response', async ({
   page,

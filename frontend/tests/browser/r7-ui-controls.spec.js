@@ -843,7 +843,7 @@ test('C7 MyBoards opens an HTTP metadata/status dialog without Create, joining o
   const dialog = taskList(page);
   await expect(dialog).toBeVisible();
   await expect(
-    dialog.getByRole('button', { name: 'Создать задачу', exact: true }),
+    dialog.getByRole('button', { name: 'Новая задача', exact: true }),
   ).toHaveCount(0);
   await dialog.locator('.action-item-row').click();
   const preview = dialog.locator('.action-item-source-text');

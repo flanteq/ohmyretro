@@ -27,15 +27,21 @@ async function setup(page, theme = 'light') {
 }
 
 async function toolbarFits(page) {
-  const count = page.locator('.participants-toggle .count');
-  await expect(count).toBeVisible();
-  await expect(count).toHaveText(/^\d+$/);
-  const countBox = await count.boundingBox();
-  const buttonBox = await page.locator('.participants-toggle').boundingBox();
-  expect(countBox.x).toBeGreaterThanOrEqual(buttonBox.x);
-  expect(countBox.x + countBox.width).toBeLessThanOrEqual(
-    buttonBox.x + buttonBox.width,
-  );
+  const people = page.locator('.participants-toggle');
+  const count = people.locator('.count');
+  await expect(people).toHaveAccessibleName(/^Участники: \d+$/);
+  if (page.viewportSize().width <= 470) {
+    await expect(count).toBeHidden();
+  } else {
+    await expect(count).toBeVisible();
+    await expect(count).toHaveText(/^\d+$/);
+    const countBox = await count.boundingBox();
+    const buttonBox = await people.boundingBox();
+    expect(countBox.x).toBeGreaterThanOrEqual(buttonBox.x);
+    expect(countBox.x + countBox.width).toBeLessThanOrEqual(
+      buttonBox.x + buttonBox.width,
+    );
+  }
   const metrics = await page
     .locator('.board-page > .board-toolbar')
     .evaluate((node) => {

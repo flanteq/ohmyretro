@@ -1,7 +1,7 @@
 export const preferencesMessages = {
   ru: {
     title: 'Личные настройки',
-    hint: 'Палитра и выбор часового пояса доступны на других устройствах. Светлая и тёмная темы переключаются в шапке.',
+    hint: 'Палитра и часовой пояс доступны на других устройствах. Светлая и тёмная темы переключаются в шапке.',
     palette: 'Палитра',
     paletteDefault: 'Тёплый лён',
     palettePorcelain: 'Синий фарфор',
@@ -23,7 +23,7 @@ export const preferencesMessages = {
   },
   en: {
     title: 'Personal settings',
-    hint: 'Your palette and time zone choice are available on other devices. Switch light and dark themes in the header.',
+    hint: 'Your palette and time zone are available on other devices. Switch light and dark themes in the header.',
     palette: 'Palette',
     paletteDefault: 'Warm linen',
     palettePorcelain: 'Blue porcelain',

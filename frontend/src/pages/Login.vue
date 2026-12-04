@@ -107,7 +107,7 @@ function oauth(provider) {
         <button :class="{ active: mode === 'guest' }" @click="mode = 'guest'">
           {{ t('ui.tabs.loginGuest') }}</button
         ><button :class="{ active: mode === 'ldap' }" @click="mode = 'ldap'">
-          LDAP
+          {{ t('app.authProvider.ldap') }}
         </button>
       </div>
       <form class="form-stack" @submit.prevent="login">
@@ -151,12 +151,12 @@ function oauth(provider) {
             v-if="session.config.providers.google"
             class="button secondary"
             :href="oauth('google')"
-            >Google</a
+            >{{ t('app.authProvider.google') }}</a
           ><a
             v-if="session.config.providers.github"
             class="button secondary"
             :href="oauth('github')"
-            >GitHub</a
+            >{{ t('app.authProvider.github') }}</a
           >
         </div></template
       >
@@ -176,7 +176,7 @@ function oauth(provider) {
   flex-wrap: wrap;
   justify-content: space-between;
   align-items: baseline;
-  gap: 4px 12px;
+  gap: var(--space-1) var(--space-3);
 }
 .login-project a {
   text-decoration: underline;

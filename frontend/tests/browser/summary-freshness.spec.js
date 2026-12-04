@@ -11,7 +11,7 @@ const editor = (page) =>
     exact: true,
   });
 const edit = (page) =>
-  page.getByRole('button', { name: /^Edit summary$|^Редактировать$/ });
+  page.getByRole('button', { name: /^Edit summary$|^Редактировать ИИ-сводку$/ });
 const save = (page) => page.getByRole('button', { name: /^Save$|^Сохранить$/ });
 const confirm = (page) => page.locator('.ai-confirm-freshness');
 test('unchanged stale editor Save confirms freshness without creating an edited marker', async ({

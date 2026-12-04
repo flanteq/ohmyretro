@@ -122,6 +122,13 @@ for (const sample of [
         .click();
       const refresh = dialog.locator('.action-items-refresh');
       await expect(refresh).toBeEnabled();
+      const details = dialog.locator('.action-item-detail');
+      await expect(details).toHaveCSS('padding-top', '4px');
+      await expect(details).toHaveCSS('padding-bottom', '12px');
+      await expect(details.locator('.action-item-source')).toHaveCSS(
+        'padding-top',
+        '6px',
+      );
       await expect(
         dialog.locator('.inherited-action-items button'),
       ).toHaveCount(0);

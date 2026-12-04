@@ -188,7 +188,7 @@
     "BOARD_INVALID_TYPE": "Некорректный тип доски",
     "BOARD_JOIN_FORBIDDEN": "Вы не можете присоединиться к этой доске",
     "BOARD_MANAGE_FORBIDDEN": "Это действие доступно только владельцу и модераторам",
-    "BOARD_NOT_ALL_COLUMN_NAMES": "Укажите названия для всех выбранных колонок",
+    "BOARD_NOT_ALL_COLUMN_NAMES": "Укажите названия для всех колонок",
     "BOARD_INVALID_COLUMN_COLOR": "Выберите цвет колонки из списка",
     "BOARD_NOT_FOUND": "Доска не найдена",
     "BOARD_TOO_LESS_COLUMNS": "Добавьте минимум две колонки",

@@ -6,6 +6,26 @@ const summary = (dialog) =>
   dialog.locator('.board-capacity-form .capacity-top p');
 const refresh = (dialog) =>
   dialog.locator('.board-capacity-form .capacity-top button');
+async function expectCompactCapacity(dialog, { ru, touch }) {
+  const button = refresh(dialog);
+  await expect(button).toHaveAccessibleName(ru ? 'Обновить' : 'Refresh');
+  await expect(button.locator('.lucide-refresh-cw')).toBeVisible();
+  const label = button.locator('.capacity-refresh-label');
+  if (touch) {
+    await expect(label).toBeHidden();
+    const text = await summary(dialog).boundingBox();
+    const box = await button.boundingBox();
+    expect(box.x).toBeGreaterThanOrEqual(text.x + text.width);
+    expect(
+      Math.abs(text.y + text.height / 2 - (box.y + box.height / 2)),
+    ).toBeLessThan(1);
+    expect(box.width).toBeGreaterThanOrEqual(44);
+    expect(box.height).toBeGreaterThanOrEqual(44);
+  } else {
+    await expect(label).toBeVisible();
+  }
+  await expect(dialog.locator('.board-capacity-form > p.hint')).toHaveCount(0);
+}
 async function formsFixture(page, options) {
   const mock = await aiFixture(page, {
     ...options,
@@ -180,8 +200,8 @@ for (const sample of [
       touch = sample.width < 600;
     const count = (free, max = 8) =>
       ru
-        ? `Свободно мест для досок: ${free} из ${max}`
-        : `Available board slots: ${free} of ${max}`;
+        ? `Свободно слотов: ${free} из ${max}`
+        : `Free slots: ${free} of ${max}`;
     test.use({
       viewport: { width: sample.width, height: 1000 },
       hasTouch: touch,
@@ -205,13 +225,15 @@ for (const sample of [
       const dialog = page
         .locator('dialog')
         .filter({ has: page.locator('input[autocomplete="new-password"]') });
+      const create = dialog.getByRole('button', {
+        name: ru ? 'Создать' : 'Create',
+        exact: true,
+      });
+      await expect(create).toBeVisible();
+      await expect(create.locator('svg')).toHaveCount(0);
       await expect(summary(dialog)).toHaveText(count(6));
       await expect(refresh(dialog)).toHaveClass(/button secondary/);
-      await expect(refresh(dialog).locator('.lucide-refresh-cw')).toBeVisible();
-      const advisory = await dialog
-        .locator('.board-capacity-form > p.hint')
-        .first()
-        .textContent();
+      await expectCompactCapacity(dialog, { ru, touch });
       await expect(dialog.locator('.capacity-details')).toHaveCount(0);
       await expect(dialog).toContainText(
         ru
@@ -226,7 +248,9 @@ for (const sample of [
       await refresh(dialog).click();
       await expect.poll(fixture.held).toBe(true);
       await expect(refresh(dialog)).toBeDisabled();
-      await expect(refresh(dialog)).toHaveText(ru ? 'Обновить' : 'Refresh');
+      await expect(refresh(dialog)).toHaveAccessibleName(
+        ru ? 'Обновить' : 'Refresh',
+      );
       expect((await refresh(dialog).boundingBox()).width).toBe(refreshWidth);
       await expect(summary(dialog)).toHaveText(count(6));
       fixture.release();
@@ -234,9 +258,7 @@ for (const sample of [
       fixture.setFree(0);
       await refresh(dialog).click();
       await expect(summary(dialog)).toHaveText(count(0));
-      await expect(
-        dialog.locator('.board-capacity-form > p.hint').first(),
-      ).toHaveText(advisory);
+      await expectCompactCapacity(dialog, { ru, touch });
       fixture.setFailed(true);
       await refresh(dialog).click();
       await expect(refresh(dialog)).toBeEnabled();
@@ -261,7 +283,17 @@ for (const sample of [
       });
       await dialog.locator('.modal-header button').click();
       await expect(page.locator('.confirmation-dialog')).toHaveCount(0);
-      await expect(page.locator('.capacity-info-trigger')).toBeVisible();
+      const capacityHint = page
+        .locator('.board-capacity-inline')
+        .getByRole('button', {
+          name: ru ? 'Как это считается' : 'How this is counted',
+        });
+      if (touch) await capacityHint.tap();
+      else await capacityHint.click();
+      const capacityTooltip = page.getByRole('tooltip');
+      await expect(capacityTooltip).toBeVisible();
+      await page.locator('.myboards-title-row h1').click();
+      await expect(capacityTooltip).toBeHidden();
       expect(fixture.mock.errors).toEqual([]);
     });
     test('continue shares MyBoards capacity; standalone Board uses advisory existing read and keeps hints in its Modal', async ({
@@ -282,13 +314,19 @@ for (const sample of [
         })
         .click();
       const dialog = page.locator('dialog.continue-retro-dialog');
-      await expect(
-        dialog.locator('.continuation-column input').first(),
-      ).toHaveValue('Seed A');
+      await expect(dialog.locator('.column-input input').first()).toHaveValue(
+        'Seed A',
+      );
       await expect(summary(dialog)).toHaveText(count(6));
       expect(fixture.reads.length).toBe(before);
+      const create = dialog.getByRole('button', {
+        name: ru ? 'Создать' : 'Create',
+        exact: true,
+      });
+      await expect(create).toBeVisible();
+      await expect(create.locator('svg')).toHaveCount(0);
       await expect(refresh(dialog)).toHaveClass(/button secondary/);
-      await expect(refresh(dialog).locator('.lucide-refresh-cw')).toBeVisible();
+      await expectCompactCapacity(dialog, { ru, touch });
       await expect(dialog.locator('.capacity-details')).toHaveCount(0);
       fixture.setFree(3);
       await refresh(dialog).click();
@@ -314,9 +352,9 @@ for (const sample of [
           exact: true,
         })
         .click();
-      await expect(
-        dialog.locator('.continuation-column input').first(),
-      ).toHaveValue('Seed A');
+      await expect(dialog.locator('.column-input input').first()).toHaveValue(
+        'Seed A',
+      );
       await expect(summary(dialog)).toHaveText(count('--', '--'));
       await expect(dialog.locator('.board-capacity-form')).toContainText(
         ru
@@ -338,6 +376,7 @@ for (const sample of [
       ).toBe(joins);
       if (touch) {
         await page.setViewportSize({ width: 320, height: 1000 });
+        await expectCompactCapacity(dialog, { ru, touch });
         const box = await refresh(dialog).boundingBox();
         expect(box.x).toBeGreaterThanOrEqual(0);
         expect(box.x + box.width).toBeLessThanOrEqual(320);

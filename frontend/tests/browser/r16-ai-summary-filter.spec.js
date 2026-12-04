@@ -73,9 +73,9 @@ for (const [language, width, theme] of [
       const query = new URL((await read).url()).searchParams;
       expect(query.get('page')).toBe('1');
       expect(query.get('view')).toBe('all');
-      await expect(
-        page.locator('.myboards-results-heading h2 .count'),
-      ).toHaveText(String(count));
+      await expect(page.locator('.myboards-title-row .count')).toHaveText(
+        `${language === 'ru' ? 'Найдено' : 'Found'} ${count}`,
+      );
       await expect(
         page.getByRole('button', {
           name: `${language === 'ru' ? 'Убрать фильтр' : 'Remove filter'}: ${summaryTitle}: ${label}`,

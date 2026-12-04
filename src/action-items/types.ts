@@ -101,6 +101,7 @@ export type PersonalActionItemRow = {
 export type PersonalActionItemSectionRow = {
   section: 'overdue' | 'tasks';
   total: number;
+  active_total: number;
   page: number;
   pages: number;
   items: PersonalActionItemRow[];

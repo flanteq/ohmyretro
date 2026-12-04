@@ -44,6 +44,7 @@ const emptySection = () => ({
   pagination: { total: 0, page: 1, pages: 1 },
 });
 const sections = ref({ overdue: emptySection(), tasks: emptySection() }),
+  activeTotal = ref(null),
   items = computed(() => [
     ...sections.value.overdue.items,
     ...sections.value.tasks.items,
@@ -213,6 +214,7 @@ const people = computed(() =>
 );
 function clear() {
   sections.value = { overdue: emptySection(), tasks: emptySection() };
+  activeTotal.value = null;
   ++selectionIntent;
   afterDetailsLeave();
   detail.value = null;
@@ -302,6 +304,16 @@ async function readDetail() {
     if (request === detailSequence) detailLoading.value = false;
   }
 }
+function readActiveTotal(result) {
+  const valid = (count) => Number.isSafeInteger(count) && count >= 0;
+  if (valid(result.activeTotal)) return result.activeTotal;
+  if (filter.value !== 'unfinished') return null;
+  const overdue = result.sections.overdue.pagination.total,
+    tasks = result.sections.tasks.pagination.total;
+  return valid(overdue) && valid(tasks) && valid(overdue + tasks)
+    ? overdue + tasks
+    : null;
+}
 async function load() {
   if (!current()) return;
   const request = ++sequence,
@@ -345,6 +357,7 @@ async function load() {
     for (const section of Object.values(result.sections))
       for (const item of section.items) taskLifecycle(item, true);
     sections.value = sourceRead(result).sections;
+    activeTotal.value = readActiveTotal(result);
     overduePage.value = result.sections.overdue.pagination.page;
     tasksPage.value = result.sections.tasks.pagination.page;
     today.value = result.today || '';
@@ -563,21 +576,35 @@ onBeforeUnmount(() => {
     class="workspace-page my-action-items-page"
     :aria-busy="loading || detailLoading || saving"
   >
-    <div class="page-heading">
+    <div class="page-heading workspace-collection-heading">
       <div>
         <span class="eyebrow">{{
           t('app.identity.conversationToAction')
         }}</span>
-        <h1>{{ t('app.actionItems.myTitle') }}</h1>
+        <div class="personal-title-row workspace-title-row">
+          <h1>{{ t('app.actionItems.myTitle') }}</h1>
+          <span
+            v-if="activeTotal !== null && !stale && !failed"
+            class="count"
+            role="status"
+            :aria-label="
+              t('app.actionItems.activeTotal').replace('{count}', activeTotal)
+            "
+            >{{ activeTotal }}</span
+          >
+        </div>
         <p class="muted">{{ t('app.actionItems.myIntro') }}</p>
       </div>
       <button
         type="button"
-        class="button secondary"
+        class="button secondary personal-refresh workspace-heading-button"
         :disabled="loading || saving"
+        :aria-label="t('app.actionItems.refresh')"
         @click="load"
       >
-        <Icon name="refresh" />{{ t('app.actionItems.refresh') }}
+        <Icon name="refresh" :size="16" /><span>{{
+          t('app.refreshData')
+        }}</span>
       </button>
     </div>
     <p v-if="stale" role="status" class="connection-banner">
@@ -623,6 +650,7 @@ onBeforeUnmount(() => {
             />
             <ChoiceDropdown
               v-model="sort"
+              class="personal-sort"
               :label="t('app.sorting')"
               :options="sorts"
               :disabled="saving || deleting"
@@ -859,7 +887,7 @@ onBeforeUnmount(() => {
       </p>
       <button
         type="button"
-        class="button secondary"
+        class="button danger"
         :disabled="saving || deleting || deleteExpired"
         @click="retryDelete"
       >
@@ -868,3 +896,36 @@ onBeforeUnmount(() => {
     </div>
   </div>
 </template>
+
+<style scoped>
+.personal-action-item-section {
+  margin-block: var(--space-5);
+}
+.personal-action-item-section + .personal-action-item-section {
+  padding-top: var(--space-4);
+}
+.personal-section-heading {
+  gap: var(--space-2) var(--space-4);
+  margin-bottom: var(--space-2);
+}
+.personal-section-heading h2 {
+  font-size: 17px;
+  line-height: 24px;
+}
+.personal-action-item-list {
+  margin: var(--space-1) 0 0;
+}
+@media (max-width: 760px) {
+  .my-action-items-page > .page-heading {
+    margin-bottom: var(--space-6);
+  }
+  .personal-refresh {
+    justify-self: start;
+  }
+}
+@media (max-width: 375px) {
+  .personal-sort :deep(.choice-label) {
+    font-size: 0.8125rem;
+  }
+}
+</style>

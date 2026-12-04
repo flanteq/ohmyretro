@@ -30,13 +30,15 @@ async function fixture(page, options = {}) {
   let normalReads = 0,
     effects = 0,
     holdRead = false,
-    releaseRead;
+    releaseRead,
+    pendingBoardRead;
   await page.route('**/api/**', async (route) => {
     const request = route.request(),
       url = new URL(request.url()),
       path = url.pathname;
     if (path === '/api/boards/my') {
       normalReads++;
+      await pendingBoardRead;
       return route.fallback();
     }
     if (path === '/api/boards/trash' && request.method() === 'GET') {
@@ -162,6 +164,13 @@ async function fixture(page, options = {}) {
     },
     releaseRead() {
       releaseRead?.();
+    },
+    holdBoardReads() {
+      let releaseBoardReads;
+      pendingBoardRead = new Promise((release) => {
+        releaseBoardReads = release;
+      });
+      return releaseBoardReads;
     },
     cycle() {
       rows = rows.map((row) => ({
@@ -316,21 +325,18 @@ test('registered owner restores and purges only after confirmation, refreshes no
   const mock = await fixture(page, { count: 2 }),
     dialog = await open(page);
   const reads = mock.normalReads;
-  await dialog
+  const restore = dialog
     .locator('.board-trash-row')
     .first()
-    .getByRole('button', { name: /^Restore:/ })
-    .click();
+    .getByRole('button', { name: /^Restore:/ });
+  await expect(restore).toHaveClass('button secondary');
+  await restore.click();
   const confirmation = page.locator('.confirmation-dialog');
   await expect(confirmation).toContainText('at the time of deletion');
   await page.keyboard.press('Escape');
   await expect(confirmation).toHaveCount(0);
   expect(mock.commands).toHaveLength(0);
-  await dialog
-    .locator('.board-trash-row')
-    .first()
-    .getByRole('button', { name: /^Restore:/ })
-    .click();
+  await restore.click();
   await confirmation
     .getByRole('button', { name: 'Restore', exact: true })
     .click();
@@ -344,7 +350,9 @@ test('registered owner restores and purges only after confirmation, refreshes no
     expectedLifecycleGeneration: '1',
     confirmed: true,
   });
-  await dialog.getByRole('button', { name: /^Delete permanently:/ }).click();
+  const purge = dialog.getByRole('button', { name: /^Delete permanently:/ });
+  await expect(purge).toHaveClass('button danger-outline');
+  await purge.click();
   await expect(confirmation).toContainText('cannot be undone');
   await expect(
     confirmation.getByRole('button', {
@@ -423,17 +431,24 @@ test('fresh empty dialog total wins over an older positive availability response
   await page.locator('.myboards-refresh').click();
   await expect.poll(() => mock.reads.length).toBeGreaterThan(reads);
   const dialog = await open(page);
-  await dialog.getByRole('button', { name: /^Restore:/ }).click();
-  await page
-    .locator('.confirmation-dialog')
-    .getByRole('button', { name: 'Restore', exact: true })
-    .click();
-  await expect(dialog).toContainText('There are no boards in Trash.');
-  mock.releaseRead();
-  await page.keyboard.press('Escape');
-  await expect(dialog).toHaveCount(0);
-  await expect(page.locator('.board-trash-entry')).toHaveCount(0);
-  await expect(page.locator('.myboards-refresh')).toBeFocused();
+  const releaseBoardReads = mock.holdBoardReads();
+  const refresh = page.locator('.myboards-refresh');
+  try {
+    await dialog.getByRole('button', { name: /^Restore:/ }).click();
+    await page
+      .locator('.confirmation-dialog')
+      .getByRole('button', { name: 'Restore', exact: true })
+      .click();
+    await expect(dialog).toContainText('There are no boards in Trash.');
+    await expect(refresh).toBeDisabled();
+    mock.releaseRead();
+    await page.keyboard.press('Escape');
+    await expect(dialog).toHaveCount(0);
+    await expect(page.locator('.board-trash-entry')).toHaveCount(0);
+  } finally {
+    releaseBoardReads();
+  }
+  await expect(refresh).toBeFocused();
 });
 test('lost ACK locks close and retries the exact command after recovery', async ({
   page,

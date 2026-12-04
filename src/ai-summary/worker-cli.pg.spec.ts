@@ -4,7 +4,7 @@ import * as fs from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Pool } from 'pg';
-import { runMigrations } from '../../scripts/migrate.cjs';
+import { loadManifest, runMigrations } from '../../scripts/migrate.cjs';
 import { loadConfig } from '../../scripts/app-config.cjs';
 import {
   databaseFromUrl,
@@ -28,6 +28,81 @@ import { AiSummaryRepository } from './repository';
 import { SqlClock } from './clock';
 import * as flags from '../development/flags';
 import { workerMain } from './worker-main';
+import type { JobRow } from './types';
+
+async function observe<T>(
+  label: string,
+  check: () => Promise<T | undefined>,
+  timeout = 5000,
+): Promise<T> {
+  const started = performance.now();
+  do {
+    const value = await check();
+    if (value !== undefined) return value;
+    await new Promise<void>((resolve) => setTimeout(resolve, 20));
+  } while (performance.now() - started < timeout);
+  throw new Error(`Timed out observing ${label}`);
+}
+
+function launchNativeWorker(
+  configPath: string,
+  api: Awaited<ReturnType<typeof localProvider>>,
+) {
+  const child = spawn(
+    process.execPath,
+    [
+      '-r',
+      'ts-node/register/transpile-only',
+      '-r',
+      'tsconfig-paths/register',
+      'src/ai-summary/worker-main.ts',
+      '--config',
+      configPath,
+    ],
+    {
+      cwd: process.cwd(),
+      env: {
+        ...process.env,
+        NODE_ENV: 'test',
+        NODE_DEBUG: '',
+        DEBUG: '*',
+        TS_NODE_PROJECT: 'tsconfig.spec.json',
+      },
+      stdio: 'pipe',
+    },
+  );
+  let stdout = '',
+    stderr = '';
+  child.stdin.end();
+  child.stdout.on('data', (b: Buffer) => {
+    stdout = (stdout + b.toString()).slice(-65536);
+  });
+  child.stderr.on('data', (b: Buffer) => {
+    stderr = (stderr + b.toString()).slice(-65536);
+  });
+  const exited = new Promise<{
+    code: number | null;
+    signal: NodeJS.Signals | null;
+  }>((resolve, reject) => {
+    child.once('error', reject);
+    child.once('close', (code, signal) => resolve({ code, signal }));
+  });
+  void exited.catch(() => {});
+  return {
+    child,
+    exited,
+    output: () => stdout + stderr,
+    waitForCalls: (count: number) =>
+      Promise.race([
+        api.waitFor(count),
+        exited.then(() => {
+          throw new Error(
+            `Native worker exited before attempts: ${stderr.slice(-1500)}`,
+          );
+        }),
+      ]),
+  };
+}
 
 async function closeCliDatabase(admin: Pool, name: string, pool?: Pool) {
   if (!/^retro_r3_test_transport_worker_[a-f0-9]{32}$/.test(name))
@@ -216,7 +291,19 @@ r3Describe(
       30000,
     );
 
-    it('runs two native attempts in one process, keeps the occupied default lane waiting, and aborts both on SIGTERM without migrating or resending', async () => {
+    async function withNativeWorker(
+      exercise: (fixture: {
+        pool: Pool;
+        name: string;
+        api: Awaited<ReturnType<typeof localProvider>>;
+        hold: ReturnType<typeof latch>;
+        ledgerBefore: Record<string, unknown>[];
+        accepted: (
+          personal?: boolean,
+        ) => Promise<{ board: { id: string }; jobId: string }>;
+        launch: () => ReturnType<typeof launchNativeWorker>;
+      }) => Promise<void>,
+    ) {
       const baseTarget = new URL(process.env.R3_TEST_DATABASE_URL ?? '');
       if (
         baseTarget.hostname !== 'db' ||
@@ -235,14 +322,9 @@ r3Describe(
       const directory = await fs.mkdtemp(join(tmpdir(), 'ai-native-cli-'));
       let pool: Pool | undefined,
         sessions: SessionService | undefined,
-        child: ChildProcessWithoutNullStreams | undefined,
         api: Awaited<ReturnType<typeof localProvider>> | undefined;
-      let stdout = '',
-        stderr = '';
+      const workers: ReturnType<typeof launchNativeWorker>[] = [];
       const hold = latch();
-      let exited:
-        | Promise<{ code: number | null; signal: NodeJS.Signals | null }>
-        | undefined;
       try {
         const identity = (
           await admin.query<{ name: string; port: number }>(
@@ -260,6 +342,7 @@ r3Describe(
         pool = new Pool({
           connectionString: target.href,
           max: 6,
+          application_name: 'worker-cli-fixture',
           connectionTimeoutMillis: 5000,
           statement_timeout: 15000,
         });
@@ -274,8 +357,6 @@ r3Describe(
           tls: certs.api,
           expectedApiKey: 'synthetic-api-key',
         });
-        api.reply({ gate: hold.wait });
-        api.reply({ gate: hold.wait });
         const endpoint = `https://127.0.0.1:${api.port}/v1`,
           raw = syntheticAiSummary();
         await fs.mkdir(join(directory, 'certs'));
@@ -318,6 +399,27 @@ r3Describe(
               },
             },
           }),
+        );
+        const ledgerBefore = (
+          await pool.query<Record<string, unknown>>(
+            'SELECT * FROM schema_migrations ORDER BY version',
+          )
+        ).rows;
+        const manifest = await loadManifest(join(process.cwd(), 'migrations'));
+        expect(
+          ledgerBefore.map(({ version, name, checksum, kind }) => ({
+            version,
+            name,
+            checksum,
+            kind,
+          })),
+        ).toEqual(
+          manifest.map(({ version, name, checksum }) => ({
+            version,
+            name,
+            checksum,
+            kind: 'applied',
+          })),
         );
         const config = loadConfig(configPath);
         sessions = new SessionService(pool, new SecuritySettings(config));
@@ -372,129 +474,25 @@ r3Describe(
             });
           return { user, board, jobId: reply.receipt.jobId };
         }
-        const first = await accepted(),
-          personal = await accepted(true),
-          waiting = await accepted();
-        const ledgerBefore = (
-          await pool.query<Record<string, unknown>>(
-            'SELECT * FROM schema_migrations ORDER BY version',
-          )
-        ).rows;
-        expect(ledgerBefore.map(({ version }) => version)).toEqual([1, 2]);
-        child = spawn(
-          process.execPath,
-          [
-            '-r',
-            'ts-node/register/transpile-only',
-            '-r',
-            'tsconfig-paths/register',
-            'src/ai-summary/worker-main.ts',
-            '--config',
-            configPath,
-          ],
-          {
-            cwd: process.cwd(),
-            env: {
-              ...process.env,
-              NODE_ENV: 'test',
-              NODE_DEBUG: '',
-              DEBUG: '*',
-              TS_NODE_PROJECT: 'tsconfig.spec.json',
-            },
-            stdio: 'pipe',
-          },
-        );
-        child.stdin.end();
-        child.stdout.on('data', (b: Buffer) => {
-          stdout = (stdout + b.toString()).slice(-65536);
+        const launch = () => {
+          const worker = launchNativeWorker(configPath, api!);
+          workers.push(worker);
+          return worker;
+        };
+        await exercise({
+          pool,
+          name,
+          api,
+          hold,
+          ledgerBefore,
+          accepted,
+          launch,
         });
-        child.stderr.on('data', (b: Buffer) => {
-          stderr = (stderr + b.toString()).slice(-65536);
-        });
-        exited = new Promise((resolve, reject) => {
-          child!.once('error', reject);
-          child!.once('exit', (code, signal) => resolve({ code, signal }));
-        });
-        void exited.catch(() => {});
-        await Promise.race([
-          api.waitFor(2),
-          exited.then(() => {
-            throw new Error(
-              `Native worker exited before attempts: ${stderr.slice(-1500)}`,
-            );
-          }),
-        ]);
-        expect(
-          api.captured.map((c) => (c.body as { model: string }).model).sort(),
-        ).toEqual(['fixture-model', 'personal-model']);
-        const running = (
-          await pool.query<{ id: string; state: string }>(
-            'SELECT id,state FROM ai_summary_jobs ORDER BY id',
-          )
-        ).rows;
-        expect(running.find((r) => r.id === first.jobId)?.state).toBe(
-          'running',
-        );
-        expect(running.find((r) => r.id === personal.jobId)?.state).toBe(
-          'running',
-        );
-        expect(running.find((r) => r.id === waiting.jobId)?.state).toBe(
-          'waiting',
-        );
-        expect(
-          (
-            await pool.query<{ n: number; lanes: number }>(
-              "SELECT count(*)::int AS n,count(DISTINCT route_snapshot->>'budgetScope')::int AS lanes FROM ai_summary_jobs WHERE state='running'",
-            )
-          ).rows[0],
-        ).toEqual({ n: 2, lanes: 2 });
-        child.kill('SIGTERM');
-        expect(await exited).toEqual({ code: 0, signal: null });
-        hold.release();
-        const stopped = (
-          await pool.query<{
-            id: string;
-            state: string;
-            outcome_code: string | null;
-            input_snapshot: string | null;
-          }>(
-            'SELECT id,state,outcome_code,input_snapshot FROM ai_summary_jobs ORDER BY id',
-          )
-        ).rows;
-        for (const id of [first.jobId, personal.jobId])
-          expect(stopped.find((r) => r.id === id)).toMatchObject({
-            state: 'failed',
-            outcome_code: 'AI_DELIVERY_UNKNOWN',
-            input_snapshot: null,
-          });
-        expect(stopped.find((r) => r.id === waiting.jobId)?.state).toBe(
-          'waiting',
-        );
-        const quota = (
-          await pool.query<{ proof_job_id: string; state: string }>(
-            'SELECT proof_job_id,state FROM ai_summary_daily_quota',
-          )
-        ).rows;
-        expect(quota).toEqual(
-          expect.arrayContaining([
-            { proof_job_id: first.jobId, state: 'consumed' },
-            { proof_job_id: waiting.jobId, state: 'reserved' },
-          ]),
-        );
-        expect(quota).toHaveLength(2);
-        expect(
-          (
-            await pool.query<Record<string, unknown>>(
-              'SELECT * FROM schema_migrations ORDER BY version',
-            )
-          ).rows,
-        ).toEqual(ledgerBefore);
-        expect(api.captured).toHaveLength(2);
-        expect(stdout + stderr).not.toContain('synthetic-api-key');
       } finally {
         hold.release();
-        if (child && child.exitCode === null) {
-          child.kill('SIGKILL');
+        for (const { child, exited } of workers) {
+          if (child.exitCode === null && child.signalCode === null)
+            child.kill('SIGKILL');
           await exited;
         }
         await api?.close();
@@ -503,6 +501,308 @@ r3Describe(
         await admin.end();
         await fs.rm(directory, { recursive: true, force: true });
       }
-    }, 30000);
+    }
+
+    it(
+      'runs two native attempts in one process, keeps the occupied default lane waiting, and aborts both on SIGTERM without migrating or resending',
+      () =>
+        withNativeWorker(
+          async ({ pool, api, hold, ledgerBefore, accepted, launch }) => {
+            api.reply({ gate: hold.wait });
+            api.reply({ gate: hold.wait });
+            const first = await accepted(),
+              personal = await accepted(true),
+              waiting = await accepted();
+            const worker = launch();
+            await worker.waitForCalls(2);
+            expect(
+              api.captured
+                .map((c) => (c.body as { model: string }).model)
+                .sort(),
+            ).toEqual(['fixture-model', 'personal-model']);
+            const running = (
+              await pool.query<{ id: string; state: string }>(
+                'SELECT id,state FROM ai_summary_jobs ORDER BY id',
+              )
+            ).rows;
+            expect(running.find((r) => r.id === first.jobId)?.state).toBe(
+              'running',
+            );
+            expect(running.find((r) => r.id === personal.jobId)?.state).toBe(
+              'running',
+            );
+            expect(running.find((r) => r.id === waiting.jobId)?.state).toBe(
+              'waiting',
+            );
+            expect(
+              (
+                await pool.query<{ n: number; lanes: number }>(
+                  "SELECT count(*)::int AS n,count(DISTINCT route_snapshot->>'budgetScope')::int AS lanes FROM ai_summary_jobs WHERE state='running'",
+                )
+              ).rows[0],
+            ).toEqual({ n: 2, lanes: 2 });
+            worker.child.kill('SIGTERM');
+            expect(await worker.exited).toEqual({ code: 0, signal: null });
+            hold.release();
+            const stopped = (
+              await pool.query<{
+                id: string;
+                state: string;
+                outcome_code: string | null;
+                input_snapshot: string | null;
+              }>(
+                'SELECT id,state,outcome_code,input_snapshot FROM ai_summary_jobs ORDER BY id',
+              )
+            ).rows;
+            for (const id of [first.jobId, personal.jobId])
+              expect(stopped.find((r) => r.id === id)).toMatchObject({
+                state: 'failed',
+                outcome_code: 'AI_DELIVERY_UNKNOWN',
+                input_snapshot: null,
+              });
+            expect(stopped.find((r) => r.id === waiting.jobId)?.state).toBe(
+              'waiting',
+            );
+            const quota = (
+              await pool.query<{ proof_job_id: string; state: string }>(
+                'SELECT proof_job_id,state FROM ai_summary_daily_quota',
+              )
+            ).rows;
+            expect(quota).toEqual(
+              expect.arrayContaining([
+                { proof_job_id: first.jobId, state: 'consumed' },
+                { proof_job_id: waiting.jobId, state: 'reserved' },
+              ]),
+            );
+            expect(quota).toHaveLength(2);
+            expect(
+              (
+                await pool.query<Record<string, unknown>>(
+                  'SELECT * FROM schema_migrations ORDER BY version',
+                )
+              ).rows,
+            ).toEqual(ledgerBefore);
+            expect(api.captured).toHaveLength(2);
+            expect(worker.output()).not.toContain('synthetic-api-key');
+          },
+        ),
+      30000,
+    );
+
+    async function jobState(pool: Pool, jobId: string) {
+      return (
+        await pool.query<
+          Pick<
+            JobRow,
+            | 'state'
+            | 'outcome_code'
+            | 'attempt_count'
+            | 'fence'
+            | 'lease_owner'
+            | 'lease_until'
+            | 'first_attempt_intent_at'
+          >
+        >(
+          `SELECT state,outcome_code,attempt_count,fence,lease_owner,lease_until,
+            first_attempt_intent_at FROM ai_summary_jobs WHERE id=$1`,
+          [jobId],
+        )
+      ).rows[0];
+    }
+
+    async function quotaProofs(pool: Pool) {
+      return (
+        await pool.query<{ proof_job_id: string; state: string }>(
+          'SELECT proof_job_id,state FROM ai_summary_daily_quota',
+        )
+      ).rows;
+    }
+
+    it(
+      'recovers after losing an idle PostgreSQL connection without resending paid work',
+      () =>
+        withNativeWorker(async ({ pool, name, api, accepted, launch }) => {
+          const worker = launch();
+          const lost = await observe('an idle CLI connection', async () => {
+            // The database is unique to this test. Only workerMain uses this
+            // application_name; the fixture administrator uses its own identity.
+            return (
+              await pool.query<{ pid: number; terminated: boolean }>(
+                `SELECT pid,pg_terminate_backend(pid,1000) AS terminated FROM pg_stat_activity
+              WHERE datname=current_database() AND datname=$1
+                AND application_name='ohmyretro' AND backend_type='client backend'
+                AND state='idle' AND query='COMMIT' AND pid<>pg_backend_pid()
+              LIMIT 1`,
+                [name],
+              )
+            ).rows[0];
+          });
+          expect(lost.terminated).toBe(true);
+          const failure = worker.exited.then(() => {
+            throw new Error(
+              `CLI exited on idle disconnect: ${worker.output().slice(-1500)}`,
+            );
+          });
+          await Promise.race([
+            observe('the idle pool diagnostic', () =>
+              Promise.resolve(
+                worker.output().includes('AI_WORKER_DB_POOL_IDLE_ERROR')
+                  ? true
+                  : undefined,
+              ),
+            ),
+            failure,
+          ]);
+          expect(api.captured).toHaveLength(0);
+          const next = await accepted();
+          await worker.waitForCalls(1);
+          const completed = await Promise.race([
+            observe('the next job succeeding', async () => {
+              const row = await jobState(pool, next.jobId);
+              return row.state === 'succeeded' ? row : undefined;
+            }),
+            failure,
+          ]);
+          expect(completed).toMatchObject({
+            attempt_count: 1,
+            lease_owner: null,
+            lease_until: null,
+          });
+          expect(completed.first_attempt_intent_at).toBeInstanceOf(Date);
+          const { rows } = await pool.query<{ pid: number }>(
+            `SELECT pid FROM pg_stat_activity WHERE datname=current_database()
+          AND application_name='ohmyretro' AND backend_type='client backend'`,
+          );
+          expect(rows.length).toBeGreaterThan(0);
+          expect(rows).not.toContainEqual({ pid: lost.pid });
+          expect(await quotaProofs(pool)).toEqual([
+            { proof_job_id: next.jobId, state: 'consumed' },
+          ]);
+          worker.child.kill('SIGTERM');
+          expect(await worker.exited).toEqual({ code: 0, signal: null });
+          expect(api.captured).toHaveLength(1);
+          expect(worker.output()).not.toContain('synthetic-api-key');
+        }),
+      30000,
+    );
+
+    it(
+      'fences a paid attempt after active PostgreSQL work is interrupted and resumes on restart',
+      () =>
+        withNativeWorker(
+          async ({ pool, name, api, hold, accepted, launch }) => {
+            api.reply({ gate: hold.wait });
+            const first = await accepted();
+            const worker = launch();
+            await worker.waitForCalls(1);
+            const paid = await jobState(pool, first.jobId);
+            expect(paid).toMatchObject({
+              state: 'running',
+              attempt_count: 1,
+            });
+            expect(typeof paid.lease_owner).toBe('string');
+            expect(paid.lease_until).toBeInstanceOf(Date);
+            expect(paid.first_attempt_intent_at).toBeInstanceOf(Date);
+            expect(await quotaProofs(pool)).toEqual([
+              { proof_job_id: first.jobId, state: 'consumed' },
+            ]);
+
+            const blocker = await pool.connect();
+            try {
+              await blocker.query('BEGIN');
+              await blocker.query(
+                'SELECT id FROM boards WHERE id=$1 FOR UPDATE',
+                [first.board.id],
+              );
+              const blockingPid = (
+                await blocker.query<{ pid: number }>(
+                  'SELECT pg_backend_pid() AS pid',
+                )
+              ).rows[0].pid;
+              hold.release();
+              const interrupted = await observe(
+                'the active CLI finish blocked by this test',
+                async () =>
+                  (
+                    await pool.query<{ pid: number; terminated: boolean }>(
+                      `SELECT pid,pg_terminate_backend(pid,1000) AS terminated FROM pg_stat_activity
+              WHERE datname=current_database() AND datname=$1
+                AND application_name='ohmyretro' AND backend_type='client backend'
+                AND state='active' AND wait_event_type='Lock'
+                AND $2=ANY(pg_blocking_pids(pid))
+                AND query LIKE 'SELECT * FROM boards WHERE id=$1 FOR UPDATE%'
+              LIMIT 1`,
+                      [name, blockingPid],
+                    )
+                  ).rows[0],
+              );
+              expect(interrupted.terminated).toBe(true);
+            } finally {
+              try {
+                await blocker.query('ROLLBACK');
+              } finally {
+                blocker.release();
+              }
+            }
+            expect(await worker.exited).toEqual({ code: 1, signal: null });
+            expect(worker.output()).toContain('AI_WORKER_UNAVAILABLE');
+            expect(worker.output()).not.toContain("Unhandled 'error' event");
+            expect(await jobState(pool, first.jobId)).toEqual(paid);
+            expect(api.captured).toHaveLength(1);
+
+            // Expire only this fixture's lease so native bootstrap reconciles it
+            // using the production SQL clock, without waiting one minute in CI.
+            expect(
+              (
+                await pool.query(
+                  `UPDATE ai_summary_jobs SET lease_until=clock_timestamp()-interval '1 second'
+          WHERE id=$1 AND fence=$2 AND state='running'`,
+                  [first.jobId, paid.fence],
+                )
+              ).rowCount,
+            ).toBe(1);
+            const next = await accepted();
+            const recovered = launch();
+            await recovered.waitForCalls(2);
+            await observe('the next job succeeding after restart', async () => {
+              const row = await jobState(pool, next.jobId);
+              return row.state === 'succeeded' ? row : undefined;
+            });
+            const stale = await jobState(pool, first.jobId);
+            expect(stale).toMatchObject({
+              state: 'failed',
+              outcome_code: 'AI_DELIVERY_UNKNOWN',
+              attempt_count: 1,
+              lease_owner: null,
+              lease_until: null,
+              first_attempt_intent_at: paid.first_attempt_intent_at,
+            });
+            expect(BigInt(stale.fence)).toBeGreaterThan(BigInt(paid.fence));
+            expect(
+              (
+                await pool.query(
+                  'SELECT generation_id FROM board_ai_summaries WHERE board_id=$1',
+                  [first.board.id],
+                )
+              ).rowCount,
+            ).toBe(0);
+            const proofs = await quotaProofs(pool);
+            expect(proofs).toEqual(
+              expect.arrayContaining([
+                { proof_job_id: first.jobId, state: 'consumed' },
+                { proof_job_id: next.jobId, state: 'consumed' },
+              ]),
+            );
+            expect(proofs).toHaveLength(2);
+            recovered.child.kill('SIGTERM');
+            expect(await recovered.exited).toEqual({ code: 0, signal: null });
+            expect(api.captured).toHaveLength(2);
+            expect(worker.output() + recovered.output()).not.toContain(
+              'synthetic-api-key',
+            );
+          },
+        ),
+      30000,
+    );
   },
 );

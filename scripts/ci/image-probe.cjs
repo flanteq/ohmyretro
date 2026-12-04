@@ -19,7 +19,7 @@ async function checkDisabledAiWorker() {
       for(const method of Object.getOwnPropertyNames(api))
         if(/^(lookup|resolve|reverse)/.test(method) && typeof api[method]==='function') api[method]=denied;
     globalThis.fetch=denied;
-    require('/app/dist/ai-summary/worker-main.js').workerMain([]).then(
+    require('/app/dist/ai-summary/worker-main.js').workerMain(['--config','/config/disabled.yml']).then(
       ()=>parentPort.postMessage({ok:true}),
       ()=>parentPort.postMessage({ok:false})
     );
@@ -103,7 +103,7 @@ function checkShell(html, origin, prefix) {
 async function main() {
   const origin = 'http://127.0.0.1:3000';
   const config = require('/app/scripts/app-config.cjs').loadConfig();
-  assert.equal(config.ai.summary.enabled, false, 'SMOKE_REQUIRES_DISABLED_AI');
+  assert.equal(config.ai.summary.enabled, true, 'SMOKE_REQUIRES_ENABLED_AI');
   await checkDisabledAiWorker();
   const prefix = config.app.basePath;
   assert.equal(typeof prefix, 'string');
@@ -233,19 +233,29 @@ async function main() {
   } finally {
     await worker.terminate();
   }
-  for (const path of [
-    '/app/.env',
-    '/app/.env.example',
-    '/app/config',
-    '/app/.git',
-    '/app/docs-internal',
-    '/app/.codex',
-    '/app/.agents',
-  ])
-    assert.ok(
-      !fs.existsSync(path),
-      'Private/build-only input in image: ' + path,
-    );
+  assert.deepEqual(
+    fs.readdirSync('/app').sort(),
+    [
+      'LICENSE',
+      'THIRD_PARTY_NOTICES.md',
+      'assets',
+      'client-dist',
+      'dist',
+      'entrypoint.sh',
+      'migrations',
+      'node_modules',
+      'package.json',
+      'scripts',
+      'src',
+      'static',
+    ],
+    'Unexpected runtime image contents',
+  );
+  assert.deepEqual(fs.readdirSync('/app/src'), ['i18n']);
+  assert.deepEqual(fs.readdirSync('/app/src/i18n'), ['lang']);
+  for (const name of ['@nestjs/cli', '@playwright/test', 'jest', 'vite']) {
+    assert.throws(() => require.resolve(name), { code: 'MODULE_NOT_FOUND' });
+  }
   console.log(
     'IMAGE_SMOKE_PASS: mounted readiness, SPA/assets, compiled PDF worker/fonts, disabled AI worker without database/network',
   );

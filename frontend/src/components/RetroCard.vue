@@ -790,8 +790,8 @@ async function group(id) {
                     :disabled="busy"
                     @click="runAction(() => board.createActionItem(card))"
                   >
-                    <Icon name="checklist" :size="16" /><span>{{
-                      t('app.actionItems.fromCard')
+                    <Icon name="plus" :size="16" /><span>{{
+                      t('app.actionItems.newTitle')
                     }}</span>
                   </button>
                   <button

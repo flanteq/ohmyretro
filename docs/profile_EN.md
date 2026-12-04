@@ -5,19 +5,18 @@
 Open your profile by clicking your avatar in the header. The
 **Personalization** tab contains your avatar, language, palette and time zone.
 Your palette and time zone are saved for your current account and are available
-on other devices. One participant's settings do not change anyone else's
-appearance or displayed times.
+on other devices. Each participant sees their own colors and displayed times.
 
 ## Appearance
 
-The palette changes interface colors while preserving the layout of columns,
-panels and actions. **Warm linen** is the default; **Blue porcelain**,
+The palette changes interface colors in the **Classic** style. **Warm linen**
+is the default. **Blue porcelain**,
 **Silver and saffron**, **Rosewood**, the soft green **Sage** and the lilac
 **Lavender** are also available. Color samples in the selector show the main
 colors. Column colors remain board settings.
 
-Switch between light and dark themes separately in the header. This choice
-remains a browser setting; your palette is stored in your account.
+Switch between light and dark modes separately in the header. This choice
+is stored in your browser.
 
 ## Time zone
 
@@ -51,9 +50,9 @@ lifetimes and session expiration do not depend on your personal zone.
 ## Saving and multiple devices
 
 The application retrieves saved settings the next time it loads or you return
-to the tab. If two devices change the profile simultaneously, a stale save is
-rejected: review the current settings and explicitly save your choice again.
-Changes are not silently overwritten.
+to the tab. If another device saves first, your form keeps your edits and
+refreshes the fields you left untouched. Review the current values and click
+**Save** again to apply your edits.
 
 A guest profile belongs to its own guest account. Signing in as a new guest with
 the same name does not transfer the previous settings.

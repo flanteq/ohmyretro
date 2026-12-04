@@ -280,7 +280,7 @@ for (const role of ['owner', 'moderator', 'participant'])
         await expect(card).toHaveAttribute('draggable', 'false');
       await roots(page).locator('.card-menu > button').click();
       await expect(
-        page.getByRole('menuitem', { name: 'Создать задачу', exact: true }),
+        page.getByRole('menuitem', { name: 'Новая задача', exact: true }),
       ).toBeVisible();
       await expect(
         page.getByRole('menuitem', {
@@ -293,7 +293,7 @@ for (const role of ['owner', 'moderator', 'participant'])
       await expect(roots(page).locator('.card-action').first()).toBeDisabled();
       await roots(page).locator('.card-menu > button').click();
       await page
-        .getByRole('menuitem', { name: 'Создать задачу', exact: true })
+        .getByRole('menuitem', { name: 'Новая задача', exact: true })
         .click();
       const taskEditor = page.locator('dialog.action-items-editor'),
         taskList = page.locator(
@@ -368,7 +368,7 @@ test('closed nested cards keep expansion and comments readable without ungroupin
   );
   await trigger.press('ArrowDown');
   await expect(
-    page.getByRole('menuitem', { name: 'Создать задачу', exact: true }),
+    page.getByRole('menuitem', { name: 'Новая задача', exact: true }),
   ).toBeVisible();
   await expect(
     page.getByRole('menuitem', {

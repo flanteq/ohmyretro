@@ -74,16 +74,14 @@ for (const locale of ['ru', 'en']) {
     });
     await password.fill(`${'я'.repeat(36)}a`);
     await modal.getByRole('button', { name: copy.create, exact: true }).click();
-    await expect(page.locator('.toast-error').last()).toContainText(
-      copy.passwordError,
-    );
+    await expect(modal.getByRole('alert')).toHaveText(copy.passwordError);
+    await expect(password).toHaveAttribute('aria-invalid', 'true');
+    await expect(password).toBeFocused();
     await expect(password).toHaveValue(`${'я'.repeat(36)}a`);
     expect(createRequests).toBe(0);
     await password.fill('   ');
     await modal.getByRole('button', { name: copy.create, exact: true }).click();
-    await expect(page.locator('.toast-error').last()).toContainText(
-      copy.invalid,
-    );
+    await expect(modal.getByRole('alert')).toHaveText(copy.invalid);
     expect(createRequests).toBe(0);
 
     // Significant edge spaces occupy bytes and must reach the server unchanged.

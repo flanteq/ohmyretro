@@ -1,7 +1,8 @@
 <script setup>
-import { computed, ref, useId } from 'vue';
+import { computed, useId } from 'vue';
 import { t, locale } from '../lib/i18n';
 import { formatInstant } from '../lib/display-time';
+import HintTooltip from './HintTooltip.vue';
 import Icon from './Icon.vue';
 const props = defineProps({
   state: { type: Object, required: true },
@@ -10,8 +11,7 @@ const props = defineProps({
   showRefresh: { type: Boolean, default: true },
 });
 defineEmits(['refresh']);
-const detailsOpen = ref(false),
-  detailsId = useId();
+const detailsId = useId();
 const text = (key, values = {}) =>
   t(`app.capacity.${key}`).replace(
     /\{(\w+)\}/g,
@@ -61,9 +61,16 @@ const asOf = computed(() =>
   >
     <div v-if="inlineSummary" class="capacity-inline-content">
       <div class="capacity-inline-row">
-        <p class="capacity-inline-summary" role="status" aria-live="polite">
-          {{ summary }}
-        </p>
+        <div class="capacity-inline-status">
+          <p class="capacity-inline-summary" role="status" aria-live="polite">
+            {{ summary }}
+          </p>
+          <HintTooltip
+            :id="detailsId"
+            :label="text('details')"
+            :text="[text('slotsCounting'), text('slotsCreate')].join('\n\n')"
+          />
+        </div>
         <p class="capacity-inline-limits">
           {{
             state.snapshot
@@ -71,20 +78,6 @@ const asOf = computed(() =>
               : text('slotsPerBoardUnknown')
           }}
         </p>
-        <button
-          type="button"
-          class="text-button capacity-info-trigger"
-          :aria-expanded="detailsOpen"
-          :aria-controls="detailsOpen ? detailsId : undefined"
-          @click="detailsOpen = !detailsOpen"
-        >
-          {{ text('details') }}
-        </button>
-      </div>
-      <div v-if="detailsOpen" :id="detailsId" class="capacity-slot-description">
-        <p>{{ text('slotsCounting') }}</p>
-        <p>{{ text('slotsCreate') }}</p>
-        <p v-if="asOf">{{ text('asOf', { time: asOf }) }}</p>
       </div>
     </div>
     <template v-else>
@@ -95,21 +88,15 @@ const asOf = computed(() =>
           type="button"
           class="button secondary data-read-button"
           :disabled="state.loading"
+          :aria-label="t('app.refreshData')"
           @click="$emit('refresh')"
         >
-          <Icon name="refresh" :size="16" />{{ text('refresh') }}
+          <Icon name="refresh" :size="16" />
+          <span class="capacity-refresh-label">{{ t('app.refreshData') }}</span>
         </button>
       </div>
-      <p class="hint">
-        {{
-          text(
-            compact
-              ? 'formHint'
-              : state.snapshot?.free === 0
-                ? 'fullHint'
-                : 'hint',
-          )
-        }}
+      <p v-if="!compact" class="hint">
+        {{ text(state.snapshot?.free === 0 ? 'fullHint' : 'hint') }}
       </p>
       <p
         v-if="state.failed && (compact || state.snapshot)"
@@ -137,8 +124,8 @@ const asOf = computed(() =>
 }
 .board-capacity-form {
   margin: 0;
-  padding: 12px 14px;
-  border: 1px solid var(--line);
+  padding: var(--space-3) 14px;
+  border: var(--border-width) solid var(--line);
   border-radius: var(--radius-control);
   background: var(--surface-soft);
 }
@@ -150,11 +137,27 @@ const asOf = computed(() =>
   align-items: center;
   justify-content: space-between;
   flex-wrap: wrap;
-  gap: 4px 16px;
+  gap: var(--space-1) var(--space-4);
 }
 .capacity-top p {
   flex: 1 1 220px;
   min-width: 0;
+}
+.board-capacity-form .capacity-top {
+  flex-wrap: nowrap;
+}
+.board-capacity-form .capacity-top p {
+  flex: 1;
+}
+@media (max-width: 600px) {
+  .board-capacity-form .capacity-top button {
+    min-width: var(--action-height);
+    min-height: var(--action-height);
+    padding: 0;
+  }
+  .board-capacity-form .capacity-refresh-label {
+    display: none;
+  }
 }
 p {
   margin: 0;
@@ -177,18 +180,21 @@ p {
 }
 .board-capacity-inline {
   margin: -8px 0 22px;
-  padding: 12px 0;
+  padding: var(--space-3) 0;
   border: 0;
   border-block: 1px solid var(--line);
   font-size: 12px;
 }
 .capacity-inline-row {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   flex-wrap: wrap;
   gap: 6px 18px;
 }
-.capacity-inline-row > p {
+.capacity-inline-status {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
   min-width: 0;
 }
 .capacity-inline-summary {
@@ -197,25 +203,12 @@ p {
 .capacity-inline-limits {
   color: var(--muted);
 }
-.capacity-info-trigger {
-  margin-left: auto;
-  font-size: 12px;
-}
-.capacity-slot-description {
-  margin-top: 10px;
-  display: grid;
-  gap: 4px;
-  color: var(--muted);
-}
 @media (max-width: 760px) {
   .capacity-inline-row {
-    gap: 6px 12px;
+    gap: 6px var(--space-3);
   }
-  .capacity-inline-summary {
+  .capacity-inline-status {
     flex-basis: 100%;
-  }
-  .capacity-info-trigger {
-    margin-left: 0;
   }
 }
 </style>

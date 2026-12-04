@@ -1,21 +1,36 @@
 name: Release container
 
 on:
+  pull_request:
   push:
     tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      candidate_sha:
+        description: Full 40-character commit SHA to test
+        required: true
+        type: string
+      release_tag:
+        description: Intended stable release tag (vX.Y.Z)
+        required: true
+        type: string
 
 permissions:
   contents: read
 
 concurrency:
-  group: release-image-${{ github.ref }}
-  cancel-in-progress: false
+  group: release-image-${{ github.event_name == 'workflow_dispatch' && github.run_id || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   checks:
-    name: Release checks (amd64)
+    name: ${{ github.event_name == 'pull_request' && 'PR checks (amd64)' || 'Release checks (amd64)' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 120
+    outputs:
+      sha: ${{ steps.source.outputs.sha }}
+      tree: ${{ steps.source.outputs.tree }}
+      tag: ${{ steps.candidate.outputs.tag }}
     container: node:26.13.0-bookworm
     services:
       db:
@@ -42,11 +57,57 @@ jobs:
       RUN_CREATE_BOARD_PG_TESTS: '1'
       RUN_R51_AVATAR_PROFILE: '1'
     steps:
+      - name: Select and validate release candidate
+        id: candidate
+        shell: bash
+        env:
+          CANDIDATE_SHA: ${{ inputs.candidate_sha }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
+        run: |
+          if [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF_TYPE" == tag ]]; then
+            CANDIDATE_SHA="$GITHUB_SHA"
+            RELEASE_TAG="$GITHUB_REF_NAME"
+          elif [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
+            CANDIDATE_SHA="$GITHUB_SHA"
+          fi
+          if [[ ! "$CANDIDATE_SHA" =~ ^[0-9a-fA-F]{40}$ ]]; then
+            echo '::error::Candidate must be a full 40-character commit SHA.'
+            exit 1
+          fi
+          if [[ "$GITHUB_EVENT_NAME" != pull_request && ! "$RELEASE_TAG" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
+            echo '::error::Release tag must be a stable vX.Y.Z tag.'
+            exit 1
+          fi
+          printf 'sha=%s\ntag=%s\n' "${CANDIDATE_SHA,,}" "$RELEASE_TAG" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
+          # An empty ref keeps checkout's event-based tag verification on push.
+          ref: ${{ github.event_name == 'workflow_dispatch' && steps.candidate.outputs.sha || '' }}
+      - name: Verify and record checked-out source
+        id: source
+        env:
+          EXPECTED_SHA: ${{ steps.candidate.outputs.sha }}
+          RELEASE_TAG: ${{ steps.candidate.outputs.tag }}
+        run: |
+          mkdir -p test-results
+          actual_sha=$(git rev-parse --verify HEAD)
+          tree=$(git rev-parse --verify 'HEAD^{tree}')
+          printf 'expected_sha=%s\nsha=%s\ntree=%s\ntag=%s\nworkflow_sha=%s\n' \
+            "$EXPECTED_SHA" "$actual_sha" "$tree" "$RELEASE_TAG" "$GITHUB_WORKFLOW_SHA" \
+            > test-results/release-source.txt
+          if [ "$actual_sha" != "$EXPECTED_SHA" ]; then
+            echo '::error::Checked-out commit differs from the selected candidate.'
+            exit 1
+          fi
+          printf 'sha=%s\ntree=%s\n' "$actual_sha" "$tree" >> "$GITHUB_OUTPUT"
       - name: Validate release tag and changelog
-        run: node scripts/ci/release-metadata.cjs
+        if: github.event_name != 'pull_request'
+        env:
+          RELEASE_TAG: ${{ steps.candidate.outputs.tag }}
+        run: GITHUB_REF_NAME="$RELEASE_TAG" node scripts/ci/release-metadata.cjs
+      - name: Test release and report guards
+        run: node --test scripts/ci/release-guards.test.cjs
       - name: Install pinned package manager and dependencies
         run: |
           npm install --global pnpm@10.28.2
@@ -65,16 +126,24 @@ jobs:
           pnpm exec tsc --project tsconfig.spec.json --noEmit --incremental false
           pnpm exec eslint 'src/**/*.ts' 'test/**/*.ts'
       - name: Server unit and PostgreSQL regressions
+        shell: bash
         run: |
           mkdir -p test-results
-          pnpm exec jest --runInBand --testTimeout 30000 --json --outputFile=test-results/server.json
-          node scripts/ci/check-test-results.cjs test-results/server.json
+          tests=()
+          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
+            files=$(node scripts/ci/required-tests.cjs server)
+            mapfile -t paths <<< "$files"
+            tests=(--runTestsByPath "${paths[@]}")
+          fi
+          pnpm exec jest --runInBand --testTimeout 30000 --json --outputFile=test-results/server.json "${tests[@]}"
+          node scripts/ci/check-test-results.cjs --server test-results/server.json
       - name: Client regressions
         run: |
           report="$PWD/test-results/client.json"
           pnpm exec vitest run --config frontend/vite.config.mjs --reporter=json --outputFile="$report"
           node scripts/ci/check-test-results.cjs "$report"
       - name: Full migration failure and recovery checks
+        if: github.event_name != 'pull_request'
         env:
           R2_TEST_DATABASE_URL: ${{ env.R2_MIGRATION_TEST_DATABASE_URL }}
         run: pnpm run test:migrations
@@ -83,47 +152,79 @@ jobs:
       - name: Install Chromium
         run: pnpm exec playwright install --with-deps chromium
       - name: Build isolated component test hosts
+        if: github.event_name != 'pull_request'
         env:
           PUBLIC_COMPONENT_HOST_DIR: ${{ github.workspace }}/.work/component-hosts
         run: node frontend/tests/browser/component-hosts/build-hosts.mjs
-      - name: Full browser regressions
+      - name: Browser regressions
+        shell: bash
         env:
           PUBLIC_COMPONENT_HOST_DIR: ${{ github.workspace }}/.work/component-hosts
           R7_GROUP_AUTHOR_FIXTURE: '1'
           R7_AF_COMPONENT_HOST: '1'
-        run: pnpm exec playwright test --config frontend/playwright.ci.config.mjs --output=test-results/browser-artifacts
-      - name: Reject skipped or empty browser run
+        run: |
+          tests=()
+          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
+            files=$(node scripts/ci/required-tests.cjs browser)
+            mapfile -t tests <<< "$files"
+          fi
+          pnpm exec playwright test --config frontend/playwright.ci.config.mjs --output=test-results/browser-artifacts "${tests[@]}"
+      - name: Verify browser execution and required cases
         run: node scripts/ci/check-browser-results.cjs test-results/browser.json
       - name: Save test reports
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: release-checks
+          name: release-checks-${{ github.run_attempt }}
           path: |
             test-results/
             playwright-report/
           retention-days: 14
 
-  publish:
-    name: Build, smoke test and publish
+  preflight_image:
+    name: Build and smoke test release candidate
+    if: github.event_name == 'workflow_dispatch'
     needs: checks
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 45
     permissions:
       contents: read
-      packages: write
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - &image_checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
-      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+          ref: ${{ github.event_name == 'workflow_dispatch' && needs.checks.outputs.sha || '' }}
+      - &image_source
+        name: Verify image build source
+        env:
+          EXPECTED_SHA: ${{ needs.checks.outputs.sha }}
+          EXPECTED_TREE: ${{ needs.checks.outputs.tree }}
+          RELEASE_TAG: ${{ needs.checks.outputs.tag }}
+        run: |
+          mkdir -p test-results
+          actual_sha=$(git rev-parse --verify HEAD)
+          tree=$(git rev-parse --verify 'HEAD^{tree}')
+          printf 'sha=%s\ntree=%s\ntag=%s\n' "$actual_sha" "$tree" "$RELEASE_TAG" \
+            > test-results/release-source.txt
+          if [ "$actual_sha" != "$EXPECTED_SHA" ] || [ "$tree" != "$EXPECTED_TREE" ]; then
+            echo '::error::Image build source differs from the checked source.'
+            exit 1
+          fi
+      - &image_node
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version-file: .nvmrc
-      - name: Release metadata
+      - &image_metadata
+        name: Release metadata
         id: release
-        run: node scripts/ci/release-metadata.cjs
-      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
-      - name: Build local image (not published yet)
+        env:
+          RELEASE_TAG: ${{ needs.checks.outputs.tag }}
+        run: GITHUB_REF_NAME="$RELEASE_TAG" node scripts/ci/release-metadata.cjs
+      - &image_buildx
+        uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+      - &image_build
+        name: Build local image
         uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
         with:
           context: .
@@ -134,15 +235,59 @@ jobs:
           tags: ${{ steps.release.outputs.image }}
           labels: |
             org.opencontainers.image.source=https://github.com/${{ github.repository }}
-            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.revision=${{ needs.checks.outputs.sha }}
             org.opencontainers.image.version=${{ steps.release.outputs.version }}
             org.opencontainers.image.licenses=AGPL-3.0-only
-      - name: Check exact built image at root and prefixed paths, including restart
+      - &image_smoke_tools
+        name: Install smoke test tools
+        run: |
+          npm install --global pnpm@10.28.2
+          pnpm install --frozen-lockfile
+          pnpm exec playwright install --with-deps chromium
+      - &image_smoke
+        name: Check exact built image at root and prefixed paths, including restart
+        id: smoke
+        shell: bash
         env:
           RELEASE_IMAGE: ${{ steps.release.outputs.image }}
         run: |
-          sh scripts/ci/smoke-image.sh
-          sh scripts/ci/smoke-image.sh /retro
+          image_id=$(docker image inspect --format '{{.Id}}' "$RELEASE_IMAGE")
+          printf 'image=%s\nimage_id=%s\n' "$RELEASE_IMAGE" "$image_id" > test-results/image.txt
+          printf 'image_id=%s\n' "$image_id" >> "$GITHUB_OUTPUT"
+          export RELEASE_IMAGE="$image_id"
+          export IMAGE_SMOKE_ARTIFACTS="$PWD/test-results/image-smoke"
+          status=0
+          sh scripts/ci/smoke-image.sh 2>&1 | tee test-results/image-smoke-root.log || status=1
+          sh scripts/ci/smoke-image.sh /retro 2>&1 | tee test-results/image-smoke-retro.log || status=1
+          exit "$status"
+      - &image_reports
+        name: Save image smoke reports
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: release-image-smoke-${{ github.run_attempt }}
+          path: test-results/
+          retention-days: 14
+
+  publish:
+    name: Build, smoke test and publish
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    needs: checks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - *image_checkout
+      - *image_source
+      - *image_node
+      - *image_metadata
+      - *image_buildx
+      - *image_build
+      - *image_smoke_tools
+      - *image_smoke
+      - *image_reports
       - name: Log into GHCR
         uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
         with:
@@ -152,4 +297,13 @@ jobs:
       - name: Push the tested image without rebuilding
         env:
           RELEASE_IMAGE: ${{ steps.release.outputs.image }}
-        run: docker push "$RELEASE_IMAGE"
+          TESTED_IMAGE_ID: ${{ steps.smoke.outputs.image_id }}
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          current_image_id=$(docker image inspect --format '{{.Id}}' "$RELEASE_IMAGE")
+          if [ "$current_image_id" != "$TESTED_IMAGE_ID" ]; then
+            echo '::error::Tagged image differs from the image used for smoke tests.'
+            exit 1
+          fi
+          node scripts/ci/assert-ghcr-tag-absent.cjs
+          docker push "$RELEASE_IMAGE"

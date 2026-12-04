@@ -29,8 +29,8 @@ async function connected(page, url, name) {
     'connected',
   );
 }
-async function add(page, text) {
-  const column = page.locator('.retro-column').first();
+async function add(page, text, columnIndex = 0) {
+  const column = page.locator('.retro-column').nth(columnIndex);
   await column.getByRole('textbox', { name: /Добавить карточку/ }).fill(text);
   await column
     .getByRole('button', { name: 'Добавить карточку', exact: true })
@@ -84,11 +84,14 @@ for (const width of [1440, 390]) {
     owner.on('pageerror', (error) => errors.push(error.message));
     await owner.setViewportSize({ width, height: 1000 });
     expect((await guestLoginRequest(owner, 'Extension owner')).ok()).toBe(true);
+    const nextColumn =
+      'Что попробуем изменить в работе команды в следующем спринте';
     const response = await boardPost(owner, '/api/boards', {
       data: {
         board_name: 'Extension isolated browser',
         columns: ['0', '1'],
-        column_names: ['Ideas', 'Next'],
+        column_names: ['Ideas', nextColumn],
+        column_colors: ['blue', 'blue'],
       },
     });
     expect(response.ok()).toBe(true);
@@ -108,7 +111,7 @@ for (const width of [1440, 390]) {
           60,
         ),
     );
-    const beta = await add(owner, 'Beta: короткая карточка');
+    const beta = await add(owner, 'Beta: короткая карточка', 1);
     await item(owner, alpha)
       .getByRole('button', { name: 'Показать комментарии', exact: true })
       .click();
@@ -171,7 +174,7 @@ for (const width of [1440, 390]) {
         );
       for (const page of [owner, writer, reader]) {
         await expect(page.locator('#presentation-heading')).toHaveText(
-          'Режим презентации',
+          'Режим презентации · Ideas',
         );
         await expect(page.locator('.presentation-toolbar')).not.toContainText(
           'Все участники видят эту карточку',
@@ -290,8 +293,18 @@ for (const width of [1440, 390]) {
         name: 'Минуты',
         exact: true,
       });
+      const start = minutes.locator('..').locator('button').first();
+      for (const value of ['0', '241']) {
+        await minutes.fill(value);
+        await expect(minutes).toHaveAttribute('aria-invalid', 'true');
+        await expect(minutes).toHaveAccessibleDescription(
+          'Введите целое число от 1 до 240.',
+        );
+        await expect(start).toBeDisabled();
+      }
       await minutes.fill('10');
-      await minutes.locator('..').locator('button').first().click();
+      await expect(minutes).not.toHaveAttribute('aria-invalid');
+      await start.click();
       for (const page of [owner, writer, reader])
         await expect(page.locator('.presentation-phase-timer')).toBeVisible();
       const controls = await owner
@@ -404,11 +417,15 @@ for (const width of [1440, 390]) {
         .locator('.presentation-card-choice')
         .filter({ hasText: 'Beta: короткая карточка' })
         .click();
-      for (const page of [owner, writer, reader])
+      for (const page of [owner, writer, reader]) {
         await expect(page.locator('.presentation-root')).toHaveAttribute(
           'data-card-id',
           beta,
         );
+        await expect(page.locator('#presentation-heading')).toHaveText(
+          `Режим презентации · ${nextColumn}`,
+        );
+      }
       expect(await remaining()).toBeLessThanOrEqual(beforeSwitch);
       await openCards(owner);
       await expect(

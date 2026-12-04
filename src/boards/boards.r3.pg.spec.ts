@@ -1680,7 +1680,7 @@ r3Describe('R3 durable commands, repair and activity on PostgreSQL', () => {
       ).rows[0].last_activity_at,
     ).toEqual(before);
   });
-  it('initial schema keeps sparse preference defaults, six palette values and exact revisions', async () => {
+  it('keeps sparse preference defaults and exact revisions with extensible appearance preferences', async () => {
     const actor = await f.user();
     expect(
       (
@@ -1695,11 +1695,16 @@ r3Describe('R3 durable commands, repair and activity on PostgreSQL', () => {
     expect(
       (
         await f.pool.query(
-          'SELECT palette,display_time_zone,revision::text FROM user_preferences WHERE user_id=$1',
+          'SELECT palette,visual_style,display_time_zone,revision::text FROM user_preferences WHERE user_id=$1',
           [actor.sub],
         )
       ).rows[0],
-    ).toEqual({ palette: 'default', display_time_zone: 'auto', revision: '0' });
+    ).toEqual({
+      palette: 'default',
+      visual_style: 'classic',
+      display_time_zone: 'auto',
+      revision: '0',
+    });
     await f.pool.query(
       'UPDATE user_preferences SET display_time_zone=NULL WHERE user_id=$1',
       [actor.sub],
@@ -1719,6 +1724,7 @@ r3Describe('R3 durable commands, repair and activity on PostgreSQL', () => {
       'rosewood',
       'sage',
       'lavender',
+      'future-palette',
     ]) {
       await f.pool.query(
         'INSERT INTO user_preferences(user_id,palette,revision) VALUES($1,$2,17) ON CONFLICT(user_id) DO UPDATE SET palette=EXCLUDED.palette,revision=EXCLUDED.revision',
@@ -1733,11 +1739,5 @@ r3Describe('R3 durable commands, repair and activity on PostgreSQL', () => {
         ).rows[0],
       ).toEqual({ palette, revision: '17' });
     }
-    await expect(
-      f.pool.query(
-        "UPDATE user_preferences SET palette='graphite' WHERE user_id=$1",
-        [actor.sub],
-      ),
-    ).rejects.toThrow('user_preferences_palette_check');
   });
 });

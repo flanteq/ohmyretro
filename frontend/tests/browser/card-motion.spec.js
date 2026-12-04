@@ -48,6 +48,19 @@ async function observeMotion(page) {
   // Observe the actual browser animations, without replacing their implementation.
   await page.evaluate(() => {
     window.cardMotions = [];
+    window.cardMotionAppearance = (card) => {
+      const face = getComputedStyle(card.querySelector('.card-face'));
+      const footer = getComputedStyle(card.querySelector('.card-footer'));
+      const action = getComputedStyle(card.querySelector('.card-action'));
+      return {
+        facePadding: face.padding,
+        footerPadding: footer.padding,
+        footerMargin: footer.margin,
+        footerBackground: footer.backgroundColor,
+        footerShadow: footer.boxShadow,
+        actionHeight: action.minHeight,
+      };
+    };
     const animate = (window.originalCardAnimate ||= Element.prototype.animate);
     Element.prototype.animate = function (...args) {
       const animation = animate.apply(this, args);
@@ -58,6 +71,7 @@ async function observeMotion(page) {
         frames: [],
         finished: false,
         cancelled: false,
+        appearance: window.cardMotionAppearance(this),
         background: getComputedStyle(this.querySelector('.card-face'))
           .backgroundColor,
       };
@@ -178,6 +192,9 @@ test('sorting interpolates card positions, and cross-column moves animate for bo
   const sourceColor = await card(page, 'Most votes')
     .locator('.card-face')
     .evaluate((el) => getComputedStyle(el).backgroundColor);
+  const sourceAppearance = await card(page, 'Most votes').evaluate((element) =>
+    window.cardMotionAppearance(element),
+  );
   await move(page, 'Most votes', 'Improve');
   for (const tab of [page, other]) {
     await expect(
@@ -192,10 +209,14 @@ test('sorting interpolates card positions, and cross-column moves animate for bo
     expect(flight).toBeTruthy();
     expect(flight.finished).toBe(true);
     expect(flight.background).toBe(sourceColor);
+    expect(flight.appearance).toEqual(sourceAppearance);
     const x = flight.frames.map((frame) => frame.x);
     expect(Math.max(...x) - Math.min(...x)).toBeGreaterThan(100);
   }
   await observeMotion(page);
+  const dragAppearance = await card(page, 'Most votes').evaluate((element) =>
+    window.cardMotionAppearance(element),
+  );
   await card(page, 'Most votes').dragTo(
     page.locator('.retro-column').nth(2).locator('.column-heading'),
   );
@@ -203,11 +224,11 @@ test('sorting interpolates card positions, and cross-column moves animate for bo
     page.locator('.retro-column').nth(2).locator('.card-text'),
   ).toHaveText('Most votes');
   await settled(page);
-  expect(
-    await page.evaluate(() =>
-      window.cardMotions.some((motion) => motion.floating && motion.finished),
-    ),
-  ).toBe(true);
+  const dragFlight = await page.evaluate(() =>
+    window.cardMotions.find((motion) => motion.floating && motion.finished),
+  );
+  expect(dragFlight).toBeTruthy();
+  expect(dragFlight.appearance).toEqual(dragAppearance);
   expect(errors).toEqual([]);
   await other.close();
 });

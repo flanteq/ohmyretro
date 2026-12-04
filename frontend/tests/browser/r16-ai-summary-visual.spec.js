@@ -11,9 +11,11 @@ for (const width of [1440, 390, 320])
     for (const palette of PALETTE_PRESETS.map((value) => value.value))
       for (const theme of ['light', 'dark']) {
         const language = theme === 'light' ? 'ru' : 'en';
+        const markdown = palette === 'default';
         const context = await browser.newContext({
           baseURL: test.info().project.use.baseURL,
           viewport: { width, height: 1000 },
+          hasTouch: width < 600,
         });
         try {
           const page = await context.newPage();
@@ -21,6 +23,7 @@ for (const width of [1440, 390, 320])
             palette,
             theme,
             language,
+            markdown,
             override: {
               provider: 'openai-compatible',
               model: 'model-with-long-name-for-responsive-layout-fixture',
@@ -52,6 +55,15 @@ for (const width of [1440, 390, 320])
               animations: 'disabled',
             });
           await openAiViewer(page);
+          const text = page.locator(
+            markdown ? '.ai-summary-document' : '.ai-summary-text',
+          );
+          await expect(text).toHaveCSS('font-size', '15px');
+          const [metadataBox, textBox] = await Promise.all([
+            page.locator('.ai-saved-metadata').boundingBox(),
+            text.boundingBox(),
+          ]);
+          expect(textBox.x).toBeCloseTo(metadataBox.x, 0);
           if (palette === 'default')
             await page.screenshot({
               path: test
@@ -86,6 +98,17 @@ for (const width of [1440, 390, 320])
               exact: true,
             });
           await expect(confirm).toBeEnabled();
+          const back = page.locator('.ai-consent-dialog').getByRole('button', {
+            name: language === 'ru' ? 'Назад' : 'Back',
+            exact: true,
+          });
+          await expect(back).toHaveCSS('white-space', 'nowrap');
+          const [backBox, confirmBox] = await Promise.all([
+            back.boundingBox(),
+            confirm.boundingBox(),
+          ]);
+          expect(backBox.y).toBeCloseTo(confirmBox.y, 0);
+          expect(backBox.height).toBeCloseTo(confirmBox.height, 0);
           await page.screenshot({
             path: test
               .info()

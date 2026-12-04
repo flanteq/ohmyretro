@@ -54,7 +54,7 @@ onBeforeUnmount(() => {
         :disabled="resource.state.loading"
         @click="read()"
       >
-        <Icon name="refresh" :size="16" />{{ t('app.series.refresh') }}
+        <Icon name="refresh" :size="16" />{{ t('app.refreshData') }}
       </button>
     </div>
     <p

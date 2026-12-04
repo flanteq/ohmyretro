@@ -366,6 +366,7 @@ export class ActionItemsService {
         todayUtc: rows[0].today_utc,
         today: rows[0].today,
         timeZone: this.repo.timeZone,
+        activeTotal: rows[0].active_total,
         sections: { overdue: section('overdue'), tasks: section('tasks') },
       };
       await this.sessions.final(db, user);

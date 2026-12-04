@@ -1,17 +1,32 @@
 import { Injectable } from '@nestjs/common';
 import type { PoolClient } from 'pg';
-import type { Preferences } from './preferences.types';
+import {
+  DEFAULT_PALETTE,
+  DEFAULT_VISUAL_STYLE,
+  type Preferences,
+} from './preferences.types';
 
-const SELECT = 'revision::text,palette,display_time_zone AS "timeZone"';
+export type StoredPreferences = Omit<Preferences, 'palette' | 'visualStyle'> & {
+  palette: string;
+  visualStyle: string;
+};
+
+const SELECT =
+  'revision::text,palette,display_time_zone AS "timeZone",visual_style AS "visualStyle"';
 @Injectable()
 export class PreferencesRepository {
-  async get(db: PoolClient, sub: string): Promise<Preferences> {
-    const result = await db.query<Preferences>(
+  async get(db: PoolClient, sub: string): Promise<StoredPreferences> {
+    const result = await db.query<StoredPreferences>(
       `SELECT ${SELECT} FROM user_preferences WHERE user_id=$1`,
       [sub],
     );
     return (
-      result.rows[0] ?? { revision: '0', palette: 'default', timeZone: 'auto' }
+      result.rows[0] ?? {
+        revision: '0',
+        palette: DEFAULT_PALETTE,
+        timeZone: 'auto',
+        visualStyle: DEFAULT_VISUAL_STYLE,
+      }
     );
   }
 
@@ -25,14 +40,14 @@ export class PreferencesRepository {
   async save(
     db: PoolClient,
     sub: string,
-    value: Preferences,
-  ): Promise<Preferences> {
-    const result = await db.query<Preferences>(
-      `INSERT INTO user_preferences(user_id,palette,display_time_zone,revision)
-       VALUES($1,$2,$3,1) ON CONFLICT(user_id) DO UPDATE
-       SET palette=EXCLUDED.palette,display_time_zone=EXCLUDED.display_time_zone,
+    value: StoredPreferences,
+  ): Promise<StoredPreferences> {
+    const result = await db.query<StoredPreferences>(
+      `INSERT INTO user_preferences(user_id,palette,display_time_zone,visual_style,revision)
+       VALUES($1,$2,$3,$4,1) ON CONFLICT(user_id) DO UPDATE
+       SET palette=EXCLUDED.palette,display_time_zone=EXCLUDED.display_time_zone,visual_style=EXCLUDED.visual_style,
            revision=user_preferences.revision+1 RETURNING ${SELECT}`,
-      [sub, value.palette, value.timeZone],
+      [sub, value.palette, value.timeZone, value.visualStyle],
     );
     return result.rows[0];
   }

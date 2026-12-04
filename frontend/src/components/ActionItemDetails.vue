@@ -142,10 +142,11 @@ function remove() {
         v-if="metadata && presentation?.canEditMetadata"
         type="button"
         class="text-button action-item-edit-button"
+        :aria-label="t('app.actionItems.edit')"
         :aria-disabled="inactive || undefined"
         @click="edit"
       >
-        <Icon name="edit" :size="16" />{{ t('app.actionItems.edit') }}
+        <Icon name="edit" :size="16" />{{ t('app.edit') }}
       </button>
       <RouterLink
         v-if="personal && item.boardId"

@@ -120,7 +120,7 @@ onBeforeUnmount(() => {
         :disabled="state.loading || resource.locked()"
         @click="resource.read()"
       >
-        <Icon name="refresh" :size="16" />{{ t('app.series.refresh') }}
+        <Icon name="refresh" :size="16" />{{ t('app.refreshData') }}
       </button>
     </div>
     <p v-if="state.loading" role="status">{{ t('app.loading') }}</p>
@@ -154,7 +154,8 @@ onBeforeUnmount(() => {
       </button>
       <button
         v-else
-        class="button secondary"
+        class="button"
+        :class="state.pending.operation === 'purge' ? 'danger' : 'secondary'"
         :disabled="state.busy"
         @click="retry"
       >
@@ -204,7 +205,7 @@ onBeforeUnmount(() => {
             {{ t('app.trash.restore') }}
           </button>
           <button
-            class="button secondary board-trash-purge"
+            class="button danger-outline"
             :disabled="!state.fresh || resource.locked()"
             :aria-label="`${t('app.trash.purge')}: ${row.name}`"
             @click="act(row, 'purge')"

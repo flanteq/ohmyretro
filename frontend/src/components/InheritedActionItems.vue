@@ -376,10 +376,11 @@ defineExpose({
         v-if="!externalRefresh"
         type="button"
         class="text-button"
+        :aria-label="t('app.actionItems.refresh')"
         :disabled="resource.state.loading"
         @click="foreground"
       >
-        <Icon name="refresh" :size="16" />{{ t('app.actionItems.refresh') }}
+        <Icon name="refresh" :size="16" />{{ t('app.refreshData') }}
       </button>
     </div>
     <p v-if="resource.state.loading" role="status">{{ t('app.loading') }}</p>
@@ -390,9 +391,9 @@ defineExpose({
       <section
         v-for="group in groups"
         :key="group.id"
-        class="inherited-source-group"
+        class="action-item-group inherited-source-group"
       >
-        <header class="inherited-source">
+        <header class="action-item-group-heading inherited-source">
           <h4>{{ group.board.name }}</h4>
         </header>
         <ul class="action-item-list inherited-item-list">

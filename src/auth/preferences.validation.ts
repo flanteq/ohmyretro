@@ -1,6 +1,10 @@
 import type { Request } from 'express';
 import { InputError, object } from '../common/runtime-validation';
-import { PALETTES, type PreferencesPatch } from './preferences.types';
+import {
+  isPalette,
+  isVisualStyle,
+  type PreferencesPatch,
+} from './preferences.types';
 
 export function preferenceTimeZone(value: unknown, field = 'timeZone'): string {
   if (
@@ -59,19 +63,26 @@ export function preferencesPatch(value: unknown): PreferencesPatch {
   const keys = Object.keys(value.patch);
   if (
     !keys.length ||
-    keys.some((key) => !['palette', 'timeZone'].includes(key))
+    keys.some((key) => !['palette', 'timeZone', 'visualStyle'].includes(key))
   )
     throw new InputError('VALIDATION_ERROR', 'patch', 'UNKNOWN_FIELD');
   const patch: PreferencesPatch['patch'] = {};
   if ('palette' in value.patch) {
-    if (!PALETTES.includes(value.patch.palette as (typeof PALETTES)[number]))
+    const palette = value.patch.palette;
+    if (!isPalette(palette))
       throw new InputError('VALIDATION_ERROR', 'palette', 'INVALID_VALUE');
-    patch.palette = value.patch.palette as (typeof PALETTES)[number];
+    patch.palette = palette;
   }
   if ('timeZone' in value.patch) {
     const zone = value.patch.timeZone;
     patch.timeZone =
       zone === null || zone === 'auto' ? zone : preferenceTimeZone(zone);
+  }
+  if ('visualStyle' in value.patch) {
+    const visualStyle = value.patch.visualStyle;
+    if (!isVisualStyle(visualStyle))
+      throw new InputError('VALIDATION_ERROR', 'visualStyle', 'INVALID_VALUE');
+    patch.visualStyle = visualStyle;
   }
   return { expectedRevision: value.expectedRevision, patch };
 }

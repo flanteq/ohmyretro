@@ -28,6 +28,7 @@ const props = defineProps({
   isCurrent: { type: Function, required: true },
   lazy: Boolean,
   compact: Boolean,
+  outlined: Boolean,
   exportEnabled: { type: Boolean, default: true },
   keepVisible: Boolean,
   anonymous: Boolean,
@@ -265,7 +266,7 @@ onBeforeUnmount(dispose);
       :label="menuLabel || label"
       :title="compact ? label : undefined"
       :trigger-class="
-        compact ? 'icon-button' : 'button secondary export-trigger'
+        compact && !outlined ? 'icon-button' : 'button secondary export-trigger'
       "
       align="end"
       @open="opened"
@@ -395,8 +396,8 @@ onBeforeUnmount(dispose);
   flex: 0 0 16px !important;
   width: 16px;
   height: 16px;
-  border: 1px solid var(--line);
-  border-radius: 2px;
+  border: var(--border-width) solid var(--line);
+  border-radius: var(--radius-marker);
   color: var(--primary);
 }
 .export-separator {

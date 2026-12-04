@@ -163,7 +163,7 @@ defineExpose({
   flex-direction: column;
   min-height: 0;
   min-width: 0;
-  border: 1px solid var(--line);
+  border: var(--border-width) solid var(--line);
   border-radius: var(--radius-control);
   overflow: hidden;
 }
@@ -218,7 +218,7 @@ defineExpose({
 }
 .summary-editor-host :deep(.tiptap) {
   min-height: 180px;
-  padding: 12px;
+  padding: var(--space-3);
   outline: none;
   font-size: 14px;
   line-height: 1.7;
@@ -239,10 +239,10 @@ defineExpose({
 }
 .summary-editor-host :deep(:is(h1, h2, h3)) {
   line-height: 1.4;
-  margin: 16px 0 8px;
+  margin: var(--space-4) 0 var(--space-2);
 }
 .summary-editor-host :deep(:is(ul, ol)) {
-  padding-inline-start: 24px;
+  padding-inline-start: var(--space-6);
 }
 .summary-editor-host :deep(:last-child) {
   margin-bottom: 0;

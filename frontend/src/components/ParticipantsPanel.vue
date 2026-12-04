@@ -13,7 +13,9 @@ import { t } from '../lib/i18n';
 import { boardCommandApplied } from '../lib/board-command';
 import Avatar from './Avatar.vue';
 import Icon from './Icon.vue';
+import BoardPanelHeading from './BoardPanelHeading.vue';
 const props = defineProps({ board: Object, presentation: Boolean });
+defineEmits(['close']);
 const { state, myRole, busy, command } = props.board;
 const panel = ref(null),
   open = ref(null),
@@ -158,7 +160,11 @@ onBeforeUnmount(() => {
     class="participants-panel panel"
     :aria-label="t('app.people')"
   >
-    <h2 tabindex="-1"><Icon name="users" />{{ t('app.people') }}</h2>
+    <BoardPanelHeading
+      :title="t('app.people')"
+      icon="users"
+      @close="$emit('close')"
+    />
     <section
       v-for="group in groups"
       :key="group.key"

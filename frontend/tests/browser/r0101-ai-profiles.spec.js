@@ -85,7 +85,6 @@ function badgeAppearance(badge) {
       padding: style.padding,
       radius: style.borderRadius,
       background: style.backgroundColor,
-      color: style.color,
     };
   });
 }
@@ -96,11 +95,9 @@ test('new providers require a key except a compatible connection explicitly set 
   await page.setViewportSize({ width: 1440, height: 900 });
   const fixture = await aiProfilesFixture(page);
   await openPersonalProfiles(page);
-  await page
-    .getByRole('button', { name: 'Create profile', exact: true })
-    .click();
+  await page.getByRole('button', { name: 'New profile', exact: true }).click();
   const editor = page.getByRole('dialog', {
-    name: 'Create profile',
+    name: 'New profile',
     exact: true,
   });
   const form = editor.locator('form');
@@ -235,10 +232,10 @@ test('390px create saves a connection, reveals the model in the same form and sa
   await page.goto('/profile');
   await page.getByRole('tab', { name: 'ИИ-функции', exact: true }).click();
   await page
-    .getByRole('button', { name: 'Создать профиль', exact: true })
+    .getByRole('button', { name: 'Новый профиль', exact: true })
     .click();
   const editor = page.getByRole('dialog', {
-    name: 'Создать профиль',
+    name: 'Новый профиль',
     exact: true,
   });
   const form = editor.locator('form');
@@ -376,10 +373,10 @@ test('390px create saves a connection, reveals the model in the same form and sa
 
   // Existing connections keep the visible saved transport until the owner selects an allowed option.
   await profileRow(page, 'Detailed summaries')
-    .getByRole('button', { name: 'Изменить', exact: true })
+    .getByRole('button', { name: 'Редактировать', exact: true })
     .click();
   const edit = page.getByRole('dialog', {
-    name: 'Изменить профиль',
+    name: 'Редактировать профиль',
     exact: true,
   });
   await expect(edit).not.toContainText('Сохраните модель, чтобы использовать');
@@ -432,11 +429,9 @@ test('closing after the first save keeps the configured connection editable', as
 }) => {
   const fixture = await aiProfilesFixture(page);
   await openPersonalProfiles(page);
-  await page
-    .getByRole('button', { name: 'Create profile', exact: true })
-    .click();
+  await page.getByRole('button', { name: 'New profile', exact: true }).click();
   const creator = page.getByRole('dialog', {
-    name: 'Create profile',
+    name: 'New profile',
     exact: true,
   });
   const form = creator.locator('form');
@@ -478,11 +473,9 @@ test('create can repair the saved key after a catalog failure without entering a
     catalogRequiresKey: correctedKey,
   });
   await openPersonalProfiles(page);
-  await page
-    .getByRole('button', { name: 'Create profile', exact: true })
-    .click();
+  await page.getByRole('button', { name: 'New profile', exact: true }).click();
   const editor = page.getByRole('dialog', {
-    name: 'Create profile',
+    name: 'New profile',
     exact: true,
   });
   const form = editor.locator('form');
@@ -747,8 +740,8 @@ const providerChangeCases = [
     language: 'ru',
     operation: 'remove',
     tab: 'ИИ-функции',
-    edit: 'Изменить',
-    editor: 'Изменить профиль',
+    edit: 'Редактировать',
+    editor: 'Редактировать профиль',
     provider: /^Провайдер:/,
     warning:
       'Провайдер изменился. При сохранении прежний API-ключ будет заменён. Введите ключ нового провайдера.',
@@ -1011,10 +1004,11 @@ test('long names stay available and inline profile badges align across rows', as
   });
   await expect(name).toHaveText(fastName);
   await expect(name).toHaveAttribute('title', fastName);
-  await expect(name).toHaveCSS('text-overflow', 'ellipsis');
+  await expect(name).toHaveCSS('font-weight', '400');
+  await expect(name).toHaveCSS('white-space', 'normal');
   await expect
     .poll(() => name.evaluate((node) => node.scrollWidth > node.clientWidth))
-    .toBe(true);
+    .toBe(false);
   for (const width of [1440, 761]) {
     await page.setViewportSize({ width, height: 900 });
     const [nameBox, typeBox, defaultBox, nextTypeBox, rowBox, actionsBox] =
@@ -1026,7 +1020,10 @@ test('long names stay available and inline profile badges align across rows', as
         row.boundingBox(),
         row.locator('.ai-actions').boundingBox(),
       ]);
-    expect(nameBox.width).toBeLessThanOrEqual(rowBox.width * 0.3 + 1);
+    expect(nameBox.height).toBeGreaterThan(21);
+    expect(actionsBox.x + actionsBox.width).toBeLessThanOrEqual(
+      rowBox.x + rowBox.width + 1,
+    );
     expect(typeBox.x).toBeGreaterThanOrEqual(nameBox.x + nameBox.width);
     expect(defaultBox.x).toBeGreaterThanOrEqual(typeBox.x + typeBox.width);
     expect(defaultBox.x + defaultBox.width).toBeLessThanOrEqual(actionsBox.x);
@@ -1072,6 +1069,10 @@ test('mobile deletion in Russian can cancel and leaves the default unset', async
   const phaseBadge = await badgeAppearance(
     page.locator('.board-tile .tile-badges .phase-label').first(),
   );
+  const newBoard = page.getByRole('button', { name: 'Новая доска' });
+  const createBackground = await newBoard.evaluate(
+    (button) => getComputedStyle(button).backgroundColor,
+  );
   await page.goto('/profile');
   await page.getByRole('tab', { name: 'ИИ-функции', exact: true }).click();
   const heading = page.getByRole('heading', {
@@ -1079,11 +1080,13 @@ test('mobile deletion in Russian can cancel and leaves the default unset', async
     exact: true,
   });
   const create = page.getByRole('button', {
-    name: 'Создать профиль',
+    name: 'Новый профиль',
     exact: true,
   });
   await expect(heading).toBeVisible();
   await expect(create).toBeVisible();
+  await expect(create).toHaveCSS('background-color', createBackground);
+  await expect(create.locator('svg')).toHaveCSS('width', '16px');
   const [headingBox, createBox] = await Promise.all([
     heading.boundingBox(),
     create.boundingBox(),
@@ -1096,10 +1099,12 @@ test('mobile deletion in Russian can cancel and leaves the default unset', async
   ).toBeLessThan(2);
   const current = profileRow(page, 'Fast summaries');
   const remove = current.getByRole('button', { name: 'Удалить', exact: true });
-  const edit = current.getByRole('button', { name: 'Изменить', exact: true });
+  const edit = current.getByRole('button', { name: 'Редактировать', exact: true });
   await expect(current).toHaveCSS('border-top-width', '0px');
   await expect(remove).toBeVisible();
   await expect(edit).toBeVisible();
+  await expect(remove).toHaveClass('button danger-outline');
+  await expect(edit).toHaveClass('button secondary');
   const [removeBox, editBox] = await Promise.all([
     remove.boundingBox(),
     edit.boundingBox(),
@@ -1121,6 +1126,9 @@ test('mobile deletion in Russian can cancel and leaves the default unset', async
   });
   await remove.click();
   await expect(confirmation).toBeVisible();
+  await expect(
+    confirmation.getByRole('button', { name: 'Удалить', exact: true }),
+  ).toHaveClass('button danger');
   expect(fixture.profileWrites).toEqual([]);
   await page.keyboard.press('Escape');
   await expect(confirmation).toHaveCount(0);

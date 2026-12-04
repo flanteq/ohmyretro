@@ -30,6 +30,13 @@ Pick a coherent set of discriminators and follow them through related screens:
 
 These are design opportunities. Choose based on existing UI and the owner's preferences, not as an order to rewrite everything.
 
+## Classic visual system
+
+- Panels and dialog shells use a 10 px radius, cards use 7 px, and buttons and inputs use 6 px. Badges use 4 px and small color markers use 2 px. Keep these shared roles when adding or reviewing components.
+- Panel, card, menu, and dialog shadows have different purposes. Use the existing shadow tokens and check their separation in both modes. Standalone and nested ideas share a card surface and an author-and-action row. Indentation and stack layers convey the grouping.
+- The column heading and counter carry most of the column color. The column body uses a 7% tint in both modes. Keep the heading and counter colors independent of the body tint through `--column-heading-tint`, `--column-count-tint`, and `--column-tint`. The card edge remains another cue for column membership. Keep radius, type, and spacing independent of the selected palette and column colors.
+- Use the accepted Classic screens as a visual baseline. Read `frontend/src/style.css` for the live tokens. When available, `docs-internal/1.0.0/r01-02-visual-system.md` records the approval, exact values, and comparison screens.
+
 ## TunnelSlate comparison policy
 
 TunnelSlate is a separate infrastructure-management project. It is known to have felt too visually similar to an early version of OhMyRetro. That is a *design risk*, not evidence of its exact colors, spacing, typography, or component styles.

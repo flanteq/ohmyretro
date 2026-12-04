@@ -62,29 +62,43 @@ test('sidebar radii match columns on desktop and mobile, and stacks open and clo
     name: 'Управление',
     exact: true,
   });
+  const panels = [
+    [people, page.locator('.participants-panel')],
+    [controls, page.locator('.board-aside')],
+  ];
   for (const width of [1600, 390]) {
     await page.setViewportSize({ width, height: 950 });
-    if ((await people.getAttribute('aria-expanded')) === 'false')
-      await people.click();
-    await controls.click();
-    await expect(
-      page.locator('.sidebar-enter-active, .sidebar-leave-active'),
-    ).toHaveCount(0);
-    const radii = await page
-      .locator('.participants-panel, .board-aside, .retro-column')
-      .evaluateAll((elements) =>
-        elements.map((element) => getComputedStyle(element).borderRadius),
+    const panelRadius = await page
+      .locator('html')
+      .evaluate((element) =>
+        getComputedStyle(element).getPropertyValue('--radius-panel').trim(),
       );
-    expect(new Set(radii)).toEqual(new Set(['6px']));
-    const widths = await page
-      .locator('.participants-panel, .board-aside')
-      .evaluateAll((panels) =>
-        panels.map((panel) => panel.getBoundingClientRect().width),
+    const columnRadii = await page
+      .locator('.retro-column')
+      .evaluateAll((columns) =>
+        columns.map((column) => getComputedStyle(column).borderRadius),
       );
+    expect(columnRadii).toEqual([panelRadius, panelRadius]);
+
+    // Narrow viewports open one overlay at a time.
+    const widths = [];
+    for (const [trigger, panel] of panels) {
+      if ((await trigger.getAttribute('aria-expanded')) !== 'true')
+        await trigger.click();
+      await expect(panel).toBeVisible();
+      await expect(
+        page.locator('.sidebar-enter-active, .controls-slot-enter-active'),
+      ).toHaveCount(0);
+      await expect(panel).toHaveCSS('border-radius', panelRadius);
+      widths.push(
+        await panel.evaluate(
+          (element) => element.getBoundingClientRect().width,
+        ),
+      );
+      await trigger.click();
+      await expect(panel).toBeHidden();
+    }
     expect(widths[0]).toBeCloseTo(widths[1], 0);
-    await controls.click();
-    await people.click();
-    await expect(page.locator('.people-sidebar')).toHaveCount(0);
   }
   await page.setViewportSize({ width: 1600, height: 950 });
   const parent = page.locator(`[data-card-id="${parentId}"]`);

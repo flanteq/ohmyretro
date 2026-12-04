@@ -120,6 +120,29 @@ Do not claim unexecuted or skipped checks passed. Distinguish reproduced defects
   comments on grouped child cards are intentionally prohibited. Icebreakers
   appear only in preparation; the next phase's timer does not start automatically.
 - Apply `.agents/skills/ui-design-identity/SKILL.md` to frontend design work.
+- Style full buttons by the effect of the action. Use `button primary` for
+  starting creation and for the main confirmation, `button secondary` for
+  ordinary actions such as changing, refreshing and going back, and the
+  established danger variants for destructive actions. A visible destructive
+  entry point uses `button danger-outline`. The final destructive confirmation
+  uses `button danger`.
+- Use a plus icon and consistent labels for entry points that open
+  a creation form, such as «Новая доска», «Новая задача» and «Новый профиль».
+  Use «Редактировать» for ordinary editing and «Обновить» for refreshing data.
+  Add the object to a label when needed to distinguish actions, including in
+  accessible names. Use action verbs for confirmations and keep neutral styling
+  for reversible filter and draft controls.
+- Keep full confirmation buttons visible and disabled while submission is unavailable.
+  Hide inline add actions when the form reaches its item limit.
+- Use the shared `Modal` shell, compact form spacing and `.modal-actions` for
+  dialog footers. Follow the confirmed AI Summary consent dialog for visual
+  density and action hierarchy. Choose the width and scrolling behavior that
+  the content needs, including long forms and editors.
+- When a visual issue is reported, review the same component or action across
+  the app. Reuse shared components, rules and tokens for visual variants that
+  have the same purpose. Keep geometry and typography tokens independent of
+  palette colors, light and dark modes, and personal board colors. Record
+  context-specific exceptions with the reason they need a different variant.
 - Use the established `Dropdown` and shared selection adapter instead of native
   HTML `select`. Preserve keyboard interaction, accessible names and selection,
   Escape/outside-click dismissal, focus return and placement in dialogs and
