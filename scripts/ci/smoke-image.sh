@@ -31,6 +31,14 @@ cleanup() {
       printf 'Smoke cleanup failed. Project: %s. Temporary files: %s\n' "$project" "$SMOKE_RUN_DIR" >&2
       exit 1
     fi
+    # The API container may own directories beneath the test avatar bind mount.
+    if ! docker run --rm --network none --entrypoint sh \
+      --mount "type=bind,source=$SMOKE_RUN_DIR/avatars,target=/smoke-avatars" \
+      "$IMAGE_SMOKE_IMAGE" -ec 'find /smoke-avatars -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +'
+    then
+      printf 'Smoke avatar cleanup failed. Temporary files: %s\n' "$SMOKE_RUN_DIR" >&2
+      exit 1
+    fi
   fi
   rm -rf -- "$SMOKE_RUN_DIR"
   exit "$result"
