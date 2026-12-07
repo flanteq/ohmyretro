@@ -517,7 +517,7 @@ const searchAvailable = computed(
     board.isCurrent() &&
     status.value !== 'paused' &&
     !presentationActive.value &&
-    route.params.id.toLowerCase() === boardId,
+    route.params.id?.toLowerCase() === boardId,
 );
 const searchResetKey = computed(() =>
   JSON.stringify([
