@@ -504,4 +504,26 @@ r3Describe('R6 durable participation and export PostgreSQL barriers', () => {
       await operation.catch(() => {});
     }
   });
+
+  it.each(['markdown', 'pdf'] as const)(
+    'fences %s handoff after expiry even after a valid frozen export',
+    async (format) => {
+      const board = await f.board(owner, 'closed');
+      const frozen = await repo.capture(
+        board.id,
+        owner,
+        exportOptions({ format }),
+        signal(),
+      );
+      await f.pool.query(
+        'UPDATE boards SET expires_at=clock_timestamp() WHERE id=$1',
+        [board.id],
+      );
+      const send = jest.fn();
+      await expect(
+        repo.handoff(board.id, owner, frozen, signal(), send),
+      ).rejects.toThrow('BOARD_NOT_FOUND');
+      expect(send).not.toHaveBeenCalled();
+    },
+  );
 });

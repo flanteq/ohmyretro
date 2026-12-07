@@ -1,4 +1,4 @@
-import { Injectable, Optional } from '@nestjs/common';
+import { Injectable, Logger, Optional } from '@nestjs/common';
 import { Cron } from '@nestjs/schedule';
 import type { AuthUserExtended } from '../../auth/auth.context';
 import { SessionService } from '../../auth/session.service';
@@ -17,6 +17,7 @@ import { revision } from '../../action-items/validation';
 import type { CommandReceipt } from '../boards.types';
 import { BoardTrashRepository } from './board-trash.repository';
 import {
+  assertGuestBoardUnexpired,
   assertLifecycleGeneration,
   lifecycleGeneration,
   type LifecycleBoard,
@@ -49,6 +50,7 @@ type LifecycleMutation = CommandInput & {
 @Injectable()
 export class BoardTrashService {
   private sweeping = false;
+  private readonly logger = new Logger(BoardTrashService.name);
   constructor(
     private readonly repo: BoardTrashRepository,
     private readonly boards: BoardsRepository,
@@ -119,6 +121,7 @@ export class BoardTrashService {
           await db.query("SET LOCAL lock_timeout='2s'");
           await this.sessions.lock(db, user);
           const board = await this.repo.lock(db, id);
+          if (board) await assertGuestBoardUnexpired(db, board);
           const old = (
             await db.query<CommandReceipt>(
               `SELECT * FROM board_command_receipts WHERE actor_id=$1 AND scope=$2 AND operation=$3 AND command_id=$4`,
@@ -325,10 +328,12 @@ export class BoardTrashService {
     if (this.sweeping) return 0;
     this.sweeping = true;
     let count = 0;
+    let failed = 0;
+    let unknown = 0;
     try {
       for (const candidate of await this.repo.expiredBatch()) {
-        await this.coordinator
-          .run(candidate.id, () =>
+        try {
+          const removed = await this.coordinator.run(candidate.id, () =>
             this.boards.transaction(async (db) => {
               await db.query("SET LOCAL lock_timeout='2s'");
               const board = await this.repo.lock(db, candidate.id);
@@ -337,13 +342,32 @@ export class BoardTrashService {
                 board.trashed_at === null ||
                 lifecycleGeneration(board) !== candidate.generation
               )
-                return;
+                return false;
               await this.repo.lockSeries(db, board);
-              if (await this.repo.purge(db, board, true)) count++;
+              return this.repo.purge(db, board, true);
             }),
-          )
-          .catch(() => {});
+          );
+          if (removed) count++;
+        } catch (error) {
+          const failure = error as { commitUnknown?: boolean; code?: string };
+          if (failure?.commitUnknown) unknown++;
+          else failed++;
+          this.logger.warn({
+            message: 'Expired board trash purge failed',
+            unknownCommit: !!failure?.commitUnknown,
+            sqlstate: /^[0-9A-Z]{5}$/.test(failure?.code ?? '')
+              ? failure.code
+              : undefined,
+          });
+        }
       }
+      if (count || failed || unknown)
+        this.logger.log({
+          message: 'Expired board trash purge completed',
+          deleted: count,
+          failed,
+          unknownCommit: unknown,
+        });
       return count;
     } finally {
       this.sweeping = false;

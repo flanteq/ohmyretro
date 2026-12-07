@@ -65,6 +65,7 @@ export class BoardCoordinator {
     this.anonymousBoards.delete(boardId);
   }
   private deletedBoards = new Set<string>();
+  private expiringBoards = new Map<string, 'sent' | 'deferred' | 'scheduled'>();
   private publishFailures = new Set<string>();
   private deletedHandler: (boardId: string) => void = () => {};
   private reconciler: (context: BoardTransaction) => Promise<void> = () =>
@@ -128,8 +129,23 @@ export class BoardCoordinator {
       } finally {
         const changes = this.pending.get(boardId) ?? [];
         this.pending.delete(boardId);
-        this.publish(boardId, changes);
-        if (this.deletedBoards.delete(boardId)) this.deletedHandler(boardId);
+        const deleted = this.deletedBoards.delete(boardId);
+        const expiry = this.expiringBoards.get(boardId);
+        if (expiry === 'sent') this.finishExpiry(boardId);
+        else if (expiry === 'deferred') {
+          this.expiringBoards.set(boardId, 'scheduled');
+          // The admitted command settles its ACK before the client sees the
+          // terminal signal and may close its transport.
+          setImmediate(() => {
+            this.signal(boardId, 'event:board:expired', {
+              code: 'BOARD_NOT_FOUND',
+            });
+            this.finishExpiry(boardId);
+          }).unref();
+        } else if (!expiry) {
+          this.publish(boardId, changes);
+          if (deleted) this.deletedHandler(boardId);
+        }
       }
     });
   }
@@ -184,6 +200,8 @@ export class BoardCoordinator {
     else this.publish(boardId, changes);
   }
   signal(boardId: string, event: string, payload: unknown, volatile = false) {
+    if (event !== 'event:board:expired' && this.expiringBoards.has(boardId))
+      return;
     for (const sub of this.subscriptions.values())
       if (sub.boardId === boardId) {
         try {
@@ -264,6 +282,25 @@ export class BoardCoordinator {
     this.presentation.delete(boardId);
     if (this.pending.has(boardId)) this.deletedBoards.add(boardId);
     else this.deletedHandler(boardId);
+  }
+  isExpiring(boardId: string) {
+    return this.expiringBoards.has(boardId);
+  }
+  expired(boardId: string, deferUntilAck = false) {
+    if (this.expiringBoards.has(boardId)) return;
+    if (this.pending.has(boardId)) {
+      this.expiringBoards.set(boardId, deferUntilAck ? 'deferred' : 'sent');
+      if (deferUntilAck) return;
+    }
+    this.signal(boardId, 'event:board:expired', { code: 'BOARD_NOT_FOUND' });
+    if (!this.pending.has(boardId)) this.finishExpiry(boardId);
+  }
+  private finishExpiry(boardId: string) {
+    this.expiringBoards.delete(boardId);
+    this.deletedHandler(boardId);
+    this.edits.invalidate(boardId);
+    this.markers.delete(boardId);
+    this.presentation.delete(boardId);
   }
   stopPresentation(boardId: string) {
     const plan = this.presentation.prepareSystemStop(boardId);

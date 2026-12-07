@@ -4,6 +4,39 @@
 
 ## [unreleased]
 
+## [1.2.1]
+
+### Fixed
+
+- Retry a failed initial page load at the original address. If navigation fails
+  later, the current page stays available while you retry.
+
+- Boards open when browser storage is unavailable. New card and comment drafts
+  stay available in the current tab and can still be submitted.
+
+- My Boards stays usable when a background refresh takes over an ongoing
+  refresh after a board is restored from Trash.
+
+- My Boards preserves keyboard focus when a background refresh returns
+  unchanged profile preferences.
+
+- A temporary disconnect of the last presentation leader preserves the
+  reconnection window when it overlaps a server check.
+
+- Guest boards become inaccessible at their expiry time across the app,
+  including for participants who already have the board open. Scheduled
+  cleanup removes the data later.
+
+- Scheduled board maintenance continues when processing one board fails.
+  Trash cleanup reports confirmed deletions and counts uncertain outcomes
+  separately.
+
+- Move the profile photo within the crop frame with the arrow keys. Hold Shift
+  for larger steps.
+
+- Connected boards receive individual avatar changes without reloading the
+  whole board when their state is current.
+
 ## [1.2.0]
 
 ### Changed

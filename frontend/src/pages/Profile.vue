@@ -87,10 +87,12 @@ const cropping = ref(false),
   scale = ref(1),
   busy = ref(false),
   fileInput = ref(null),
+  uploadButton = ref(null),
   offsetX = ref(0),
   offsetY = ref(0),
   cropBaseline = ref(null);
 const cropError = useFormError();
+const cropHintId = useId();
 const { form: cropForm } = cropError;
 let image, sourceUrl, pointer;
 const actorSession = captureSession();
@@ -305,16 +307,37 @@ async function select(event) {
   image.src = sourceUrl;
 }
 function panStart(event) {
+  if (busy.value) return;
   canvas.value.setPointerCapture(event.pointerId);
   pointer = { x: event.clientX, y: event.clientY };
 }
 function pan(event) {
   if (!pointer) return;
   const ratio = 256 / canvas.value.getBoundingClientRect().width;
-  offsetX.value += (event.clientX - pointer.x) * ratio;
-  offsetY.value += (event.clientY - pointer.y) * ratio;
+  movePhoto(
+    (event.clientX - pointer.x) * ratio,
+    (event.clientY - pointer.y) * ratio,
+  );
   pointer = { x: event.clientX, y: event.clientY };
+}
+function movePhoto(dx, dy) {
+  if (busy.value) return;
+  offsetX.value += dx;
+  offsetY.value += dy;
   draw();
+}
+const arrowSteps = {
+  ArrowLeft: [-1, 0],
+  ArrowRight: [1, 0],
+  ArrowUp: [0, -1],
+  ArrowDown: [0, 1],
+};
+function panWithKeyboard(event) {
+  const direction = arrowSteps[event.key];
+  if (!direction || event.metaKey || event.ctrlKey || event.altKey) return;
+  event.preventDefault();
+  const step = event.shiftKey ? 16 : 1;
+  movePhoto(direction[0] * step, direction[1] * step);
 }
 async function save() {
   if (busy.value || !isCurrent()) return;
@@ -419,10 +442,11 @@ async function remove() {
               ref="fileInput"
               type="file"
               accept="image/png,image/jpeg"
-              class="visually-hidden"
+              hidden
               :aria-label="t('app.upload')"
               @change="select"
             /><button
+              ref="uploadButton"
               class="button secondary"
               :disabled="busy"
               @click="fileInput.click()"
@@ -529,6 +553,7 @@ async function remove() {
     <Modal
       v-if="cropping"
       :title="t('app.avatarCrop')"
+      :return-focus="uploadButton"
       :close-disabled="cropCloseDisabled"
       @close="closeCrop"
       ><div ref="cropForm">
@@ -537,12 +562,19 @@ async function remove() {
             ref="canvas"
             width="256"
             height="256"
-            :aria-label="t('app.avatarCrop')"
+            tabindex="0"
+            autofocus
+            role="application"
+            :aria-label="t('app.avatarPosition')"
+            :aria-describedby="cropHintId"
+            :aria-disabled="busy"
+            @keydown="panWithKeyboard"
             @pointerdown="panStart"
             @pointermove="pan"
             @pointerup="pointer = null"
             @pointercancel="pointer = null"
           ></canvas>
+          <p :id="cropHintId" class="hint">{{ t('app.avatarPositionHint') }}</p>
         </div>
         <label class="form-field"
           >{{ t('app.scale')
@@ -552,6 +584,7 @@ async function remove() {
             min="1"
             max="4"
             step="0.01"
+            :disabled="busy"
             @input="draw"
         /></label>
         <FormError :error="cropError.state" />
@@ -576,3 +609,16 @@ async function remove() {
     >
   </div>
 </template>
+<style scoped>
+.crop-preview {
+  gap: var(--space-3);
+  text-align: center;
+}
+.crop-preview canvas {
+  box-shadow: 0 0 0 1px var(--line);
+}
+.crop-preview canvas:focus-visible {
+  outline: 3px solid var(--focus);
+  outline-offset: 3px;
+}
+</style>

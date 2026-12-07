@@ -1,4 +1,7 @@
 import {
+  assertActiveBoard,
+  assertGuestBoardUnexpired,
+  expiredGuestBoardSql,
   assertLifecycleGeneration,
   lifecycleGeneration,
 } from '../boards/trash/board-lifecycle';
@@ -173,7 +176,9 @@ export class AiSummaryService implements OnApplicationBootstrap {
     const rows = (
       await this.repo.pool.query<{ board_id: string }>(
         `SELECT board_id FROM ai_summary_jobs
-      WHERE terminal_at IS NULL AND board_id>$1 ORDER BY board_id LIMIT 100`,
+      WHERE terminal_at IS NULL AND board_id>$1
+        AND EXISTS(SELECT 1 FROM boards b WHERE b.id=board_id AND NOT ${expiredGuestBoardSql()})
+      ORDER BY board_id LIMIT 100`,
         [this.sweepCursor],
       )
     ).rows;
@@ -181,7 +186,10 @@ export class AiSummaryService implements OnApplicationBootstrap {
       try {
         await this.repo.transaction(async (db) => {
           const board = await this.repo.board(db, row.board_id, true);
-          if (board) await this.reconcile(db, board);
+          if (board) {
+            await assertGuestBoardUnexpired(db, board);
+            await this.reconcile(db, board);
+          }
         });
       } catch {
         console.warn('[ai-summary] Board reconciliation deferred');
@@ -193,6 +201,7 @@ export class AiSummaryService implements OnApplicationBootstrap {
         : '00000000-0000-0000-0000-000000000000';
     await this.repo.pool.query(`DELETE FROM ai_summary_jobs j WHERE j.id IN
       (SELECT old.id FROM ai_summary_jobs old WHERE old.terminal_at<clock_timestamp()-interval '30 days'
+       AND EXISTS(SELECT 1 FROM boards b WHERE b.id=old.board_id AND NOT ${expiredGuestBoardSql()})
        AND EXISTS(SELECT 1 FROM ai_summary_jobs newer WHERE newer.board_id=old.board_id AND newer.enqueue_revision>old.enqueue_revision)
        ORDER BY old.terminal_at LIMIT 100)`);
     return rows.length;
@@ -322,14 +331,8 @@ export class AiSummaryService implements OnApplicationBootstrap {
     owner = false,
   ) {
     const board = await this.repo.board(db, id);
-    if (
-      !board ||
-      board.trashed_at != null ||
-      (board.is_guest &&
-        board.expires_at &&
-        board.expires_at.getTime() <= Date.now())
-    )
-      throw new Error('BOARD_NOT_FOUND');
+    assertActiveBoard(board);
+    await assertGuestBoardUnexpired(db, board);
     const role = await this.repo.role(db, board, user.sub);
     if (!role) throw new Error('ACCESS_DENIED');
     if (owner && role !== 'owner')

@@ -1,5 +1,10 @@
-import { createApp } from 'vue';
-import { createRouter, createWebHistory } from 'vue-router';
+import { createApp, reactive } from 'vue';
+import {
+  createRouter,
+  createWebHistory,
+  isNavigationFailure,
+  NavigationFailureType,
+} from 'vue-router';
 import PrimeVue from 'primevue/config';
 import App from './App.vue';
 import Login from './pages/Login.vue';
@@ -27,8 +32,16 @@ export const router = createRouter({
     { path: '/:pathMatch(.*)*', component: NotFound },
   ],
 });
+const navigationRecovery = reactive({ target: null, busy: false });
+let latestNavigation;
 router.beforeEach(async (to) => {
-  await loadSession();
+  latestNavigation = to;
+  try {
+    await loadSession();
+  } catch {
+    if (to === latestNavigation) navigationRecovery.target = to.fullPath;
+    return false;
+  }
   if (session.suspended) return false;
   if (to.meta.auth && !session.user)
     return { path: '/', query: { redirect: to.fullPath } };
@@ -36,13 +49,28 @@ router.beforeEach(async (to) => {
     return safeRedirect(to.query.redirect);
   }
 });
-router.onError(() => {
-  const root = document.getElementById('app');
-  if (!root.childElementCount) {
-    const button = document.createElement('button');
-    button.textContent = 'Connection failed · Retry';
-    button.onclick = () => location.reload();
-    root.append(button);
-  }
+router.afterEach((_to, _from, failure) => {
+  if (
+    !failure ||
+    isNavigationFailure(failure, NavigationFailureType.duplicated)
+  )
+    navigationRecovery.target = null;
 });
-createApp(App).use(PrimeVue, { unstyled: true }).use(router).mount('#app');
+router.onError((_error, to) => {
+  navigationRecovery.target = to.fullPath;
+});
+async function retryNavigation() {
+  if (!navigationRecovery.target || navigationRecovery.busy) return;
+  navigationRecovery.busy = true;
+  try {
+    await router.push(navigationRecovery.target);
+  } catch {
+    // The router's error handler keeps the failed target available for retry.
+  } finally {
+    navigationRecovery.busy = false;
+  }
+}
+createApp(App, { navigationRecovery, retryNavigation })
+  .use(PrimeVue, { unstyled: true })
+  .use(router)
+  .mount('#app');

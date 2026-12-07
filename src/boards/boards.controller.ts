@@ -121,9 +121,23 @@ export class BoardsController {
       );
     assertLifecycleGeneration(current, body.expectedLifecycleGeneration);
     const board = await this.boardsRepo.getBoardPassword(body.boardId);
+    if (!board)
+      throw new HttpException(
+        commandError(new Error('BOARD_NOT_FOUND'), body.commandId),
+        404,
+      );
     if (!board?.password_hash)
       throw new ForbiddenException('BOARD_INVALID_PASSWORD');
     const isValid = await bcrypt.compare(body.password, board.password_hash);
+    if (
+      !isValid &&
+      current.is_guest &&
+      !(await this.boardsRepo.getBoardById(body.boardId))
+    )
+      throw new HttpException(
+        commandError(new Error('BOARD_NOT_FOUND'), body.commandId),
+        404,
+      );
     if (!isValid) throw new ForbiddenException('BOARD_INVALID_PASSWORD');
     const result = await this.boardsGateway.httpPasswordJoin(
       body.boardId,

@@ -190,11 +190,7 @@ r2Describe('R2 owned PostgreSQL pool', () => {
 
   it('rolls back a statement timeout and reuses a healthy connection', async () => {
     const f = await r2Target();
-    const db = new DbService({
-      ...f.config,
-      statement_timeout: 80,
-      query_timeout: 1000,
-    });
+    const db = new DbService(f.config);
     const id = randomUUID();
     const held = await db.pool.connect();
     try {
@@ -203,6 +199,7 @@ r2Describe('R2 owned PostgreSQL pool', () => {
         "INSERT INTO users(id,name,type) VALUES($1,'R2 SQL rollback','guest')",
         [id],
       );
+      await held.query("SET LOCAL statement_timeout = '80ms'");
       await expect(
         held.query<Record<string, unknown>>('SELECT pg_sleep(0.4)'),
       ).rejects.toMatchObject({
@@ -350,11 +347,7 @@ r2Describe('R2 owned PostgreSQL pool', () => {
 
   it('rolls back a real R1 save timeout without a mutation event, then saves successfully', async () => {
     const f = await r2Target();
-    const db = new DbService({
-      ...f.config,
-      statement_timeout: 80,
-      query_timeout: 1000,
-    });
+    const db = new DbService(f.config);
     const board = await r2Board(db);
     try {
       const edit = await board.gateway.handleEditStart(
@@ -367,13 +360,30 @@ r2Describe('R2 owned PostgreSQL pool', () => {
       const original = board.cards.editCard.bind(
         board.cards,
       ) as typeof board.cards.editCard;
-      let wrote = false;
+      let writtenText: string | undefined;
+      let saveClient: PoolClient | undefined;
+      let originalTimeout: string | undefined;
+      let timeoutError: unknown;
       const fail = jest
         .spyOn(board.cards, 'editCard')
         .mockImplementationOnce(async (...args) => {
           const card = await original(...args);
-          wrote = true;
-          await args[3]!.query<Record<string, unknown>>('SELECT pg_sleep(0.4)');
+          writtenText = card.text;
+          const client = args[3];
+          if (!client) throw new Error('Missing SAVE transaction client');
+          saveClient = client;
+          originalTimeout = (
+            await client.query<{ statement_timeout: string }>(
+              'SHOW statement_timeout',
+            )
+          ).rows[0].statement_timeout;
+          await client.query("SET LOCAL statement_timeout = '80ms'");
+          try {
+            await client.query('SELECT pg_sleep(0.4)');
+          } catch (error) {
+            timeoutError = error;
+            throw error;
+          }
           return card;
         });
       const data = {
@@ -392,7 +402,21 @@ r2Describe('R2 owned PostgreSQL pool', () => {
         (await board.cards.getCardById(board.boardId, board.card.id)).text,
       ).toBe('R2 existing text');
       expect(fail).toHaveBeenCalledTimes(1);
-      expect(wrote).toBe(true);
+      expect(writtenText).toBe(data.text);
+      expect(timeoutError).toMatchObject({ code: '57014' });
+      const reused = await db.pool.connect();
+      try {
+        expect(reused).toBe(saveClient);
+        expect(
+          (
+            await reused.query<{ statement_timeout: string }>(
+              'SHOW statement_timeout',
+            )
+          ).rows[0].statement_timeout,
+        ).toBe(originalTimeout);
+      } finally {
+        reused.release();
+      }
       fail.mockRestore();
       expect(
         await board.gateway.handleEditSave(

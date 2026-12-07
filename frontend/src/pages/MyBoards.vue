@@ -706,8 +706,9 @@ onBeforeUnmount(() => {
 async function load(group, page, quiet = false) {
   if (group) pages[group] = page;
   const sequence = ++loadSequence,
-    epoch = accessEpoch;
-  if (!quiet) loading.value = true;
+    epoch = accessEpoch,
+    blocking = !quiet || loading.value;
+  loading.value = blocking;
   failed.value = false;
   try {
     const filtered = filtersActive(
@@ -765,14 +766,15 @@ async function load(group, page, quiet = false) {
       pageTarget.value = String(pages.all);
     }
   } catch (error) {
-    if (!isCurrent() || sequence !== loadSequence) return;
-    if (!quiet) {
+    if (!isCurrent() || sequence !== loadSequence || epoch !== accessEpoch)
+      return;
+    if (blocking) {
       failed.value = !groups.value.length;
       report(error);
     }
   } finally {
     if (isCurrent() && sequence === loadSequence) {
-      if (!quiet) loading.value = false;
+      loading.value = false;
       scheduleAiPage();
     }
   }
@@ -863,7 +865,7 @@ onCalendarChange(() => {
   foreground();
 });
 watch(
-  () => [displayContextEpoch.value, preferences.value?.revision],
+  [displayContextEpoch, () => preferences.value?.revision],
   () => {
     loadSequence++;
     pages.all = 1;

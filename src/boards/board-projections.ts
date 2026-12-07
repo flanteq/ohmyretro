@@ -527,6 +527,8 @@ export function projectEvent(event: string, value: unknown): unknown {
       return fields(value, ['boardId']);
     case 'event:board:delete':
       return fields(value, ['boardId', 'reason', 'lifecycleGeneration']);
+    case 'event:board:expired':
+      return fields(value, ['code']);
     case 'state:board:visibility':
     case 'state:board:timer-settings':
     case 'state:board:phase':

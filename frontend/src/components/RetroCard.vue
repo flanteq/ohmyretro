@@ -21,6 +21,7 @@ import Dropdown from './Dropdown.vue';
 import { confirmAction } from '../lib/confirmation';
 import { t } from '../lib/i18n';
 import { session, report } from '../lib/session';
+import { boardComposerDraft } from '../lib/board-composer-draft';
 import { boardCommandApplied } from '../lib/board-command';
 import { INPUT_LIMITS, validateText } from '../lib/input-validation';
 import {
@@ -159,8 +160,7 @@ function runAction(callback) {
 const expanded = ref(false),
   liking = ref(false),
   removingComment = ref(null),
-  commentsOpen = ref(false),
-  commentText = ref('');
+  commentsOpen = ref(false);
 const effectiveExpanded = computed(() => presenting.value || expanded.value);
 const effectiveCommentsOpen = computed(
   () =>
@@ -390,10 +390,14 @@ const localView = {
   },
 };
 let unregisterView;
+let disposed = false;
 onMounted(() => {
   unregisterView = props.board.registerCardView?.(props.card.id, localView);
 });
-onBeforeUnmount(() => unregisterView?.());
+onBeforeUnmount(() => {
+  disposed = true;
+  unregisterView?.();
+});
 const liked = computed(() => likedByMe(props.card, session.user.id));
 const hiddenVotes = computed(() => votesHidden(state.board));
 const visibilityChanging = ref(false);
@@ -410,12 +414,9 @@ watch(
   },
   { flush: 'sync' },
 );
-const commentDraftKey = `retro-comment:${session.user.id}:${props.card.id}`;
-commentText.value = localStorage.getItem(commentDraftKey) || '';
-watch(commentText, (value) =>
-  value
-    ? localStorage.setItem(commentDraftKey, value)
-    : localStorage.removeItem(commentDraftKey),
+const commentText = boardComposerDraft(
+  state.board.id,
+  `retro-comment:${session.user.id}:${props.card.id}`,
 );
 async function addComment() {
   const submitted = commentText.value;
@@ -437,7 +438,8 @@ async function addComment() {
     boardCommandApplied(
       await command('comment:create', { cardId: props.card.id, text }),
     );
-  if (applied && commentText.value === submitted) commentText.value = '';
+  if (applied && !disposed && commentText.value === submitted)
+    commentText.value = '';
   if (
     applied &&
     props.presentationMode === 'root' &&

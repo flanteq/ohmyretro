@@ -11,6 +11,7 @@ import Avatar from './components/Avatar.vue';
 import ConfirmationDialog from './components/ConfirmationDialog.vue';
 import { dismissConfirmation } from './lib/confirmation';
 import { preferences } from './lib/preferences';
+defineProps({ navigationRecovery: Object, retryNavigation: Function });
 watch(
   () => currentRoute.path,
   () => dismissConfirmation(),
@@ -100,6 +101,23 @@ watch(
       </div>
     </header>
     <main class="app-main">
+      <div
+        v-if="navigationRecovery.target && !session.suspended"
+        :class="
+          currentRoute.matched.length
+            ? 'action-item-notice read-retry-notice'
+            : 'empty-state'
+        "
+      >
+        <span role="alert">{{ t('app.unavailable') }}</span>
+        <button
+          class="button secondary"
+          :disabled="navigationRecovery.busy"
+          @click="retryNavigation"
+        >
+          {{ t('app.retry') }}
+        </button>
+      </div>
       <RouterView v-slot="{ Component, route }"
         ><component :is="Component" v-if="!session.suspended" :key="route.path"
       /></RouterView>

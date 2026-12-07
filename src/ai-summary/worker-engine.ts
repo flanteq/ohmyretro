@@ -41,6 +41,7 @@ export class AiSummaryWorker {
           `WITH heads AS (
         SELECT DISTINCT ON (route_snapshot->>'budgetScope') id,board_id,route_snapshot->>'budgetScope' AS scope,next_attempt_at,created_at
         FROM ai_summary_jobs candidate WHERE terminal_at IS NULL AND state IN ('waiting','retry_wait') AND next_attempt_at<=$1
+        AND EXISTS(SELECT 1 FROM boards b WHERE b.id=candidate.board_id AND NOT b.is_guest)
         AND (lease_until IS NULL OR lease_until<=$1)
         AND NOT EXISTS(SELECT 1 FROM ai_summary_jobs occupied WHERE occupied.state='running' AND occupied.terminal_at IS NULL
           AND occupied.lease_until>$1 AND occupied.route_snapshot->>'budgetScope'=candidate.route_snapshot->>'budgetScope')
@@ -54,7 +55,7 @@ export class AiSummaryWorker {
     for (const c of candidates) {
       const prepared = await this.repo.transaction(async (db) => {
         const board = await this.repo.board(db, c.board_id, true);
-        if (!board) return null;
+        if (!board || board.is_guest) return null;
         const job = await this.service.reconcile(db, board);
         if (
           !job ||
@@ -106,7 +107,7 @@ export class AiSummaryWorker {
   ): Promise<SendPermit | null> {
     return this.repo.transaction(async (db) => {
       const board = await this.repo.board(db, prepared.job.board_id);
-      if (!board) return null;
+      if (!board || board.is_guest) return null;
       const job = await this.service.reconcile(db, board);
       if (!job || job.id !== prepared.job.id || job.fence !== prepared.fence)
         return null;
@@ -232,7 +233,7 @@ export class AiSummaryWorker {
           : permit.job.board_id;
       if (!boardId) return false;
       const board = await this.repo.board(db, boardId);
-      if (!board) return false;
+      if (!board || board.is_guest) return false;
       const job = await this.service.reconcile(db, board);
       if (
         !job ||
@@ -264,7 +265,7 @@ export class AiSummaryWorker {
     ).rows[0];
     if (!ref) return false;
     const board = await this.repo.board(db, ref.board_id);
-    if (!board) return false;
+    if (!board || board.is_guest) return false;
     const job = await this.service.reconcile(db, board);
     if (
       !job ||
@@ -497,7 +498,7 @@ export class AiSummaryWorker {
       } catch (error) {
         const recorded = await this.repo.transaction(async (db) => {
           const board = await this.repo.board(db, prepared.job.board_id);
-          if (!board) return false;
+          if (!board || board.is_guest) return false;
           const job = await this.service.reconcile(db, board);
           if (job?.id === prepared.job.id && job.fence === prepared.fence)
             return this.repo.terminal(
@@ -532,7 +533,7 @@ export class AiSummaryWorker {
           // A possibly committed intent is reconciled, never blindly dispatched.
           await this.repo.transaction(async (db) => {
             const board = await this.repo.board(db, prepared.job.board_id);
-            if (!board) return;
+            if (!board || board.is_guest) return;
             const job = await this.service.reconcile(db, board);
             if (!job || job.id !== prepared.job.id) return;
             if (job.state === 'running' && job.lease_owner === this.workerId)

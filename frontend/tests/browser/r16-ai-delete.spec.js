@@ -356,9 +356,26 @@ test('closing a deleted viewer restores the current title when demotion removes 
   page,
 }) => {
   const mock = await aiFixture(page);
+  const initialAuth = page.waitForResponse(
+    (response) => new URL(response.url()).pathname === '/api/auth/me',
+  );
   await open(page);
+  const auth = await (await initialAuth).json();
   await confirmDelete(page);
   await expect(viewer(page).locator('.ai-saved-result')).toHaveCount(0);
+  // The refreshed name appears when the session commits its preferences.
+  // Deliver that unchanged revision after focus has returned to the title.
+  const refreshedName = 'Updated fixture name';
+  await page.route('**/api/auth/me', (route) =>
+    route.fulfill({
+      json: { ...auth, user: { ...auth.user, name: refreshedName } },
+    }),
+  );
+  const preferences = Promise.withResolvers();
+  await page.route('**/api/preferences', async (route) => {
+    await preferences.promise;
+    await route.fallback();
+  });
   mock.setRole('readonly');
   await page.evaluate(() => window.dispatchEvent(new Event('focus')));
   await expect(
@@ -366,6 +383,9 @@ test('closing a deleted viewer restores the current title when demotion removes 
   ).toHaveCount(0);
   await page.keyboard.press('Escape');
   await expect(viewer(page)).toHaveCount(0);
+  await expect(page.locator('.board-tile-title')).toBeFocused();
+  preferences.resolve();
+  await expect(page.locator('.profile-link')).toContainText(refreshedName);
   await expect(page.locator('.board-tile-title')).toBeFocused();
   expect(mock.errors).toEqual([]);
 });

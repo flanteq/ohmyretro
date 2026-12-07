@@ -1,4 +1,5 @@
 import {
+  assertGuestBoardUnexpired,
   assertLifecycleGeneration,
   lifecycleGeneration,
 } from '../trash/board-lifecycle';
@@ -102,12 +103,7 @@ export class ExportRepository {
       )
     ).rows[0];
     if (!board) throw new Error('BOARD_NOT_FOUND');
-    if (
-      board.is_guest &&
-      board.expires_at &&
-      board.expires_at.getTime() <= Date.now()
-    )
-      throw new Error('BOARD_NOT_FOUND');
+    await assertGuestBoardUnexpired(db, board);
     if (
       !(await this.boards.roleGet(boardId, user.sub, db, {
         password_hash: board.protected ? 'protected' : null,
@@ -128,6 +124,7 @@ export class ExportRepository {
       const { board, eligible } = await this.authorize(db, boardId, user);
       const summary = await readSavedSummary(db, boardId);
       await this.sessions.final(db, user);
+      await assertGuestBoardUnexpired(db, board);
       assertExportActive(signal);
       return {
         lifecycleGeneration: lifecycleGeneration(board),
@@ -358,6 +355,7 @@ export class ExportRepository {
       )
         throw new Error('EXPORT_TOO_LARGE');
       await this.sessions.final(db, user);
+      await assertGuestBoardUnexpired(db, board);
       assertExportActive(signal);
       return {
         report,
@@ -386,16 +384,11 @@ export class ExportRepository {
       )
         throw new Error('EXPORT_STATE_CHANGED');
       await this.sessions.final(db, user);
+      await assertGuestBoardUnexpired(db, board);
       assertExportActive(signal);
       this.sessions.current(user.session);
       if (user.session?.generation !== generation)
         throw new Error('AUTH_UNAUTHORIZED');
-      if (
-        board.is_guest &&
-        board.expires_at &&
-        board.expires_at.getTime() <= Date.now()
-      )
-        throw new Error('BOARD_NOT_FOUND');
       // No awaits between the final synchronous guards and HTTP enqueue.
       send();
     });

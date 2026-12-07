@@ -1,5 +1,7 @@
 import {
   assertActiveBoard,
+  assertGuestBoardUnexpired,
+  BoardExpiredError,
   lifecycleGeneration,
 } from '../boards/trash/board-lifecycle';
 import { Injectable } from '@nestjs/common';
@@ -200,6 +202,7 @@ export class ActionItemsService {
         ])
       ).rows[0];
       assertActiveBoard(board);
+      await assertGuestBoardUnexpired(db, board);
       const context = { board, client: db };
       const role = await this.role(context, user.sub);
       if (!role) throw new Error('ACCESS_DENIED');
@@ -209,6 +212,7 @@ export class ActionItemsService {
         lifecycleGeneration: lifecycleGeneration(board),
       };
       await this.sessions.final(db, user);
+      await assertGuestBoardUnexpired(db, board);
       return value;
     });
   }
@@ -227,14 +231,6 @@ export class ActionItemsService {
   }
   list(boardId: string, user: AuthUser) {
     return this.readBoard(boardId, user, async (context, role) => {
-      if (context.board.is_guest && context.board.expires_at) {
-        // A separate statement observes the SQL clock after the board-lock wait.
-        const expiry = await context.client.query<{ expired: boolean }>(
-          'SELECT expires_at<=clock_timestamp() AS expired FROM boards WHERE id=$1 AND is_guest',
-          [boardId],
-        );
-        if (expiry.rows[0]?.expired) throw new Error('BOARD_NOT_FOUND');
-      }
       const items = await this.repo.list(boardId, context.client);
       return {
         ...(await this.repo.calendar(context.client)),
@@ -304,6 +300,16 @@ export class ActionItemsService {
         ).rows[0];
         if (!board || board.trashed_at != null)
           throw new Error('ACTION_ITEM_NOT_FOUND');
+        const assertAvailable = async () => {
+          try {
+            await assertGuestBoardUnexpired(db, board);
+          } catch (error) {
+            if (error instanceof BoardExpiredError)
+              throw new Error('ACTION_ITEM_NOT_FOUND');
+            throw error;
+          }
+        };
+        await assertAvailable();
         const context = { board, client: db };
         const role = await this.role(context, user.sub);
         if (!role) throw new Error('ACTION_ITEM_NOT_FOUND');
@@ -326,6 +332,7 @@ export class ActionItemsService {
           },
         };
         await this.sessions.final(db, user);
+        await assertAvailable();
         return result;
       }
       // Authorization, totals, rows and capabilities linearize at this one SQL

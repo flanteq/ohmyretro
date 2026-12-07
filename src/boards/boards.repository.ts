@@ -1,4 +1,10 @@
-import { assertActiveBoard } from './trash/board-lifecycle';
+import {
+  activeBoardSql,
+  assertActiveBoard,
+  assertGuestBoardUnexpired,
+  expiredGuestBoardSql,
+  guestBoardRemainingMs,
+} from './trash/board-lifecycle';
 import { summaryListSql, type SummaryListRead } from '../ai-summary/read-model';
 import { APP_CONFIG, type AppConfig } from '../config/app-config';
 import type {
@@ -59,8 +65,10 @@ export class BoardsRepository {
       await client.query('BEGIN');
       const result = await operation(client);
       committing = true;
-      await client.query('COMMIT');
+      const commit = await client.query('COMMIT');
       committing = false;
+      if (commit?.command === 'ROLLBACK')
+        throw new Error('TRANSACTION_ROLLED_BACK');
       const hooks = this.commitHooks.get(client);
       this.commitHooks.delete(client);
       for (const hook of hooks?.values() ?? []) {
@@ -110,8 +118,13 @@ export class BoardsRepository {
         [boardId],
       );
       assertActiveBoard(rows[0]);
+      await assertGuestBoardUnexpired(client, rows[0]);
       return operation({ client, board: rows[0] });
     });
+  }
+
+  guestBoardRemainingMs(boardId: string) {
+    return guestBoardRemainingMs(this.pool, boardId);
   }
 
   async createBoard(
@@ -180,7 +193,8 @@ export class BoardsRepository {
     await client.query(
       `INSERT INTO board_members(board_id,user_id,role,qualified_at,basis)
        SELECT $1,$2,NULL,clock_timestamp(),$3
-       WHERE NOT EXISTS(SELECT 1 FROM board_members WHERE board_id=$1 AND user_id=$2 AND qualified_at IS NOT NULL)
+       WHERE EXISTS(SELECT 1 FROM boards b WHERE b.id=$1 AND ${activeBoardSql()})
+         AND NOT EXISTS(SELECT 1 FROM board_members WHERE board_id=$1 AND user_id=$2 AND qualified_at IS NOT NULL)
        ON CONFLICT(board_id,user_id) DO UPDATE SET qualified_at=EXCLUDED.qualified_at,basis=EXCLUDED.basis
        WHERE board_members.qualified_at IS NULL`,
       [boardId, userId, basis],
@@ -211,7 +225,7 @@ export class BoardsRepository {
       `INSERT INTO board_members(board_id,user_id,role,qualified_at,basis)
       SELECT b.id,p.user_id,NULL,clock_timestamp(),'active_phase'
       FROM unnest($2::uuid[],$3::text[],$4::uuid[]) AS p(user_id,session_id,admission_id)
-      JOIN boards b ON b.id=$1 AND b.trashed_at IS NULL AND b.phase IN ('brainstorm','voting','discussion')
+      JOIN boards b ON b.id=$1 AND ${activeBoardSql()} AND b.phase IN ('brainstorm','voting','discussion')
       JOIN auth_sessions s ON s.id=p.session_id AND s.user_id=p.user_id
       JOIN board_admissions a ON a.board_id=b.id AND a.user_id=p.user_id AND a.admission_id=p.admission_id
       LEFT JOIN board_members m ON m.board_id=b.id AND m.user_id=p.user_id
@@ -241,7 +255,7 @@ export class BoardsRepository {
         `WITH page AS (
         SELECT b.*,COALESCE(m.role::text,'participant') AS role
         FROM board_members m JOIN boards b ON b.id=m.board_id
-        WHERE b.trashed_at IS NULL AND m.user_id=$1 AND m.qualified_at IS NOT NULL
+        WHERE ${activeBoardSql()} AND m.user_id=$1 AND m.qualified_at IS NOT NULL
           AND (NULLIF(b.password_hash,'') IS NULL OR m.role IS NOT NULL)
           AND CASE WHEN m.role='owner' THEN 'owner' ELSE 'participant' END=$2
         ORDER BY b.created_at DESC,b.id DESC LIMIT $3 OFFSET $4
@@ -283,7 +297,7 @@ export class BoardsRepository {
         CASE WHEN m.role='owner' THEN 'owner' ELSE 'participant' END AS group_role
         FROM related r JOIN boards b ON b.id=r.board_id LEFT JOIN retro_series s ON s.id=b.series_id LEFT JOIN board_members m ON m.board_id=b.id AND m.user_id=$1
         LEFT JOIN board_members own ON own.board_id=b.id AND own.role='owner' LEFT JOIN users u ON u.id=own.user_id LEFT JOIN counts a ON a.source_board_id=b.id
-        WHERE b.trashed_at IS NULL AND (NULLIF(b.password_hash,'') IS NULL OR m.role IS NOT NULL)),
+        WHERE ${activeBoardSql()} AND (NULLIF(b.password_hash,'') IS NULL OR m.role IS NOT NULL)),
       visible AS MATERIALIZED (SELECT * FROM accessible WHERE ($4='all' OR ($4='any' AND "actionItemsTotal">0) OR ($4='open' AND "actionItemsOpen">0))
        AND ($6::text IS NULL OR name ILIKE $6 ESCAPE E'\\\\')
        AND ($7::text IS NULL OR created_at>=($7::date::timestamp AT TIME ZONE $14))
@@ -337,7 +351,7 @@ export class BoardsRepository {
     }>(
       `SELECT CASE WHEN m.role='owner' THEN 'owner' ELSE 'participant' END AS role,count(*)::int AS total
        FROM board_members m JOIN boards b ON b.id=m.board_id
-       WHERE b.trashed_at IS NULL AND m.user_id=$1 AND m.qualified_at IS NOT NULL
+       WHERE ${activeBoardSql()} AND m.user_id=$1 AND m.qualified_at IS NOT NULL
          AND (NULLIF(b.password_hash,'') IS NULL OR m.role IS NOT NULL)
        GROUP BY 1`,
       [user.sub],
@@ -351,18 +365,20 @@ export class BoardsRepository {
   async getAllUserBoards(user: AuthUser, client?: PoolClient) {
     const { rows } = await (client ?? this.pool).query<{ id: string }>(
       `
-      SELECT board_id AS id FROM board_members WHERE user_id=$1 AND role='owner'
-      UNION
-      SELECT col.board_id AS id FROM column_cards c
-      JOIN board_columns col ON col.id=c.column_id WHERE c.author_id=$1
-      UNION
-      SELECT col.board_id AS id FROM card_comments cc
-      JOIN column_cards c ON c.id=cc.card_id
-      JOIN board_columns col ON col.id=c.column_id WHERE cc.author_id=$1
-      UNION
-      SELECT col.board_id AS id FROM card_likes cl
-      JOIN column_cards c ON c.id=cl.card_id
-      JOIN board_columns col ON col.id=c.column_id WHERE cl.author_id=$1
+      WITH related AS (
+        SELECT board_id FROM board_members WHERE user_id=$1 AND role='owner'
+        UNION
+        SELECT col.board_id FROM column_cards c
+        JOIN board_columns col ON col.id=c.column_id WHERE c.author_id=$1
+        UNION
+        SELECT col.board_id FROM card_comments cc
+        JOIN column_cards c ON c.id=cc.card_id
+        JOIN board_columns col ON col.id=c.column_id WHERE cc.author_id=$1
+        UNION
+        SELECT col.board_id FROM card_likes cl
+        JOIN column_cards c ON c.id=cl.card_id
+        JOIN board_columns col ON col.id=c.column_id WHERE cl.author_id=$1
+      ) SELECT b.id FROM related r JOIN boards b ON b.id=r.board_id WHERE ${activeBoardSql()}
       `,
       [user.sub],
     );
@@ -410,7 +426,7 @@ export class BoardsRepository {
       FROM boards b
       LEFT JOIN retro_series s ON s.id=b.series_id
       LEFT JOIN board_timer t ON t.board_id = b.id
-      WHERE b.id = $1 AND b.trashed_at IS NULL
+      WHERE b.id = $1 AND ${activeBoardSql()}
       `,
       [boardId],
     );
@@ -428,17 +444,18 @@ export class BoardsRepository {
   async getBoardPassword(boardId: string, client?: PoolClient) {
     const { rows } = await (client ?? this.pool).query<
       Pick<BoardRow, 'password_hash'>
-    >(`SELECT password_hash FROM boards WHERE id = $1 AND trashed_at IS NULL`, [
-      boardId,
-    ]);
+    >(
+      `SELECT password_hash FROM boards b WHERE id = $1 AND ${activeBoardSql()}`,
+      [boardId],
+    );
     return rows[0];
   }
 
   async getCleanupBoardIds(expired: boolean): Promise<string[]> {
     const { rows } = await this.pool.query<{ id: string }>(
       expired
-        ? 'SELECT id FROM boards WHERE is_guest AND expires_at < now() ORDER BY id'
-        : "SELECT id FROM boards WHERE trashed_at IS NULL AND phase <> 'closed' ORDER BY id",
+        ? `SELECT id FROM boards b WHERE ${expiredGuestBoardSql()} ORDER BY id`
+        : `SELECT id FROM boards b WHERE ${activeBoardSql()} AND phase <> 'closed' ORDER BY id`,
     );
     return rows.map((row) => row.id);
   }
@@ -450,28 +467,44 @@ export class BoardsRepository {
   async cleanupBoard(
     boardId: string,
     expired: false,
+    beforeChange?: (context: BoardTransaction) => Promise<void>,
   ): Promise<BoardPhaseState | null>;
-  async cleanupBoard(boardId: string, expired: boolean) {
+  async cleanupBoard(
+    boardId: string,
+    expired: boolean,
+    beforeChange?: (context: BoardTransaction) => Promise<void>,
+  ) {
     return this.transaction(async (client) => {
-      const locked = await client.query<{ id: string; removable: boolean }>(
-        'SELECT id,is_guest AND expires_at<now() AS removable FROM boards WHERE id=$1 FOR UPDATE',
+      await client.query("SET LOCAL lock_timeout='2s'");
+      const {
+        rows: [board],
+      } = await client.query<BoardRow>(
+        'SELECT * FROM boards WHERE id=$1 FOR UPDATE',
         [boardId],
       );
-      if (!locked.rowCount) return null;
+      if (!board) return null;
       if (expired) {
-        if (!locked.rows[0].removable) return null;
+        const { rows } = await client.query<{ removable: boolean }>(
+          `SELECT ${expiredGuestBoardSql()} AS removable FROM boards b WHERE id=$1`,
+          [boardId],
+        );
+        if (!rows[0]?.removable) return null;
         if (this.aiSummary) {
-          const board = await this.aiSummary.repo.board(client, boardId);
-          if (board) await this.aiSummary.beforeDelete(client, board);
+          await this.aiSummary.beforeDelete(client, board);
         }
         const removed = await client.query<{ id: string }>(
-          'DELETE FROM boards WHERE id=$1 AND is_guest AND expires_at<now() RETURNING id',
+          `DELETE FROM boards b WHERE id=$1 AND ${expiredGuestBoardSql()} RETURNING id`,
           [boardId],
         );
         return removed.rows[0] ?? null;
       }
+      if (beforeChange) {
+        assertActiveBoard(board);
+        await assertGuestBoardUnexpired(client, board);
+        await beforeChange({ board, client });
+      }
       const changed = await client.query<BoardPhaseState>(
-        `UPDATE boards b SET phase='closed',hide_ideas=false,hide_votes=false,commit_revision=commit_revision+1 WHERE b.id=$1 AND b.trashed_at IS NULL AND b.phase<>'closed'
+        `UPDATE boards b SET phase='closed',hide_ideas=false,hide_votes=false,commit_revision=commit_revision+1 WHERE b.id=$1 AND ${activeBoardSql()} AND b.phase<>'closed'
         AND b.last_activity_at<now()-INTERVAL '12 hours'
         RETURNING id,name,phase,max_likes,created_at,is_guest,expires_at,commit_revision,hide_ideas,hide_votes,anonymous`,
         [boardId],
@@ -675,14 +708,14 @@ export class BoardsRepository {
     const { rows } = await this.pool.query<{
       id: string;
     }>(`SELECT b.id FROM boards b JOIN board_timer t ON t.board_id=b.id
-      WHERE b.trashed_at IS NULL AND b.phase IN ('brainstorm','voting','discussion') AND t.is_running AND t.started_at IS NOT NULL
+      WHERE ${activeBoardSql()} AND b.phase IN ('brainstorm','voting','discussion') AND t.is_running AND t.started_at IS NOT NULL
       AND t.started_at+t.duration_minutes*INTERVAL '1 minute'<=clock_timestamp() ORDER BY b.id LIMIT 100`);
     return rows.map((row) => row.id);
   }
 
   async getRunningTimerIds(): Promise<string[]> {
     const { rows } = await this.pool.query<{ id: string }>(
-      'SELECT t.board_id AS id FROM board_timer t JOIN boards b ON b.id=t.board_id WHERE b.trashed_at IS NULL AND t.is_running ORDER BY t.board_id',
+      `SELECT t.board_id AS id FROM board_timer t JOIN boards b ON b.id=t.board_id WHERE ${activeBoardSql()} AND t.is_running ORDER BY t.board_id`,
     );
     return rows.map((row) => row.id);
   }
@@ -693,7 +726,7 @@ export class BoardsRepository {
       // skip these boards; the next statement rechecks timers after any concurrent stop.
       const { rows: candidates } = await client.query<{ id: string }>(
         `SELECT b.id FROM boards b
-         WHERE b.trashed_at IS NULL AND b.phase IN ('brainstorm', 'voting', 'discussion') AND ($1::uuid IS NULL OR b.id=$1)
+         WHERE ${activeBoardSql()} AND b.phase IN ('brainstorm', 'voting', 'discussion') AND ($1::uuid IS NULL OR b.id=$1)
            AND EXISTS (
              SELECT 1 FROM board_timer t WHERE t.board_id = b.id
                AND t.is_running AND t.started_at IS NOT NULL
@@ -709,6 +742,7 @@ export class BoardsRepository {
         `UPDATE board_timer SET is_running = false
          WHERE board_id = ANY($1::uuid[]) AND is_running AND started_at IS NOT NULL
            AND started_at + duration_minutes * INTERVAL '1 minute' <= clock_timestamp()
+           AND EXISTS (SELECT 1 FROM boards b WHERE b.id=board_timer.board_id AND ${activeBoardSql()})
          RETURNING board_id, duration_minutes, started_at, is_running`,
         [candidates.map((board) => board.id)],
       );

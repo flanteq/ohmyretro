@@ -1,4 +1,9 @@
-import type { BoardTimerRow } from '../boards/boards.types';
+import type { BoardRow, BoardTimerRow } from '../boards/boards.types';
+import {
+  activeBoardSql,
+  assertActiveBoard,
+  assertGuestBoardUnexpired,
+} from '../boards/trash/board-lifecycle';
 import { Inject, Injectable } from '@nestjs/common';
 import { Pool, PoolClient } from 'pg';
 
@@ -28,8 +33,8 @@ export class TimerRepository {
     const { rowCount } = await client.query(
       `
       WITH active_board AS (
-        SELECT id FROM boards
-        WHERE id = $1 AND trashed_at IS NULL AND phase IN ('brainstorm', 'voting', 'discussion')
+        SELECT id FROM boards b
+        WHERE id = $1 AND ${activeBoardSql()} AND phase IN ('brainstorm', 'voting', 'discussion')
         FOR UPDATE
       )
       INSERT INTO board_timer (board_id, duration_minutes, is_running, started_at)
@@ -59,11 +64,12 @@ export class TimerRepository {
     const client = await this.pool.connect();
     try {
       await client.query('BEGIN');
-      const locked = await client.query(
-        'SELECT id FROM boards WHERE id=$1 FOR UPDATE',
+      const { rows } = await client.query<BoardRow>(
+        'SELECT * FROM boards WHERE id=$1 FOR UPDATE',
         [boardId],
       );
-      if (!locked.rowCount) throw new Error('BOARD_NOT_FOUND');
+      assertActiveBoard(rows[0]);
+      await assertGuestBoardUnexpired(client, rows[0]);
       const result = await operation(client);
       await client.query('COMMIT');
       return result;

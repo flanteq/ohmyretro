@@ -29,7 +29,10 @@ describe('board lifecycle fencing foundations', () => {
       'BOARD_NOT_FOUND',
     );
     expect(() => assertActiveBoard(board('2'))).not.toThrow();
-    expect(activeBoardSql('page')).toBe('page.trashed_at IS NULL');
+    expect(activeBoardSql('page')).toContain('page.trashed_at IS NULL');
+    expect(activeBoardSql('page')).toContain(
+      'page.expires_at <= clock_timestamp()',
+    );
     expect(() => activeBoardSql('b; DROP TABLE boards')).toThrow();
   });
   it.each([null, 0, '', '00', '-1', '1.0', '9223372036854775808', ['0']])(

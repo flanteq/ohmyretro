@@ -1,6 +1,9 @@
 import {
   assertActiveBoard,
+  assertGuestBoardUnexpired,
   assertLifecycleGeneration,
+  BoardExpiredError,
+  hasGuestBoardExpiry,
 } from './trash/board-lifecycle';
 import { BoardTrashService } from './trash/board-trash.service';
 import type { BoardLifecycleReply } from './trash/board-trash.service';
@@ -249,7 +252,7 @@ export class BoardsGateway {
     import('../auth/session.service').SessionHandle | undefined
   >();
   private startMemos = new Map<string, Map<string, StartMemo>>();
-  private avatarHeads = new Map<string, string>();
+  private readonly avatarHeads = new Map<string, Map<string, string | null>>();
   private readonly capacity: BoardCapacity;
   private readonly terminalLeaves = new WeakSet<BoardSocket>();
   private readonly emptyStopsQueued = new Set<string>();
@@ -276,6 +279,11 @@ export class BoardsGateway {
     BoardRow,
     PresentationPlan
   >();
+  private readonly guestExpiries = new Map<
+    string,
+    { deadline: number; timer?: ReturnType<typeof setTimeout> }
+  >();
+  private readonly admittedGuestWrites = new Map<string, symbol>();
 
   onModuleDestroy() {
     this.shuttingDown = true;
@@ -285,6 +293,8 @@ export class BoardsGateway {
     this.coordinator.presentation.destroy();
     this.presentationLosses.clear();
     this.presentationChecks.clear();
+    for (const { timer } of this.guestExpiries.values()) clearTimeout(timer);
+    this.guestExpiries.clear();
     for (const present of this.boardClients.values())
       if (present.disconnectTimer) clearTimeout(present.disconnectTimer);
     this.boardClients.clear();
@@ -432,6 +442,11 @@ export class BoardsGateway {
       this.assertCurrentAuth(client);
       const binding = client.data.boardBinding;
       if (!binding) throw new Error('BOARD_NOT_JOINED');
+      if (
+        (payload as { event?: string }).event !== 'event:board:expired' &&
+        this.guestExpiryDue(binding.boardId)
+      )
+        return;
       const anonymous = coordinator.anonymous(binding.boardId);
       // Missing trusted mode must never fall back to an ordinary publication.
       if (anonymous === undefined) throw new Error('BOARD_NOT_JOINED');
@@ -528,6 +543,7 @@ export class BoardsGateway {
           assertSocket();
           if (socket) await this.assertAdmission(socket, boardId, db);
           assertActiveBoard(board);
+          await this.assertGuestAvailable(db, board);
           assertLifecycleGeneration(board, input.expectedLifecycleGeneration);
           const context = { board, client: db };
           calendar = await this.actionItems!.repo.calendar(db);
@@ -1087,14 +1103,17 @@ export class BoardsGateway {
         leader.terminal &&
         eligible.roles.has(`${leader.userId}:${leader.authSessionId}`),
     );
+    const mustStop =
+      context.board.phase !== 'discussion' ||
+      (state.leaderLostDeadline !== null &&
+        state.leaderLostDeadline <= Date.now());
+    if (!mustStop && this.presentationLosses.get(boardId) !== loss) {
+      // A disconnect during eligibility must be evaluated with a fresh cohort.
+      this.queuePresentationCheck(boardId);
+      return;
+    }
     let plan: PresentationPlan | null = null;
-    if (context.board.phase !== 'discussion')
-      plan = presentation.prepareSystemStop(boardId);
-    else if (
-      state.leaderLostDeadline !== null &&
-      state.leaderLostDeadline <= Date.now()
-    )
-      plan = presentation.prepareSystemStop(boardId);
+    if (mustStop) plan = presentation.prepareSystemStop(boardId);
     else if (leaders.length) plan = presentation.prepareLeaderRestore(boardId);
     else if (terminalLeader || invalidLost || !currentLost.length)
       plan = presentation.prepareSystemStop(boardId);
@@ -1141,7 +1160,9 @@ export class BoardsGateway {
             this.reconcilePresentation(context),
           );
         } catch (error) {
-          if ((error as Error).message === 'BOARD_NOT_FOUND')
+          if (error instanceof BoardExpiredError)
+            this.expireGuestBoard(boardId);
+          else if ((error as Error).message === 'BOARD_NOT_FOUND')
             this.coordinator.deleted(boardId);
           else this.coordinator.dirty(boardId);
         }
@@ -1343,6 +1364,7 @@ export class BoardsGateway {
     op?: string,
   ) {
     const binding = client.data.boardBinding;
+    const admission = Symbol();
     let release: () => void;
     try {
       this.assertBinding(client, boardId, data);
@@ -1418,7 +1440,10 @@ export class BoardsGateway {
           const board = locked.rows[0];
           if (board) {
             assertActiveBoard(board);
+            await this.assertGuestAvailable(db, board);
             assertLifecycleGeneration(board, data.expectedLifecycleGeneration);
+            if (durable && hasGuestBoardExpiry(board))
+              this.admittedGuestWrites.set(boardId, admission);
           }
           if (durable)
             receiptState.replay = await this.receipts.lookup(
@@ -1592,7 +1617,8 @@ export class BoardsGateway {
         // run() has now published the whole batch, so the ACK advertises the current cursor.
         if ('stream' in result && result.stream)
           result.stream =
-            client.data.boardBinding === binding
+            client.data.boardBinding === binding &&
+            !this.coordinator.isExpiring(boardId)
               ? this.coordinator.cursor(client.id)
               : null;
         if ('needsSync' in result && op)
@@ -1601,7 +1627,11 @@ export class BoardsGateway {
         return result;
       })
       .catch((error) => commandError(error, data?.commandId))
-      .finally(release);
+      .finally(() => {
+        if (this.admittedGuestWrites.get(boardId) === admission)
+          this.admittedGuestWrites.delete(boardId);
+        release();
+      });
   }
 
   private clientKey(boardId: string, userId: string) {
@@ -1950,15 +1980,6 @@ export class BoardsGateway {
               admission.admission_id !== binding.admissionId
             )
               throw new Error('BOARD_CONNECTION_REPLACED');
-            const assertUnexpired = () => {
-              if (
-                context.board.is_guest &&
-                context.board.expires_at &&
-                context.board.expires_at.getTime() <= Date.now()
-              )
-                throw new Error('BOARD_NOT_FOUND');
-            };
-            assertUnexpired();
             const role = await this.boardsService.roleGet(
               data.boardId,
               user!.sub,
@@ -1972,7 +1993,6 @@ export class BoardsGateway {
               `board-cue:${data.boardId}`,
               () => {
                 assertCaptured();
-                assertUnexpired();
                 const signal = this.coordinator.cue.claim(
                   data.boardId,
                   String(context.board.lifecycle_generation ?? '0'),
@@ -2035,6 +2055,7 @@ export class BoardsGateway {
         [boardId],
       );
       assertActiveBoard(rows[0]);
+      await this.assertGuestAvailable(db, rows[0]);
       if (socket)
         assertLifecycleGeneration(
           rows[0],
@@ -2045,7 +2066,87 @@ export class BoardsGateway {
     });
   }
 
+  private guestExpiryDue(boardId: string) {
+    const expiry = this.guestExpiries.get(boardId);
+    return !!expiry && expiry.deadline <= performance.now();
+  }
+
+  private trackGuestExpiry(boardId: string, deadline: number) {
+    const previous = this.guestExpiries.get(boardId);
+    if (previous?.deadline === deadline) return;
+    clearTimeout(previous?.timer);
+    const expiry = {
+      deadline,
+      timer: undefined as ReturnType<typeof setTimeout> | undefined,
+    };
+    this.guestExpiries.set(boardId, expiry);
+    const schedule = (delay: number) => {
+      expiry.timer = setTimeout(
+        () => void check(),
+        Math.min(Math.ceil(delay), 2 ** 31 - 1),
+      );
+      expiry.timer.unref?.();
+    };
+    const check = async () => {
+      if (this.guestExpiries.get(boardId) !== expiry) return;
+      if (!this.guestExpiryDue(boardId)) {
+        schedule(expiry.deadline - performance.now());
+        return;
+      }
+      try {
+        const started = performance.now();
+        const remaining = await this.boardsRepo.guestBoardRemainingMs(boardId);
+        if (this.guestExpiries.get(boardId) !== expiry) return;
+        if (remaining === null || remaining <= 0)
+          this.expireGuestBoard(boardId);
+        else {
+          expiry.deadline = started + remaining;
+          schedule(Math.max(expiry.deadline - performance.now(), 0));
+        }
+      } catch {
+        if (this.guestExpiries.get(boardId) === expiry) schedule(1000);
+      }
+    };
+    schedule(Math.max(deadline - performance.now(), 0));
+  }
+
+  private async assertGuestAvailable(db: PoolClient, board: BoardRow) {
+    try {
+      const started = performance.now();
+      const remaining = await assertGuestBoardUnexpired(db, board);
+      if (remaining !== undefined && this.guestExpiries.has(board.id))
+        this.trackGuestExpiry(board.id, started + remaining);
+    } catch (error) {
+      if (
+        error instanceof BoardExpiredError &&
+        this.guestExpiries.has(board.id)
+      )
+        this.expireGuestBoard(board.id);
+      throw error;
+    }
+  }
+
+  private expireGuestBoard(boardId: string) {
+    this.capacity.delete(boardId);
+    this.coordinator.expired(boardId, this.admittedGuestWrites.has(boardId));
+  }
+
+  private async assertGuestResponseAvailable(
+    boardId: string,
+    hasExpiry = this.guestExpiries.has(boardId),
+  ) {
+    if (!hasExpiry) return;
+    const started = performance.now();
+    const remaining = await this.boardsRepo.guestBoardRemainingMs(boardId);
+    if (remaining === null || remaining <= 0) {
+      this.expireGuestBoard(boardId);
+      throw new BoardExpiredError();
+    }
+    this.trackGuestExpiry(boardId, started + remaining);
+  }
+
   private teardownBoard(boardId: string) {
+    this.clearGuestExpiry(boardId);
     this.coordinator.forgetBoard(boardId);
     this.presentationLosses.delete(boardId);
     this.snapshotCache.delete(boardId);
@@ -2055,6 +2156,7 @@ export class BoardsGateway {
         client.data.boardBinding = undefined;
         this.coordinator.unsubscribe(client.id);
         this.socketToUser.delete(client.id);
+        this.startMemos.delete(client.id);
         void client.leave(boardId);
       }
     for (const [key, present] of this.boardClients)
@@ -2067,6 +2169,11 @@ export class BoardsGateway {
     for (const key of this.uncertainAdmissions)
       if (key.startsWith(`${boardId}:`)) this.uncertainAdmissions.delete(key);
     this.icebreakerService.clear(boardId);
+  }
+
+  private clearGuestExpiry(boardId: string) {
+    clearTimeout(this.guestExpiries.get(boardId)?.timer);
+    this.guestExpiries.delete(boardId);
   }
 
   private detach(client: BoardSocket, grace = false) {
@@ -2153,6 +2260,10 @@ export class BoardsGateway {
       );
       if (stopped) this.finishEmptyStop(stopped);
     } catch (error) {
+      if (error instanceof BoardExpiredError) {
+        this.expireGuestBoard(boardId);
+        return;
+      }
       if ((error as Error).message === 'BOARD_NOT_FOUND') {
         this.capacity.delete(boardId);
         return;
@@ -2194,6 +2305,8 @@ export class BoardsGateway {
 
   private finishEmptyStop(stopped: EmptyStop) {
     this.capacity.finishStop(stopped.boardId, stopped.version);
+    if (!this.capacity.occupied(stopped.boardId))
+      this.clearGuestExpiry(stopped.boardId);
     if (stopped.revision !== undefined) {
       this.coordinator.remember(stopped.boardId, stopped.revision);
       this.coordinator.emit(
@@ -2284,6 +2397,46 @@ export class BoardsGateway {
     return { ...state, userLikes, users: boardUsers };
   }
 
+  private async sendSnapshot(
+    data: BoardRequest,
+    client: BoardSocket,
+    user: Readonly<AuthUserExtended>,
+    state: Awaited<ReturnType<BoardsGateway['snapshot']>>,
+    icebreakers: string[],
+  ) {
+    const snapshot = projectSnapshot(
+      {
+        ...state,
+        boardProtocol: BOARD_PROTOCOL,
+        presentation: this.coordinator.presentation.read(data.boardId),
+        presentationHands: this.coordinator.presentation.readHands(
+          data.boardId,
+          user.sub,
+        ),
+        requestId: data.requestId,
+        ownEdit: this.cardEdits.own(data.boardId, client.id),
+        edits: this.cardEdits.snapshot(data.boardId),
+        icebreakers,
+      },
+      { anonymous: state.board.anonymous ?? false, userId: user.sub },
+    );
+    await this.assertGuestResponseAvailable(data.boardId);
+    this.assertReadPrincipal(client, user);
+    this.assertBinding(client, data.boardId, data);
+    this.reconcileAvatars(data.boardId, state.users);
+    const cursor = this.coordinator.subscribe(
+      client.id,
+      data.boardId,
+      data.joinRequestId,
+    );
+    client.emit('board:state', {
+      ...snapshot,
+      ...cursor,
+      serverTime: Date.now(),
+    });
+    return cursor;
+  }
+
   @SubscribeMessage('board:join')
   @BoardMessage('board:join')
   async handleJoinBoard(
@@ -2327,6 +2480,7 @@ export class BoardsGateway {
           let state: Awaited<ReturnType<BoardsGateway['snapshot']>> | undefined;
           let icebreakers: string[] = [];
           let participationIntended = false;
+          let hasGuestExpiry = false;
           try {
             try {
               await this.withUserBoardTransaction(
@@ -2334,6 +2488,7 @@ export class BoardsGateway {
                 user,
                 async (context) => {
                   assertGeneration();
+                  hasGuestExpiry = hasGuestBoardExpiry(context.board);
                   assertLifecycleGeneration(
                     context.board,
                     data.expectedLifecycleGeneration,
@@ -2394,6 +2549,10 @@ export class BoardsGateway {
                   await client.join(data.boardId);
                   preparedRoom = true;
                   assertGeneration();
+                  await this.assertGuestAvailable(
+                    context.client,
+                    context.board,
+                  );
                   if (
                     data.admissionMode === 'enter' &&
                     latest?.admission_id !== data.admissionId
@@ -2476,6 +2635,11 @@ export class BoardsGateway {
             // An ended/cancelled attempt cannot be promoted by a late COMMIT.
             assertGeneration();
             this.assertReadPrincipal(client, user);
+            await this.assertGuestResponseAvailable(
+              data.boardId,
+              hasGuestExpiry,
+            );
+            assertGeneration();
             if (!capacityToken) throw new Error('BOARD_NOT_JOINED');
             this.capacity.promote(capacityToken);
             if (emptyStop) this.finishEmptyStop(emptyStop);
@@ -2536,37 +2700,13 @@ export class BoardsGateway {
               (context) => this.reconcilePresentation(context),
               client,
             );
-            this.assertReadPrincipal(client, user);
-            this.assertBinding(client, data.boardId, data);
-            this.rememberAvatarHead(data.boardId, state.users);
-            const cursor = this.coordinator.subscribe(
-              client.id,
-              data.boardId,
-              data.joinRequestId,
-            );
             // These ephemeral fields are captured after exact old lease release.
-            client.emit(
-              'board:state',
-              projectSnapshot(
-                {
-                  ...state,
-                  ...cursor,
-                  boardProtocol: BOARD_PROTOCOL,
-                  presentation: this.coordinator.presentation.read(
-                    data.boardId,
-                  ),
-                  presentationHands: this.coordinator.presentation.readHands(
-                    data.boardId,
-                    user.sub,
-                  ),
-                  requestId: data.requestId,
-                  serverTime: Date.now(),
-                  ownEdit: this.cardEdits.own(data.boardId, client.id),
-                  edits: this.cardEdits.snapshot(data.boardId),
-                  icebreakers,
-                },
-                { anonymous: state.board.anonymous ?? false, userId: user.sub },
-              ),
+            const cursor = await this.sendSnapshot(
+              data,
+              client,
+              user,
+              state,
+              icebreakers,
             );
             if (isNew)
               this.coordinator.emit(
@@ -2640,25 +2780,40 @@ export class BoardsGateway {
     );
   }
 
-  private avatarFingerprint(
-    users: { id: string; avatarUrl?: string | null }[],
-  ) {
-    return JSON.stringify(
-      [...new Map(users.map((user) => [user.id, user.avatarUrl ?? null]))].sort(
-        ([a], [b]) => a.localeCompare(b),
-      ),
-    );
-  }
-
-  private rememberAvatarHead(
+  // Every caller has observed the current roster in a confirmed transaction
+  // and still owns the board queue. One known user can be repaired in the stream.
+  private reconcileAvatars(
     boardId: string,
-    users: { id: string; avatarUrl?: string | null }[],
+    users: readonly { id: string; name: string; avatarUrl: string | null }[],
   ) {
-    const next = this.avatarFingerprint(users);
+    const next = new Map(users.map(({ id, avatarUrl }) => [id, avatarUrl]));
     const previous = this.avatarHeads.get(boardId);
-    if (previous !== undefined && previous !== next)
-      this.coordinator.dirty(boardId);
     this.avatarHeads.set(boardId, next);
+    if (!previous || previous.size !== next.size) {
+      this.coordinator.dirty(boardId);
+      return;
+    }
+    let updated: (typeof users)[number] | undefined;
+    for (const user of users) {
+      if (!previous.has(user.id)) {
+        this.coordinator.dirty(boardId);
+        return;
+      }
+      if (previous.get(user.id) === user.avatarUrl) continue;
+      if (updated) {
+        this.coordinator.dirty(boardId);
+        return;
+      }
+      updated = user;
+    }
+    if (!updated) return;
+    const present = this.boardClients.get(this.clientKey(boardId, updated.id));
+    if (present) present.avatarUrl = updated.avatarUrl;
+    this.coordinator.emit(boardId, 'event:client:update', {
+      id: updated.id,
+      name: updated.name,
+      avatarUrl: updated.avatarUrl,
+    });
   }
 
   private progressNeedsSync(data: BoardProgressRequest, client: BoardSocket) {
@@ -2734,10 +2889,21 @@ export class BoardsGateway {
                     data.boardId,
                     revision,
                   );
-                const core = await this.boardsService.getBoardState(
-                  data.boardId,
-                  context.client,
-                );
+                const core = await this.boardsService
+                  .getBoardState(data.boardId, context.client)
+                  .catch(async (error: unknown) => {
+                    // A fresh read may cross expiry before the timer's SQL
+                    // probe. Preserve the expiry signal for all subscribers.
+                    if (
+                      error instanceof Error &&
+                      error.message === 'BOARD_NOT_FOUND'
+                    )
+                      await this.assertGuestAvailable(
+                        context.client,
+                        context.board,
+                      );
+                    throw error;
+                  });
                 if (producer)
                   candidate = this.snapshotCache.prepare(producer, core);
                 return this.snapshot(
@@ -2761,36 +2927,12 @@ export class BoardsGateway {
               state.board.phase === 'created'
                 ? await this.icebreakerService.getOrCreate(data.boardId)
                 : [];
-            this.assertBinding(client, data.boardId, data);
-            this.assertReadPrincipal(client, user);
-            this.rememberAvatarHead(data.boardId, state.users);
-            const cursor = this.coordinator.subscribe(
-              client.id,
-              data.boardId,
-              data.joinRequestId,
-            );
-            client.emit(
-              'board:state',
-              projectSnapshot(
-                {
-                  ...state,
-                  ...cursor,
-                  boardProtocol: BOARD_PROTOCOL,
-                  presentation: this.coordinator.presentation.read(
-                    data.boardId,
-                  ),
-                  presentationHands: this.coordinator.presentation.readHands(
-                    data.boardId,
-                    user.sub,
-                  ),
-                  requestId: data.requestId,
-                  serverTime: Date.now(),
-                  ownEdit: this.cardEdits.own(data.boardId, client.id),
-                  edits: this.cardEdits.snapshot(data.boardId),
-                  icebreakers,
-                },
-                { anonymous: state.board.anonymous ?? false, userId: user.sub },
-              ),
+            const cursor = await this.sendSnapshot(
+              data,
+              client,
+              user,
+              state,
+              icebreakers,
             );
             return {
               ok: true,
@@ -2807,7 +2949,11 @@ export class BoardsGateway {
           ...this.coordinator.cursor(client.id),
         }));
     } catch (error: unknown) {
-      if ((error as { message?: unknown }).message === 'BOARD_NOT_FOUND')
+      if (
+        !(error instanceof BoardExpiredError) &&
+        (error as { message?: unknown }).message === 'BOARD_NOT_FOUND' &&
+        this.sockets.get(client.id)?.data.boardBinding?.boardId === data.boardId
+      )
         await this.coordinator.run(data.boardId, () =>
           Promise.resolve(this.coordinator.deleted(data.boardId)),
         );
@@ -2871,11 +3017,12 @@ export class BoardsGateway {
             },
             client,
           );
+          await this.assertGuestResponseAvailable(data.boardId);
           this.assertReadPrincipal(client, user);
           this.assertBinding(client, data.boardId, data);
           if (binding !== client.data.boardBinding)
             throw new Error('BOARD_NOT_JOINED');
-          this.rememberAvatarHead(data.boardId, users);
+          this.reconcileAvatars(data.boardId, users);
           const cursor = this.coordinator.cursor(client.id);
           return {
             ok: true,
@@ -2898,7 +3045,11 @@ export class BoardsGateway {
           };
         });
     } catch (error: unknown) {
-      if ((error as { message?: unknown }).message === 'BOARD_NOT_FOUND')
+      if (
+        !(error instanceof BoardExpiredError) &&
+        (error as { message?: unknown }).message === 'BOARD_NOT_FOUND' &&
+        this.sockets.get(client.id)?.data.boardBinding?.boardId === data.boardId
+      )
         await this.coordinator.run(data.boardId, () =>
           Promise.resolve(this.coordinator.deleted(data.boardId)),
         );
@@ -4467,6 +4618,7 @@ export class BoardsGateway {
             const board = rows[0];
             if (board) {
               assertActiveBoard(board);
+              await this.assertGuestAvailable(db, board);
               assertLifecycleGeneration(
                 board,
                 input.expectedLifecycleGeneration,
@@ -4772,7 +4924,9 @@ export class BoardsGateway {
             this.reconcilePresentation(context),
           );
         } catch (error) {
-          if ((error as Error).message === 'BOARD_NOT_FOUND')
+          if (error instanceof BoardExpiredError)
+            this.expireGuestBoard(boardId);
+          else if ((error as Error).message === 'BOARD_NOT_FOUND')
             this.coordinator.deleted(boardId);
           else this.coordinator.dirty(boardId);
         }
@@ -4802,6 +4956,10 @@ export class BoardsGateway {
               this.reconcile(context),
             );
           } catch (error: unknown) {
+            if (error instanceof BoardExpiredError) {
+              this.expireGuestBoard(id);
+              return;
+            }
             if ((error as { message?: unknown }).message === 'BOARD_NOT_FOUND')
               return;
             throw error;
@@ -4866,36 +5024,7 @@ export class BoardsGateway {
             return;
           throw error;
         }
-        const current = users.find((entry) => entry.id === user.sub);
-        if (!current) {
-          this.coordinator.dirty(boardId);
-          return;
-        }
-        const next = this.avatarFingerprint(users);
-        const previous = this.avatarHeads.get(boardId);
-        if (previous !== undefined) {
-          const expected = new Map<string, string | null>(
-            JSON.parse(previous) as [string, string | null][],
-          );
-          // Do not absorb unrelated updates or roster changes into a clean
-          // baseline: they may have had no successfully published delta.
-          if (expected.has(current.id))
-            expected.set(current.id, current.avatarUrl);
-          if (
-            this.avatarFingerprint(
-              [...expected].map(([id, avatarUrl]) => ({ id, avatarUrl })),
-            ) !== next
-          )
-            this.coordinator.dirty(boardId);
-        }
-        const present = this.boardClients.get(
-          this.clientKey(boardId, user.sub),
-        );
-        if (present) present.avatarUrl = current.avatarUrl;
-        this.coordinator.emit(boardId, 'event:client:update', current);
-        // A later publisher failure forces dirty in coordinator.publish; an
-        // already-dirty subscription is never cleared by this optimization.
-        this.avatarHeads.set(boardId, next);
+        this.reconcileAvatars(boardId, users);
       });
     }
   }

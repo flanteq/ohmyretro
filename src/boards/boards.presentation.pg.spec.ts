@@ -20,9 +20,11 @@ import { BoardsGateway } from './boards.gateway';
 import { BoardsRepository } from './boards.repository';
 import { BoardsService } from './boards.service';
 import { BoardCoordinator } from './board-coordinator';
+import type { BoardTransaction } from './board-transaction';
 import {
   BOARD_PROTOCOL,
   PRESENTATION_GRACE_MS,
+  type LostPresentationLeader,
   type PresentationState,
   type PresentationHands,
   type PresentationReactionSignal,
@@ -1196,32 +1198,140 @@ r3Describe(
       });
       await waitFor(() => !m.socket.connected);
       expect((await sync(replaced)).presentation.sessionId).toBe(id);
-      const before = Date.now();
-      replaced.socket.io.engine.close();
-      await waitFor(
-        () =>
-          coordinator.presentation.read(s.board.id).leaderLostDeadline !== null,
-      );
-      const deadline = coordinator.presentation.read(
-        s.board.id,
-      ).leaderLostDeadline!;
-      expect(deadline).toBeGreaterThanOrEqual(
-        before + PRESENTATION_GRACE_MS - 20,
-      );
       const spectator = (await join(await f.user('github'), s.board.id)).page;
+      const repository = app.get(BoardsRepository);
+      const serverSocket = replaced.socket.id
+        ? gateway.server.sockets.sockets.get(replaced.socket.id)
+        : undefined;
+      if (!serverSocket) throw new Error('Missing replacement socket');
+      const serverData = serverSocket.data as { boardBinding?: unknown };
+      let disconnectReason: string | undefined;
+      serverSocket.once('disconnect', (reason) => {
+        disconnectReason = reason;
+      });
+
+      const eligibilityGateway = gateway as unknown as {
+        presentationEligible(
+          context: BoardTransaction,
+          principals: readonly LostPresentationLeader[],
+        ): Promise<{ roles: Set<string>; live: Set<string> }>;
+      };
+      const readEligibility = eligibilityGateway.presentationEligible.bind(
+        eligibilityGateway,
+      ) as typeof eligibilityGateway.presentationEligible;
+      let heldEligibility: Awaited<ReturnType<typeof readEligibility>>;
+      let releaseEligibility!: () => void;
+      const holdEligibility = new Promise<void>((resolve) => {
+        releaseEligibility = resolve;
+      });
+      const eligibility = jest
+        .spyOn(eligibilityGateway, 'presentationEligible')
+        .mockImplementation(async (context, principals) => {
+          const result = await readEligibility(context, principals);
+          if (context.board.id === s.board.id && !heldEligibility) {
+            heldEligibility = result;
+            await holdEligibility;
+          }
+          return result;
+        });
+
+      let confirmedCommit = false;
+      const publicationOrder: boolean[] = [];
+      const afterCommit = repository.afterCommit.bind(
+        repository,
+      ) as typeof repository.afterCommit;
+      jest
+        .spyOn(repository, 'afterCommit')
+        .mockImplementation((client, key, run, failed) =>
+          afterCommit(
+            client,
+            key,
+            key === `presentation:${s.board.id}`
+              ? () => {
+                  confirmedCommit = true;
+                  try {
+                    run();
+                  } finally {
+                    confirmedCommit = false;
+                  }
+                }
+              : run,
+            failed,
+          ),
+        );
+      const emit = coordinator.emit.bind(
+        coordinator,
+      ) as typeof coordinator.emit;
+      jest
+        .spyOn(coordinator, 'emit')
+        .mockImplementation((boardId, event, data, socketId) => {
+          if (boardId === s.board.id && event === 'state:presentation')
+            publicationOrder.push(confirmedCommit);
+          emit(boardId, event, data, socketId);
+        });
+
+      const checking = gateway.advanceTimers();
+      let before: number;
+      let detached: number;
+      try {
+        // SQL has seen the live moderator. Reconciliation has not yet received
+        // the result, so the real disconnect changes its loss information.
+        await waitFor(() => !!heldEligibility);
+        expect(
+          heldEligibility!.live.has(
+            `${moderator.sub}:${moderator.session!.id}`,
+          ),
+        ).toBe(true);
+        before = Date.now();
+        replaced.socket.io.engine.close();
+        await waitFor(() => !!disconnectReason && !serverData.boardBinding);
+        detached = Date.now();
+        expect(disconnectReason).toBe('transport close');
+        expect(coordinator.presentation.read(s.board.id)).toMatchObject({
+          sessionId: id,
+          leaderLostDeadline: null,
+        });
+        expect(publicationOrder).toEqual([]);
+        expect(presentationEvents(spectator)).toEqual([]);
+      } finally {
+        releaseEligibility();
+        try {
+          await checking;
+        } finally {
+          eligibility.mockRestore();
+        }
+      }
+
+      await waitFor(() => presentationEvents(spectator).length > 0);
+      const inGrace = coordinator.presentation.read(s.board.id);
+      expect(inGrace.sessionId).toBe(id);
+      const deadline = inGrace.leaderLostDeadline!;
+      expect(deadline).toBeGreaterThanOrEqual(before + PRESENTATION_GRACE_MS);
+      expect(deadline).toBeLessThanOrEqual(detached + PRESENTATION_GRACE_MS);
+      expect(
+        presentationEvents(spectator).map(({ payload }) => payload),
+      ).toEqual([inGrace]);
+      expect(publicationOrder).toEqual([true]);
       expect((await sync(spectator)).presentation.leaderLostDeadline).toBe(
         deadline,
       );
-      await app
-        .get(BoardsRepository)
-        .withBoardTransaction(s.board.id, ({ client }) =>
-          client.query(
-            'UPDATE board_members SET role=NULL WHERE board_id=$1 AND user_id=$2',
-            [s.board.id, moderator.sub],
-          ),
-        );
+      await repository.withBoardTransaction(s.board.id, ({ client }) =>
+        client.query(
+          'UPDATE board_members SET role=NULL WHERE board_id=$1 AND user_id=$2',
+          [s.board.id, moderator.sub],
+        ),
+      );
       await gateway.advanceTimers();
-      expect(coordinator.presentation.read(s.board.id).sessionId).toBeNull();
+      await waitFor(() => presentationEvents(spectator).length > 1);
+      const stopped = coordinator.presentation.read(s.board.id);
+      expect(stopped).toMatchObject({
+        sessionId: null,
+        leaderLostDeadline: null,
+      });
+      expect(
+        presentationEvents(spectator).map(({ payload }) => payload),
+      ).toEqual([inGrace, stopped]);
+      expect(publicationOrder).toEqual([true, true]);
     });
 
     it('stops explicit last-leader departure immediately and expires unexpected loss after an absolute 15s', async () => {

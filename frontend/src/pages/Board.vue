@@ -31,6 +31,11 @@ import PresentationParticipation from '../components/PresentationParticipation.v
 import BoardCelebration from '../components/BoardCelebration.vue';
 import { useBoard } from '../lib/useBoard';
 import { session, notify, report } from '../lib/session';
+import {
+  boardComposerDraft,
+  readBoardText,
+  writeBoardText,
+} from '../lib/board-composer-draft';
 import { t } from '../lib/i18n';
 import {
   claimCreatedBoard,
@@ -383,8 +388,8 @@ onBeforeUnmount(() => {
   window.removeEventListener('resize', placeBlindTooltip);
   document.removeEventListener('scroll', placeBlindTooltip, true);
 });
-const sort = ref(localStorage.getItem('retro-sort') || 'time');
-watch(sort, (value) => localStorage.setItem('retro-sort', value));
+const sort = ref(readBoardText('retro-sort') || 'time');
+watch(sort, (value) => writeBoardText('retro-sort', value));
 watch(
   () => state.board.max_likes,
   (value) => {
@@ -405,19 +410,9 @@ watch(
   (columns) => {
     columns.forEach((column) => {
       if (!(column.id in drafts))
-        drafts[column.id] = localStorage.getItem(draftKey(column.id)) || '';
+        drafts[column.id] = boardComposerDraft(boardId, draftKey(column.id));
     });
   },
-);
-watch(
-  drafts,
-  (values) =>
-    Object.entries(values).forEach(([id, text]) =>
-      text
-        ? localStorage.setItem(draftKey(id), text)
-        : localStorage.removeItem(draftKey(id)),
-    ),
-  { deep: true },
 );
 const roots = (columnId) =>
   sortCards(

@@ -1618,6 +1618,16 @@ r3Describe('R3 durable commands, repair and activity on PostgreSQL', () => {
     ).toEqual(before);
   });
   it('does not touch activity on lease heartbeat, icebreaker renew, avatar notification or failed writes', async () => {
+    expect(
+      await f.gateway.handleSync(
+        {
+          boardId: board.id,
+          joinRequestId: socket.data.boardBinding!.joinRequestId,
+          requestId: randomUUID(),
+        },
+        socket,
+      ),
+    ).toMatchObject({ ok: true });
     const card = await f.cards.createCard(owner, board.columns[0], 'unchanged');
     const start = await f.gateway.handleEditStart(
       body({ cardId: card.id }),
@@ -1642,6 +1652,7 @@ r3Describe('R3 durable commands, repair and activity on PostgreSQL', () => {
       ),
     ).toMatchObject({ ok: true });
     await f.gateway.notifyUserUpdated({ ...owner, avatarUrl: null });
+    expect(f.coordinator.needsSync(socket.id)).toBe(false);
     await f.gateway.handleNewCard(
       body({ columnId: board.columns[0], text: ' ' }),
       socket,

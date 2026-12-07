@@ -1563,6 +1563,16 @@ export function useBoard(boardId) {
         frame.epoch !== stream.cursor.epoch
       )
         return;
+      if (
+        frame.event === 'event:board:expired' &&
+        frame.payload?.code === 'BOARD_NOT_FOUND' &&
+        Number.isSafeInteger(frame.revision) &&
+        frame.revision >= stream.cursor.revision
+      ) {
+        notify(t('app.guestBoardExpired'));
+        terminal(frame.payload.code);
+        return;
+      }
       if (frame.event === 'event:presentation:reaction') {
         const value = state.board.anonymous
             ? anonymousReaction(frame.payload)

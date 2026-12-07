@@ -97,7 +97,7 @@ r1Describe(
     }
 
     it('uses seven ordinary progress SQL statements while retaining session, board and member barriers', async () => {
-      const actor = await f.user();
+      const actor = await f.user('google');
       const board = await f.board(actor);
       const socket = f.socket(actor, board.id);
       const { value, commands } = await captureSql(() =>
@@ -128,8 +128,28 @@ r1Describe(
       ).toBe(false);
     });
 
+    it('checks a guest board deadline in a separate SQL statement after locking the board', async () => {
+      const actor = await f.user('guest');
+      const board = await f.board(actor);
+      const socket = f.socket(actor, board.id);
+      const { value, commands } = await captureSql(() =>
+        f.gateway.handleProgress(progressRequest(socket, board.id), socket),
+      );
+      expect(value.ok).toBe(true);
+      const boardLock = commands.findIndex(
+        (sql) => sql.includes('FROM boards') && sql.includes('FOR UPDATE'),
+      );
+      const deadline = commands.filter((sql) =>
+        sql.includes('expires_at-clock_timestamp()'),
+      );
+      expect(boardLock).toBeGreaterThanOrEqual(0);
+      expect(deadline).toHaveLength(1);
+      expect(deadline[0]).toContain('FROM boards WHERE id=$1 AND is_guest');
+      expect(commands[boardLock + 1]).toBe(deadline[0]);
+    });
+
     it('uses thirteen ordinary sync statements and preserves mapped cards, likes and grouping', async () => {
-      const actor = await f.user();
+      const actor = await f.user('google');
       const board = await f.board(actor);
       const card = await f.cards.createCard(actor, board.columns[0], 'parent');
       const child = await f.cards.createCard(actor, board.columns[0], 'child');
@@ -233,7 +253,7 @@ r1Describe(
     });
 
     it('uses nine SQL statements on a warm sync, retaining fresh personal/profile/cursor data', async () => {
-      const actor = await f.user();
+      const actor = await f.user('google');
       const other = await f.user();
       const board = await f.board(actor);
       const card = await f.cards.createCard(actor, board.columns[0], 'shared');
@@ -320,7 +340,7 @@ r1Describe(
     it.each(['rollback', 'unknown'] as const)(
       'discards staged data after %s and allows a new uncached read',
       async (failure) => {
-        const actor = await f.user();
+        const actor = await f.user('google');
         const board = await f.board(actor);
         const socket = f.socket(actor, board.id);
         const final =
@@ -435,7 +455,7 @@ r1Describe(
     });
 
     it('uses bounded ordinary SQL fallback when both clone producers are occupied', async () => {
-      const actor = await f.user();
+      const actor = await f.user('google');
       const board = await f.board(actor);
       const socket = f.socket(actor, board.id);
       const cache = internals().snapshotCache;

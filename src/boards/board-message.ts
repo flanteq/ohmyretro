@@ -22,6 +22,18 @@ export function BoardMessage(event: string): MethodDecorator {
       data: unknown,
       client: BoardSocket,
     ) {
+      const input =
+        typeof data === 'object' && data
+          ? (data as Record<string, unknown>)
+          : {};
+      const correlation = () =>
+        Object.fromEntries(
+          ['boardId', 'joinRequestId', 'requestId']
+            .filter(
+              (key) => typeof input[key] === 'string' && UUID.test(input[key]),
+            )
+            .map((key) => [key, input[key]]),
+        );
       try {
         await this.validateInput(event, data, client);
         const result: unknown = await original.call(
@@ -30,6 +42,13 @@ export function BoardMessage(event: string): MethodDecorator {
           client,
         );
         this.messageResult?.(result, client);
+        if (
+          result &&
+          typeof result === 'object' &&
+          'code' in result &&
+          result.code === 'BOARD_NOT_FOUND'
+        )
+          return { ...correlation(), ...result };
         if (
           result &&
           typeof result === 'object' &&
@@ -44,23 +63,12 @@ export function BoardMessage(event: string): MethodDecorator {
         return result;
       } catch (error) {
         this.inputFailure?.(event, error, client);
-        const input =
-          typeof data === 'object' && data
-            ? (data as Record<string, unknown>)
-            : {};
-        const correlation = Object.fromEntries(
-          ['boardId', 'joinRequestId', 'requestId']
-            .filter(
-              (key) => typeof input[key] === 'string' && UUID.test(input[key]),
-            )
-            .map((key) => [key, input[key]]),
-        );
         return {
           ...commandError(
             error,
             typeof input.commandId === 'string' ? input.commandId : undefined,
           ),
-          ...correlation,
+          ...correlation(),
         };
       }
     };

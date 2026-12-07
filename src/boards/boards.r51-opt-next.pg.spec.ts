@@ -1,6 +1,7 @@
 import { randomBytes, randomUUID } from 'node:crypto';
 import { gate, r1Describe, r1Fixture } from '../../test/r1-fixture';
 import { stub } from '../../test/test-types';
+import { avatarVersionUrl } from '../auth/avatar.util';
 import type { BoardProgressRequest } from './boards.gateway';
 
 r1Describe(
@@ -184,7 +185,7 @@ r1Describe(
       const events = f.events.filter(
         (event) => event.event === 'event:client:update',
       );
-      expect(events.length).toBeGreaterThanOrEqual(2);
+      expect(events).toHaveLength(1);
       for (const event of events) {
         const payload = event.payload as {
           id: string;
@@ -198,14 +199,91 @@ r1Describe(
       ).toMatchObject({ ok: true, needsSync: false });
     });
 
+    it('reconciles A then B in cursor order and ignores the delayed notification of A', async () => {
+      const { actor, board, socket } = await setup();
+      const initial = progress(socket, board.id);
+      const first = await avatar(actor.sub);
+      const firstUrl = avatarVersionUrl(actor.sub, first);
+      expect(await f.gateway.handleProgress(initial, socket)).toMatchObject({
+        ok: true,
+        needsSync: false,
+        subscriptionId: initial.subscriptionId,
+        revision: initial.known.revision + 1,
+      });
+      const second = await avatar(actor.sub);
+      const secondUrl = avatarVersionUrl(actor.sub, second);
+      await f.gateway.notifyUserUpdated({ ...actor, avatarUrl: secondUrl });
+      await f.gateway.notifyUserUpdated({ ...actor, avatarUrl: firstUrl });
+      expect(
+        f.events
+          .filter(({ event }) => event === 'event:client:update')
+          .map(({ payload }) => payload),
+      ).toEqual([
+        { id: actor.sub, name: actor.name, avatarUrl: firstUrl },
+        { id: actor.sub, name: actor.name, avatarUrl: secondUrl },
+      ]);
+      expect(await f.gateway.handleProgress(initial, socket)).toMatchObject({
+        ok: true,
+        needsSync: false,
+        subscriptionId: initial.subscriptionId,
+        revision: initial.known.revision + 2,
+      });
+    });
+
+    it('never publishes a profile sourced only from an anonymous card, and repairs visible members', async () => {
+      const owner = await f.user('google');
+      const hidden = await f.user('google');
+      const { boardId } = await f.service.createBoard(owner, {
+        name: 'Isolated anonymous board',
+        columns: ['0', '1'],
+        column_names: ['Start', 'Stop'],
+        anonymous: true,
+      });
+      if (!boardId) throw new Error('Missing isolated board');
+      const { rows } = await f.pool.query<{ id: string }>(
+        'SELECT id FROM board_columns WHERE board_id=$1',
+        [boardId],
+      );
+      await f.cards.createCard(hidden, rows[0].id, 'Anonymous fixture');
+      const socket = f.socket(owner, boardId);
+      expect((await sync(socket, boardId)).ok).toBe(true);
+      const initial = progress(socket, boardId);
+      const hiddenVersion = await avatar(hidden.sub);
+      const from = f.events.length;
+      await f.gateway.notifyUserUpdated(hidden);
+      const silence = await f.gateway.handleProgress(initial, socket);
+      expect(silence).toMatchObject({
+        ok: true,
+        needsSync: false,
+        revision: initial.known.revision,
+      });
+      expect(f.events.slice(from)).toEqual([]);
+      const visibleVersion = await avatar(owner.sub);
+      expect(await f.gateway.handleProgress(initial, socket)).toMatchObject({
+        ok: true,
+        needsSync: false,
+        revision: initial.known.revision + 1,
+      });
+      const wire = JSON.stringify(f.events.slice(from));
+      expect(wire).toContain(avatarVersionUrl(owner.sub, visibleVersion));
+      expect(wire).not.toContain(hidden.sub);
+      expect(wire).not.toContain(hiddenVersion);
+    });
+
     it.each(['sync', 'join'] as const)(
-      'keeps other subscribers dirty when a %s captures a missed notification',
+      'publishes a missed avatar delta to existing subscribers when a %s captures it',
       async (kind) => {
         const { actor, board, socket } = await setup();
         const other = await f.user();
+        await f.pool.query(
+          'INSERT INTO board_members(board_id,user_id,role) VALUES($1,$2,$3)',
+          [board.id, other.sub, 'readonly'],
+        );
         const sibling = f.socket(other, board.id);
         await sync(sibling, board.id);
-        await avatar(actor.sub); // Committed metadata without notify.
+        await sync(socket, board.id);
+        const version = await avatar(actor.sub); // Committed metadata without notify.
+        const before = f.events.length;
         if (kind === 'sync')
           expect((await sync(sibling, board.id)).ok).toBe(true);
         else {
@@ -224,10 +302,16 @@ r1Describe(
             ),
           ).toMatchObject({ ok: true });
         }
-        expect(
-          await f.gateway.handleProgress(progress(socket, board.id), socket),
-        ).toMatchObject({ ok: true, needsSync: true });
-        expect((await sync(socket, board.id)).ok).toBe(true);
+        expect(f.events.slice(before)).toContainEqual({
+          socketId: socket.id,
+          boardId: board.id,
+          event: 'event:client:update',
+          payload: {
+            id: actor.sub,
+            name: actor.name,
+            avatarUrl: avatarVersionUrl(actor.sub, version),
+          },
+        });
         expect(
           await f.gateway.handleProgress(progress(socket, board.id), socket),
         ).toMatchObject({ ok: true, needsSync: false });
@@ -301,13 +385,16 @@ r1Describe(
           expect(payload.id).toBe(other.sub);
           expect(payload.avatarUrl).toContain(version);
         } else expect(updated).toHaveLength(0); // Existing getAllUserBoards deliberately has no role-only lookup.
-        expect(
-          await f.gateway.handleProgress(progress(socket, board.id), socket),
-        ).toMatchObject({ ok: true, needsSync: kind === 'role-only' });
+        const pending = progress(socket, board.id);
+        expect(await f.gateway.handleProgress(pending, socket)).toMatchObject({
+          ok: true,
+          needsSync: false,
+          revision: pending.known.revision + (kind === 'role-only' ? 1 : 0),
+        });
       },
     );
 
-    it.each(['unrelated-avatar', 'removed-member'] as const)(
+    it.each(['two-unrelated-avatars', 'removed-member'] as const)(
       'repairs %s committed while notification metadata awaits confirmation',
       async (kind) => {
         const { actor, board, socket } = await setup();
@@ -315,6 +402,11 @@ r1Describe(
         await f.pool.query(
           'INSERT INTO board_members(board_id,user_id,role) VALUES($1,$2,$3)',
           [board.id, other.sub, 'readonly'],
+        );
+        const third = await f.user();
+        await f.pool.query(
+          'INSERT INTO board_members(board_id,user_id,role) VALUES($1,$2,$3)',
+          [board.id, third.sub, 'readonly'],
         );
         await sync(socket, board.id);
         await avatar(actor.sub);
@@ -334,8 +426,10 @@ r1Describe(
         const pending = f.gateway.notifyUserUpdated(actor);
         await entered.wait;
         try {
-          if (kind === 'unrelated-avatar') await avatar(other.sub);
-          else
+          if (kind === 'two-unrelated-avatars') {
+            await avatar(other.sub);
+            await avatar(third.sub);
+          } else
             await f.pool.query(
               'DELETE FROM board_members WHERE board_id=$1 AND user_id=$2',
               [board.id, other.sub],
@@ -439,6 +533,53 @@ r1Describe(
         await f.gateway.handleProgress(progress(socket, board.id), socket),
       ).toMatchObject({ ok: true, needsSync: true });
       expect((await sync(socket, board.id)).ok).toBe(true);
+    });
+
+    it('delivers current progress deltas to a clean sibling without clearing another subscription failure', async () => {
+      const { actor, board, socket } = await setup();
+      const siblingActor = await f.user();
+      await f.pool.query(
+        'INSERT INTO board_members(board_id,user_id,role) VALUES($1,$2,$3)',
+        [board.id, siblingActor.sub, 'readonly'],
+      );
+      const sibling = f.socket(siblingActor, board.id);
+      expect((await sync(sibling, board.id)).ok).toBe(true);
+      expect((await sync(socket, board.id)).ok).toBe(true);
+      const brokenPublisher = jest
+        .spyOn(socket, 'emit')
+        .mockImplementationOnce(() => {
+          throw new Error('Isolated failed subscriber');
+        });
+      const first = await avatar(actor.sub);
+      const before = progress(sibling, board.id);
+      expect(await f.gateway.handleProgress(before, sibling)).toMatchObject({
+        ok: true,
+        needsSync: false,
+        revision: before.known.revision + 1,
+      });
+      brokenPublisher.mockRestore();
+      expect(f.coordinator.needsSync(socket.id)).toBe(true);
+      expect(f.coordinator.needsSync(sibling.id)).toBe(false);
+      expect(f.events).toContainEqual({
+        boardId: board.id,
+        socketId: sibling.id,
+        event: 'event:client:update',
+        payload: {
+          id: actor.sub,
+          name: actor.name,
+          avatarUrl: avatarVersionUrl(actor.sub, first),
+        },
+      });
+      const second = await avatar(actor.sub);
+      await f.gateway.notifyUserUpdated(actor);
+      expect(f.coordinator.needsSync(socket.id)).toBe(true);
+      expect(f.coordinator.needsSync(sibling.id)).toBe(false);
+      const received = jest.spyOn(socket, 'emit');
+      expect(await sync(socket, board.id)).toMatchObject({ ok: true });
+      expect(JSON.stringify(received.mock.calls)).toContain(
+        avatarVersionUrl(actor.sub, second),
+      );
+      expect(f.coordinator.needsSync(socket.id)).toBe(false);
     });
 
     it('conservatively dirties a missing target and skips a disappeared board without stale publication', async () => {

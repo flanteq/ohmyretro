@@ -521,48 +521,63 @@ export class BoardsService {
 
   @Cron('0 3 * * *')
   async cleanupExpiredBoards() {
-    let deleted = 0;
-    for (const id of await this.boardsRepo.getCleanupBoardIds(true)) {
-      await this.coordinator.run(id, async () => {
-        try {
-          await this.boardsRepo.withBoardTransaction(id, (context) =>
-            this.coordinator.beforeChange(context),
-          );
-        } catch (error: unknown) {
-          if ((error as { message?: unknown }).message === 'BOARD_NOT_FOUND')
-            return;
-          throw error;
-        }
-        if (await this.boardsRepo.cleanupBoard(id, true)) {
-          this.coordinator.deleted(id);
-          deleted++;
-        }
-      });
-    }
-    console.log(`[cleanup] Deleted ${deleted} guest boards`);
+    await this.runBoardCleanup(true, async (id) => {
+      if (!(await this.boardsRepo.cleanupBoard(id, true))) return false;
+      this.coordinator.expired(id);
+      return true;
+    });
   }
 
   @Cron('0 4 * * *')
   async closeInactiveBoards() {
-    let closed = 0;
-    for (const id of await this.boardsRepo.getCleanupBoardIds(false)) {
-      await this.coordinator.run(id, async () => {
-        try {
-          await this.boardsRepo.withBoardTransaction(id, (context) =>
-            this.coordinator.beforeChange(context),
-          );
-        } catch (error: unknown) {
-          if ((error as { message?: unknown }).message === 'BOARD_NOT_FOUND')
-            return;
-          throw error;
-        }
-        const board = await this.boardsRepo.cleanupBoard(id, false);
-        if (board) {
-          this.coordinator.phase(board);
-          closed++;
-        }
-      });
+    await this.runBoardCleanup(false, async (id) => {
+      const board = await this.boardsRepo.cleanupBoard(id, false, (context) =>
+        this.coordinator.beforeChange(context),
+      );
+      if (!board) return false;
+      this.coordinator.phase(board);
+      return true;
+    });
+  }
+
+  private async runBoardCleanup(
+    expired: boolean,
+    operation: (boardId: string) => Promise<boolean>,
+  ) {
+    const task = expired ? 'deleteExpiredGuestBoards' : 'closeInactiveBoards';
+    let changed = 0;
+    let failed = 0;
+    let unknown = 0;
+    for (const id of await this.boardsRepo.getCleanupBoardIds(expired)) {
+      try {
+        if (await this.coordinator.run(id, () => operation(id))) changed++;
+      } catch (error) {
+        const failure = error as {
+          commitUnknown?: boolean;
+          code?: string;
+          message?: string;
+        };
+        if (failure?.message === 'BOARD_NOT_FOUND') continue;
+        if (failure?.commitUnknown) {
+          this.coordinator.dirty(id);
+          unknown++;
+        } else failed++;
+        this.logger.warn({
+          message: 'Board cleanup failed',
+          task,
+          unknownCommit: !!failure?.commitUnknown,
+          sqlstate: /^[0-9A-Z]{5}$/.test(failure?.code ?? '')
+            ? failure.code
+            : undefined,
+        });
+      }
     }
-    console.log(`[cleanup] Closed ${closed} boards due to inactivity`);
+    this.logger.log({
+      message: 'Board cleanup completed',
+      task,
+      changed,
+      failed,
+      unknownCommit: unknown,
+    });
   }
 }

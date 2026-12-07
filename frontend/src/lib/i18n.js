@@ -207,7 +207,8 @@ const extra = {
     welcome: 'Хорошие изменения начинаются с разговора.',
     welcomeHint:
       'Соберите мысли команды, найдите главное и решите, что делать дальше.',
-    guestHint: 'Без регистрации. Гостевые доски хранятся 7 дней.',
+    guestHint: 'Без регистрации. Гостевые доски доступны 7 дней.',
+    guestBoardExpired: 'Срок доступа к гостевой доске истёк.',
     projectGitHub: 'OhMyRetro на GitHub',
     version: 'Версия',
     or: 'или',
@@ -295,6 +296,9 @@ const extra = {
     removeAvatar: 'Удалить фото',
     avatarHint: 'PNG или JPEG до 5 МБ. Фото можно обрезать перед сохранением.',
     avatarCrop: 'Обрезать фотографию',
+    avatarPosition: 'Положение фотографии в кадре',
+    avatarPositionHint:
+      'Двигайте фото стрелками. Удерживайте Shift для большого шага.',
     scale: 'Масштаб',
     avatarSaved: 'Фото сохранено',
     cancel: 'Отмена',
@@ -545,7 +549,8 @@ const extra = {
     welcome: 'Good changes begin with a conversation.',
     welcomeHint:
       'Gather your team’s thoughts, find what matters and decide what comes next.',
-    guestHint: 'No sign-up needed. Guest boards are kept for 7 days.',
+    guestHint: 'No sign-up needed. Guest boards are available for 7 days.',
+    guestBoardExpired: 'Access to this guest board has expired.',
     projectGitHub: 'OhMyRetro on GitHub',
     version: 'Version',
     or: 'or',
@@ -634,6 +639,9 @@ const extra = {
     removeAvatar: 'Remove photo',
     avatarHint: 'PNG or JPEG up to 5 MB. Crop your photo before saving.',
     avatarCrop: 'Crop photo',
+    avatarPosition: 'Photo position in frame',
+    avatarPositionHint:
+      'Move the photo with the arrow keys. Hold Shift for larger steps.',
     scale: 'Scale',
     avatarSaved: 'Photo saved',
     cancel: 'Cancel',

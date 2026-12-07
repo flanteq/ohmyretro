@@ -834,6 +834,24 @@ export async function aiFixture(page, options = {}) {
     },
     errors,
     snapshot,
+    sendBoardSignal(event, payload, cursor = {}) {
+      send(
+        '42' +
+          JSON.stringify([
+            'board:signal',
+            {
+              boardId: socketBoard,
+              joinRequestId: binding,
+              subscriptionId: 'ai-ui-subscription',
+              epoch: 'ai-ui-epoch',
+              revision: streamRevision,
+              ...cursor,
+              event,
+              payload,
+            },
+          ]),
+      );
+    },
     finish(text = 'Новый успешный итог') {
       active = null;
       outcome = null;

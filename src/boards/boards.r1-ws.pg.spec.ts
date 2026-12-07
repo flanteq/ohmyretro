@@ -15,11 +15,12 @@ import type {
   TestFrame,
 } from '../../test/wire-types';
 import { Global, Module } from '@nestjs/common';
-import { randomUUID } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import { Test } from '@nestjs/testing';
 import { io, Socket } from 'socket.io-client';
 import { BoardsModule } from './boards.module';
 import { BoardsGateway } from './boards.gateway';
+import { BoardsRepository } from './boards.repository';
 import { BoardsService } from './boards.service';
 import { BoardCoordinator } from './board-coordinator';
 import { TimerScheduler } from '../timer/timer.scheduler';
@@ -140,6 +141,32 @@ r1Describe('R1 real Socket.IO and HTTP serialization', () => {
           else resolve(result);
         },
       );
+    });
+  }
+  function expirySignal(socket: Socket) {
+    return new Promise<{
+      boardId: string;
+      joinRequestId: string;
+      subscriptionId: string;
+      payload: { code: string };
+    }>((resolve, reject) => {
+      const timer = setTimeout(() => {
+        socket.off('board:signal', receive);
+        reject(new Error('Missing board expiry signal'));
+      }, 5000);
+      function receive(frame: {
+        event: string;
+        boardId: string;
+        joinRequestId: string;
+        subscriptionId: string;
+        payload: { code: string };
+      }) {
+        if (frame.event !== 'event:board:expired') return;
+        clearTimeout(timer);
+        socket.off('board:signal', receive);
+        resolve(frame);
+      }
+      socket.on('board:signal', receive);
     });
   }
   async function http(
@@ -707,9 +734,344 @@ r1Describe('R1 real Socket.IO and HTTP serialization', () => {
       "UPDATE boards SET expires_at=now()-INTERVAL '1 minute' WHERE id=$1",
       [board.id],
     );
-    const deleted = event(socket, 'event:board:delete');
+    const expired = expirySignal(socket);
     await app.get<BoardsService>(BoardsService).cleanupExpiredBoards();
-    expect(await deleted).toEqual({ boardId: board.id });
+    expect(await expired).toMatchObject({
+      boardId: board.id,
+      payload: { code: 'BOARD_NOT_FOUND' },
+    });
     expect(await f.service.getBoardById(board.id)).toBeNull();
   }, 20000);
+
+  it('expires a live binding while the board row is locked and keeps the transport usable', async () => {
+    const neighbor = await f.board(await f.user('google'));
+    const item = await f.cards.createCard(owner, board.columns[0], 'leased');
+    await f.pool.query(
+      "UPDATE boards SET expires_at=clock_timestamp()+interval '2 seconds' WHERE id=$1",
+      [board.id],
+    );
+    const socket = await connect(owner);
+    const other = await connect(await f.user(), neighbor.id);
+    await command(socket, 'card:edit:start', { cardId: item.id });
+    const expiring = expirySignal(socket);
+    const joinRequestId = bindings.get(socket);
+    const intent = commandIntent();
+    const tx = await hold();
+    const queued = socket.timeout(6000).emitWithAck('card:create', {
+      ...intent,
+      boardId: board.id,
+      joinRequestId,
+      columnId: board.columns[0],
+      text: 'denied at the lock boundary',
+    });
+    void queued.catch(() => {});
+    try {
+      await waiting();
+      const signal = await expiring;
+      expect(signal.subscriptionId).toBeTruthy();
+      expect(signal).toMatchObject({
+        boardId: board.id,
+        joinRequestId,
+        payload: { code: 'BOARD_NOT_FOUND' },
+      });
+      expect(
+        (
+          await f.observer.query('SELECT id FROM boards WHERE id=$1', [
+            board.id,
+          ])
+        ).rowCount,
+      ).toBe(1);
+    } finally {
+      await tx.query('COMMIT');
+      tx.release();
+    }
+    expect(await queued).toMatchObject({
+      ok: false,
+      code: 'BOARD_NOT_FOUND',
+      commandId: intent.commandId,
+      boardId: board.id,
+      joinRequestId,
+    });
+    expect(app.get(BoardCoordinator).edits.snapshot(board.id)).toEqual([]);
+    expect((await http(owner, `${board.id}/close`)).status).toBe(404);
+    expect(socket.connected).toBe(true);
+    expect(other.connected).toBe(true);
+    const next: unknown = await socket.timeout(6000).emitWithAck('board:join', {
+      boardId: neighbor.id,
+      joinRequestId: randomUUID(),
+      requestId: randomUUID(),
+      admissionId: randomUUID(),
+      admissionMode: 'enter',
+      boardProtocol: 'anonymous-v3',
+    });
+    expect(next).toMatchObject({ ok: true, boardId: neighbor.id });
+    await app.get(BoardsService).cleanupExpiredBoards();
+    expect(
+      (await f.observer.query('SELECT id FROM boards WHERE id=$1', [board.id]))
+        .rowCount,
+    ).toBe(0);
+    expect((await http(owner, `${board.id}/close`)).status).toBe(404);
+  }, 20000);
+
+  it('preserves the ACK of a committed pre-expiry write without sending its board delta after expiry', async () => {
+    await f.pool
+      .query(`CREATE FUNCTION pause_expiry_commit() RETURNS trigger LANGUAGE plpgsql AS $$
+      BEGIN PERFORM pg_sleep(2); RETURN NEW; END $$;
+      CREATE CONSTRAINT TRIGGER pause_expiry_commit AFTER INSERT ON column_cards
+      DEFERRABLE INITIALLY DEFERRED FOR EACH ROW WHEN (NEW.text='expiry-commit-fixture')
+      EXECUTE FUNCTION pause_expiry_commit()`);
+    await f.pool.query(
+      "UPDATE boards SET expires_at=clock_timestamp()+interval '1500 milliseconds' WHERE id=$1",
+      [board.id],
+    );
+    const socket = await connect(owner);
+    const changes: string[] = [];
+    socket.on('board:event', (frame: TestFrame) =>
+      changes.push(...frame.changes.map(({ event: name }) => name)),
+    );
+    const expiring = expirySignal(socket);
+    socket.on('board:signal', (frame: { event: string }) => {
+      if (frame.event === 'event:board:expired') socket.disconnect();
+    });
+    const intent = commandIntent();
+    const ack = socket.timeout(6000).emitWithAck('card:create', {
+      ...intent,
+      boardId: board.id,
+      joinRequestId: bindings.get(socket),
+      columnId: board.columns[0],
+      text: 'expiry-commit-fixture',
+    });
+    void ack.catch(() => {});
+    expect(await ack).toMatchObject({
+      ok: true,
+      commandId: intent.commandId,
+      status: 'applied',
+      stream: null,
+    });
+    expect(await expiring).toMatchObject({ boardId: board.id });
+    expect(changes).not.toContain('event:card:create');
+    expect(
+      (
+        await f.observer.query('SELECT id FROM column_cards WHERE text=$1', [
+          'expiry-commit-fixture',
+        ])
+      ).rowCount,
+    ).toBe(1);
+  }, 20000);
+
+  it('notifies passive subscribers when a fresh sync encounters expiry before the timer probe returns', async () => {
+    const active = await connect(owner);
+    const passive = await connect(await f.user());
+    const notified = expirySignal(passive);
+    void notified.catch(() => {});
+    const probeStarted = gate(),
+      releaseProbe = gate();
+    const repo = app.get(BoardsRepository);
+    const pollExpiry = repo.guestBoardRemainingMs.bind(
+      repo,
+    ) as BoardsRepository['guestBoardRemainingMs'];
+    jest
+      .spyOn(repo, 'guestBoardRemainingMs')
+      .mockImplementationOnce(async (id) => {
+        probeStarted.release();
+        await releaseProbe.wait;
+        return pollExpiry(id);
+      });
+    const service = app.get(BoardsService);
+    const readBoardState = service.getBoardState.bind(
+      service,
+    ) as BoardsService['getBoardState'];
+    jest
+      .spyOn(service, 'getBoardState')
+      .mockImplementationOnce(async (...args) => {
+        await probeStarted.wait;
+        await f.observer.query(
+          `SELECT pg_sleep(GREATEST(extract(epoch FROM expires_at-clock_timestamp()),0)+0.01)
+         FROM boards WHERE id=$1`,
+          [board.id],
+        );
+        return readBoardState(...args);
+      });
+    await f.pool.query(
+      "UPDATE boards SET expires_at=clock_timestamp()+interval '1500 milliseconds' WHERE id=$1",
+      [board.id],
+    );
+    try {
+      const ack: unknown = await active
+        .timeout(6000)
+        .emitWithAck('board:sync', {
+          boardId: board.id,
+          joinRequestId: bindings.get(active),
+          requestId: randomUUID(),
+        });
+      expect(ack).toMatchObject({ ok: false, code: 'BOARD_NOT_FOUND' });
+      expect(await notified).toMatchObject({
+        boardId: board.id,
+        joinRequestId: bindings.get(passive),
+        payload: { code: 'BOARD_NOT_FOUND' },
+      });
+    } finally {
+      releaseProbe.release();
+    }
+  }, 20000);
+
+  it('isolates daily close and purge transaction failures to their own boards and retries safely', async () => {
+    const candidate = await f.board(owner);
+    const [rejected, neighbor] = [board.id, candidate.id].sort();
+    await f.pool.query(
+      `UPDATE boards SET last_activity_at=clock_timestamp()-interval '2 days',
+       name=CASE WHEN id=$1 THEN 'isolated cleanup failure' ELSE name END`,
+      [rejected],
+    );
+    await f.pool
+      .query(`CREATE FUNCTION reject_daily_cleanup() RETURNS trigger LANGUAGE plpgsql AS $$
+      BEGIN IF OLD.name='isolated cleanup failure' THEN RAISE EXCEPTION 'isolated private detail'; END IF;
+      IF TG_OP='DELETE' THEN RETURN OLD; END IF; RETURN NEW; END $$;
+      CREATE CONSTRAINT TRIGGER reject_daily_close AFTER UPDATE OF phase ON boards
+      DEFERRABLE INITIALLY DEFERRED FOR EACH ROW WHEN (NEW.phase='closed')
+      EXECUTE FUNCTION reject_daily_cleanup();
+      CREATE CONSTRAINT TRIGGER reject_daily_purge AFTER DELETE ON boards
+      DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION reject_daily_cleanup()`);
+    const service = app.get(BoardsService);
+    try {
+      await service.closeInactiveBoards();
+      expect(await f.boards.getBoardById(rejected)).toMatchObject({
+        phase: 'brainstorm',
+      });
+      expect(await f.boards.getBoardById(neighbor)).toMatchObject({
+        phase: 'closed',
+      });
+      await f.pool.query(
+        "UPDATE boards SET expires_at=clock_timestamp()-interval '1 minute'",
+      );
+      await service.cleanupExpiredBoards();
+      const { rows } = await f.observer.query('SELECT id FROM boards');
+      expect(rows).toEqual([{ id: rejected }]);
+    } finally {
+      await f.pool.query(
+        'DROP TRIGGER reject_daily_close ON boards; DROP TRIGGER reject_daily_purge ON boards; DROP FUNCTION reject_daily_cleanup()',
+      );
+    }
+    await service.cleanupExpiredBoards();
+    await service.cleanupExpiredBoards();
+    expect((await f.observer.query('SELECT id FROM boards')).rows).toEqual([]);
+  });
+
+  it('hides an expired board and its assigned items from addressed REST reads and collections', async () => {
+    const assigned = await f.user('google');
+    const item = randomUUID();
+    const request = async (path: string) => {
+      const response = await fetch(`${base}/api/${path}`, {
+        headers: {
+          Cookie: `token=${token(assigned)}`,
+          'X-Session-Id': assigned.session!.id,
+          Origin: 'http://localhost:3000',
+        },
+      });
+      return {
+        status: response.status,
+        body: (await response.json()) as unknown,
+      };
+    };
+    await f.pool.query(
+      "INSERT INTO action_items(id,source_board_id,title,assignee_id) VALUES($1,$2,'Isolated assigned item',$3)",
+      [item, board.id, assigned.sub],
+    );
+    await f.pool.query(
+      "INSERT INTO board_members(board_id,user_id,qualified_at,basis) VALUES($1,$2,clock_timestamp(),'active_phase')",
+      [board.id, assigned.sub],
+    );
+    const paths = [
+      `boards/${board.id}/action-items`,
+      `boards/${board.id}/action-items/${item}`,
+      `boards/${board.id}/continuation`,
+    ];
+    for (const path of paths) expect((await request(path)).status).toBe(200);
+    expect((await request(`action-items/my/${item}`)).status).toBe(200);
+    expect(JSON.stringify((await request('action-items/my')).body)).toContain(
+      item,
+    );
+    expect(JSON.stringify((await request('boards/my')).body)).toContain(
+      board.id,
+    );
+    await f.pool.query(
+      'UPDATE boards SET expires_at=clock_timestamp() WHERE id=$1',
+      [board.id],
+    );
+    for (const path of paths)
+      expect(await request(path)).toMatchObject({
+        status: 404,
+        body: { code: 'BOARD_NOT_FOUND' },
+      });
+    expect(await request(`action-items/my/${item}`)).toMatchObject({
+      status: 404,
+      body: { code: 'ACTION_ITEM_NOT_FOUND' },
+    });
+    expect(
+      JSON.stringify((await request('action-items/my')).body),
+    ).not.toContain(item);
+    expect(JSON.stringify((await request('boards/my')).body)).not.toContain(
+      board.id,
+    );
+  });
+
+  it('sends a committed avatar delta before progress ACK and keeps independent board streams intact', async () => {
+    const actor = await f.user('google');
+    const contributor = await connect(actor);
+    const observer = await connect(owner);
+    const neighbor = await f.board(await f.user('google'));
+    const unrelated = await connect(await f.user(), neighbor.id);
+    const coordinator = app.get(BoardCoordinator);
+    const request = (socket: Socket, boardId: string) => ({
+      boardId,
+      joinRequestId: bindings.get(socket),
+      requestId: randomUUID(),
+    });
+    for (const socket of [contributor, observer])
+      expect(
+        await socket
+          .timeout(6000)
+          .emitWithAck('board:sync', request(socket, board.id)),
+      ).toMatchObject({ ok: true });
+    const cursor = coordinator.cursor(observer.id!)!;
+    const siblingCursor = coordinator.cursor(unrelated.id!)!;
+    const sequencing: string[] = [];
+    const seen: unknown[] = [];
+    const nextVersion = randomBytes(32).toString('hex');
+    observer.on('board:event', (frame: TestFrame) => {
+      for (const change of frame.changes)
+        if (change.event === 'event:client:update') {
+          sequencing.push('event');
+          seen.push(change.payload);
+        }
+    });
+    observer.on('board:state', () => sequencing.push('snapshot'));
+    await f.pool.query('UPDATE users SET avatar_version=$2 WHERE id=$1', [
+      actor.sub,
+      nextVersion,
+    ]);
+    const ack: unknown = await observer
+      .timeout(6000)
+      .emitWithAck('board:progress', {
+        ...request(observer, board.id),
+        subscriptionId: cursor.subscriptionId,
+        known: { epoch: cursor.epoch, revision: cursor.revision },
+      });
+    sequencing.push('ack');
+    expect(ack).toMatchObject({
+      ok: true,
+      needsSync: false,
+      subscriptionId: cursor.subscriptionId,
+      revision: cursor.revision + 1,
+    });
+    expect(sequencing).toEqual(['event', 'ack']);
+    expect(seen).toHaveLength(1);
+    expect(JSON.stringify(seen)).toContain(nextVersion);
+    await gateway.notifyUserUpdated(actor);
+    expect(coordinator.cursor(observer.id!)?.revision).toBe(
+      cursor.revision + 1,
+    );
+    expect(coordinator.cursor(unrelated.id!)).toEqual(siblingCursor);
+    expect(coordinator.needsSync(unrelated.id!)).toBe(false);
+  });
 });

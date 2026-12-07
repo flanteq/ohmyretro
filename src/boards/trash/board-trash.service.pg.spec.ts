@@ -3,6 +3,9 @@ import { BoardTrashRepository } from './board-trash.repository';
 import { BoardTrashService } from './board-trash.service';
 import { CommandReceiptsRepository } from '../command-receipts.repository';
 import { testConfig } from '../../../test/config-fixture';
+import { Logger } from '@nestjs/common';
+import type { Pool, PoolClient } from 'pg';
+import { stub } from '../../../test/test-types';
 
 r3Describe('trash C2 durable lifecycle commands and generation replay', () => {
   let f: Awaited<ReturnType<typeof r3Fixture>>;
@@ -180,5 +183,92 @@ r3Describe('trash C2 durable lifecycle commands and generation replay', () => {
     ).rejects.toThrow('BOARD_TRASH_EXPIRED');
     expect(await trash.purgeExpired()).toBe(1);
     expect((await trash.list(owner)).items).toEqual([]);
+  });
+
+  it('counts only confirmed purge commits while processing neighboring boards and safely retrying', async () => {
+    const owner = await f.user('google');
+    const rejected = await f.board(owner, 'closed');
+    const unknown = await f.board(owner, 'closed');
+    const confirmed = await f.board(owner, 'closed');
+    await f.pool.query(
+      `UPDATE boards SET name='isolated private failure detail',trashed_at=clock_timestamp()-interval '16 days',
+       trash_purge_at=clock_timestamp()-make_interval(days=>4-array_position($1::uuid[],id)),trashed_by=$2,
+       lifecycle_generation=1,commit_revision=commit_revision+1
+       WHERE id=ANY($1::uuid[])`,
+      [[rejected.id, unknown.id, confirmed.id], owner.sub],
+    );
+    await f.pool.query(
+      `CREATE FUNCTION reject_trash_commit() RETURNS trigger LANGUAGE plpgsql AS $$
+       BEGIN IF OLD.trash_purge_at < clock_timestamp()-interval '60 hours' THEN
+         RAISE EXCEPTION 'isolated private failure detail';
+       END IF; RETURN OLD; END $$;
+       CREATE CONSTRAINT TRIGGER reject_trash_commit AFTER DELETE ON boards
+       DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION reject_trash_commit()`,
+    );
+    const open = f.pool.connect.bind(f.pool) as Pool['connect'];
+    const connect = jest.spyOn(f.pool, 'connect').mockImplementation(
+      stub((...args: unknown[]) => {
+        if (typeof args[0] === 'function')
+          return Reflect.apply(open, f.pool, args) as unknown;
+        return open().then((db) => {
+          const query = db.query.bind(db) as PoolClient['query'];
+          let targeted = false;
+          const injected = jest
+            .spyOn(db, 'query')
+            .mockImplementation((...queryArgs: unknown[]): unknown => {
+              const sql = queryArgs[0];
+              if (typeof sql === 'string' && sql.includes('DELETE FROM boards'))
+                targeted = (queryArgs[1] as unknown[])[0] === unknown.id;
+              const result: unknown = Reflect.apply(query, db, queryArgs);
+              if (sql === 'COMMIT') {
+                injected.mockRestore();
+                if (targeted)
+                  return Promise.resolve(result).then(() => {
+                    throw Object.assign(
+                      new Error('isolated private transport detail'),
+                      { code: 'EPIPE' },
+                    );
+                  });
+              }
+              return result;
+            });
+          return db;
+        });
+      }),
+    );
+    const log = jest
+      .spyOn(Logger.prototype, 'log')
+      .mockImplementation(() => {});
+    const warn = jest
+      .spyOn(Logger.prototype, 'warn')
+      .mockImplementation(() => {});
+    try {
+      expect(await trash.purgeExpired()).toBe(1);
+      expect(log).toHaveBeenCalledWith(
+        expect.objectContaining({ deleted: 1, failed: 1, unknownCommit: 1 }),
+      );
+      expect(warn.mock.calls).toEqual([
+        [expect.objectContaining({ unknownCommit: false, sqlstate: 'P0001' })],
+        [expect.objectContaining({ unknownCommit: true, sqlstate: 'EPIPE' })],
+      ]);
+      expect(JSON.stringify(warn.mock.calls)).not.toContain('isolated private');
+      expect(
+        (
+          await f.observer.query(
+            'SELECT id FROM boards WHERE id=ANY($1::uuid[])',
+            [[rejected.id, unknown.id, confirmed.id]],
+          )
+        ).rows,
+      ).toEqual([{ id: rejected.id }]);
+    } finally {
+      connect.mockRestore();
+      log.mockRestore();
+      warn.mockRestore();
+      await f.pool.query(
+        'DROP TRIGGER reject_trash_commit ON boards; DROP FUNCTION reject_trash_commit()',
+      );
+    }
+    expect(await trash.purgeExpired()).toBe(1);
+    expect(await trash.purgeExpired()).toBe(0);
   });
 });

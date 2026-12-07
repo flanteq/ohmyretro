@@ -70,6 +70,12 @@ export class FrontendController {
       const board = await this.boardsService.getBoardById(id, client);
       if (!board) throw new NotFoundException('BOARD_NOT_FOUND');
       const role = await this.boardsService.roleGet(id, auth.user!.sub, client);
+      if (
+        board.isGuest &&
+        board.expires_at &&
+        !(await this.boardsService.getBoardById(id, client))
+      )
+        throw new NotFoundException('BOARD_NOT_FOUND');
       if (!role)
         return {
           board: {
