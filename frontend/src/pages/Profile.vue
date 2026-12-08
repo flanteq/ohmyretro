@@ -1,6 +1,14 @@
 <script setup>
-import { ref, computed, watch, nextTick, onBeforeUnmount, useId } from 'vue';
-import { useRoute } from 'vue-router';
+import {
+  ref,
+  computed,
+  inject,
+  watch,
+  nextTick,
+  onBeforeUnmount,
+  useId,
+} from 'vue';
+import { useRoute, useRouter } from 'vue-router';
 import { api } from '../lib/api';
 import {
   session,
@@ -21,19 +29,32 @@ import Modal from '../components/Modal.vue';
 import FormError from '../components/FormError.vue';
 import ChoiceDropdown from '../components/ChoiceDropdown.vue';
 import PaletteSwatch from '../components/PaletteSwatch.vue';
-import { preferences } from '../lib/preferences';
+import {
+  DEFAULT_VISUAL_STYLE,
+  paletteForStyle,
+  preferences,
+  supportedPalettes,
+  VISUAL_STYLES,
+} from '../lib/preferences';
 import { PALETTE_PRESETS } from '../lib/palettes';
 import { applicationTimeZone, readDeviceTimeZone } from '../lib/display-time';
 import { requestErrorCode } from '../lib/request-error';
 import AiSummarySettings from '../components/AiSummarySettings.vue';
 import AiProfiles from '../components/AiProfiles.vue';
+import { newAiProfileHash } from '../lib/ai-profiles';
+import {
+  sharingEnabled,
+  sharingKey,
+  sharingRequestsHash,
+} from '../lib/ai-profile-sharing';
 import { useModalDiscard } from '../lib/modal-discard';
 import { useFormError } from '../lib/form-error';
 const route = useRoute();
-const activeTab = ref('personalization'),
-  personalizationTab = ref(null),
-  aiTab = ref(null);
+const router = useRouter();
 const tabsId = useId();
+const sharingInbox = inject(sharingKey);
+const tabList = ref(null);
+const selfId = ref(null);
 const languageOptions = [
   { value: 'ru', label: 'Русский' },
   { value: 'en', label: 'English' },
@@ -48,40 +69,99 @@ const aiAvailable = computed(
     session.user?.type !== 'guest' &&
     session.config?.features?.aiSummary?.enabled === true,
 );
-function selectTab(tab, focus = false) {
-  activeTab.value =
-    tab === 'ai' && aiAvailable.value ? 'ai' : 'personalization';
-  if (focus)
-    nextTick(() =>
-      (activeTab.value === 'ai'
-        ? aiTab.value
-        : personalizationTab.value
-      )?.focus(),
-    );
+const namedProfiles = computed(
+  () => session.config?.features?.aiSummary?.personalProfiles === true,
+);
+const accessAvailable = computed(
+  () => aiAvailable.value && namedProfiles.value && sharingEnabled.value,
+);
+const profileTabs = computed(() => [
+  { id: 'personalization', label: t('app.profileTabs.personalization') },
+  ...(aiAvailable.value
+    ? [
+        {
+          id: 'ai',
+          label: t(
+            accessAvailable.value
+              ? 'app.aiSummary.profilesTitle'
+              : 'app.profileTabs.aiFeatures',
+          ),
+          requestsCount: accessAvailable.value
+            ? sharingInbox.data.value?.pendingIncomingCount || 0
+            : 0,
+        },
+      ]
+    : []),
+]);
+const activeTab = computed(
+  () =>
+    (route.query.tab === 'access' && accessAvailable.value
+      ? 'ai'
+      : profileTabs.value.find(({ id }) => id === route.query.tab)?.id) ||
+    'personalization',
+);
+const openRequests = computed(
+  () =>
+    accessAvailable.value &&
+    activeTab.value === 'ai' &&
+    route.hash === sharingRequestsHash,
+);
+const openCreate = computed(
+  () =>
+    namedProfiles.value &&
+    activeTab.value === 'ai' &&
+    route.hash === newAiProfileHash,
+);
+async function selectTab(tab, focus = false) {
+  const { tab: previous, ...query } = route.query;
+  if (tab !== 'personalization') query.tab = tab;
+  const hash =
+    tab !== 'ai' && [sharingRequestsHash, newAiProfileHash].includes(route.hash)
+      ? ''
+      : route.hash;
+  if (previous !== query.tab)
+    await router.replace({ path: route.path, query, hash });
+  if (focus) {
+    await nextTick();
+    tabList.value?.querySelector('[aria-selected="true"]')?.focus();
+  }
+}
+function clearProfileAction(hash) {
+  if (route.hash === hash)
+    return router.replace({ path: route.path, query: route.query });
+}
+async function copyId() {
+  const id = session.user?.id;
+  if (!id) return;
+  const current = captureSession();
+  try {
+    await navigator.clipboard.writeText(id);
+    if (isSessionCurrent(current)) notify(t('app.aiSummary.idCopied'));
+  } catch {
+    if (!isSessionCurrent(current) || !selfId.value) return;
+    const selection = window.getSelection();
+    if (!selection) return;
+    const range = document.createRange();
+    range.selectNodeContents(selfId.value);
+    selection.removeAllRanges();
+    selection.addRange(range);
+  }
 }
 function navigateTabs(event) {
   if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
   event.preventDefault();
-  selectTab(
-    event.key === 'Home'
-      ? 'personalization'
-      : event.key === 'End'
-        ? 'ai'
-        : activeTab.value === 'ai'
-          ? 'personalization'
-          : 'ai',
-    true,
-  );
+  const tabs = profileTabs.value;
+  const current = tabs.findIndex(({ id }) => id === activeTab.value);
+  const offset = event.key === 'ArrowLeft' ? -1 : 1;
+  let index = (current + offset + tabs.length) % tabs.length;
+  if (event.key === 'Home') index = 0;
+  if (event.key === 'End') index = tabs.length - 1;
+  selectTab(tabs[index].id, true);
 }
-watch(
-  [aiAvailable, () => route.query.tab],
-  ([available, tab]) => {
-    if (!available && activeTab.value === 'ai')
-      selectTab('personalization', true);
-    else if (available && tab === 'ai') selectTab('ai');
-  },
-  { immediate: true },
-);
+watch(activeTab, (tab, previous) => {
+  if (tab === 'personalization' && route.query.tab === previous)
+    selectTab(tab, true);
+});
 const cropping = ref(false),
   canvas = ref(null),
   scale = ref(1),
@@ -124,15 +204,23 @@ const preferenceBaseline = ref(
     revision: '0',
     palette: 'default',
     timeZone: 'auto',
+    visualStyle: DEFAULT_VISUAL_STYLE,
   },
 );
 function editablePreferences(value) {
   return {
     palette: value.palette,
     timeZone: value.timeZone,
+    visualStyle: value.visualStyle,
   };
 }
 const draft = ref(editablePreferences(preferenceBaseline.value));
+const selectablePalettes = computed(() =>
+  supportedPalettes(draft.value.visualStyle),
+);
+const selectedPalette = computed(() =>
+  paletteForStyle(draft.value.visualStyle, draft.value.palette),
+);
 const timeZone = computed({
   get: () => draft.value.timeZone ?? '__application__',
   set: (value) => {
@@ -145,7 +233,9 @@ const preferencesBusy = ref(false),
 const preferencePatch = computed(() =>
   Object.fromEntries(
     Object.entries(draft.value).filter(
-      ([field, value]) => value !== preferenceBaseline.value[field],
+      ([field, value]) =>
+        value !== preferenceBaseline.value[field] &&
+        (field !== 'palette' || selectablePalettes.value.includes(value)),
     ),
   ),
 );
@@ -156,10 +246,20 @@ function adoptPreferences(value, edits = {}) {
   draft.value = { ...editablePreferences(value), ...edits };
   preferenceBaseline.value = value;
 }
-const paletteOptions = computed(() =>
-  PALETTE_PRESETS.map((preset) => ({
+const paletteOptions = computed(() => {
+  if (selectedPalette.value === null)
+    return [{ value: '', label: t('app.preferences.paletteFromStyle') }];
+  return PALETTE_PRESETS.filter((preset) =>
+    selectablePalettes.value.includes(preset.value),
+  ).map((preset) => ({
     value: preset.value,
     label: t(`app.preferences.${preset.labelKey}`),
+  }));
+});
+const visualStyleOptions = computed(() =>
+  VISUAL_STYLES.map((value) => ({
+    value,
+    label: t(`app.preferences.${value}`),
   })),
 );
 const zoneOptions = computed(() => {
@@ -388,41 +488,62 @@ async function remove() {
     <section class="panel profile-panel">
       <div class="profile-identity">
         <Avatar :user="session.user" large />
-        <div>
+        <div class="profile-identity-details">
           <h2>{{ session.user.name }}</h2>
           <span v-if="providerName" class="muted">{{ providerName }}</span>
+          <div
+            v-if="accessAvailable && session.user.id"
+            class="profile-user-id"
+          >
+            <span class="muted">{{ t('app.aiSummary.myIdLabel') }}</span>
+            <button
+              type="button"
+              class="text-button profile-user-id-copy"
+              :aria-label="t('app.aiSummary.copyId')"
+              :title="t('app.aiSummary.copyId')"
+              @click="copyId"
+            >
+              <span ref="selfId">{{ session.user.id }}</span>
+              <Icon name="copy" :size="14" />
+            </button>
+          </div>
         </div>
       </div>
       <div
+        ref="tabList"
         class="profile-tabs"
         role="tablist"
         :aria-label="t('app.profileTabs.label')"
         @keydown="navigateTabs"
       >
         <button
-          :id="`${tabsId}-personalization-tab`"
-          ref="personalizationTab"
+          v-for="tab in profileTabs"
+          :id="`${tabsId}-${tab.id}-tab`"
+          :key="tab.id"
           type="button"
           role="tab"
-          :aria-selected="activeTab === 'personalization'"
-          :aria-controls="`${tabsId}-personalization-panel`"
-          :tabindex="activeTab === 'personalization' ? 0 : -1"
-          @click="selectTab('personalization')"
+          :aria-selected="activeTab === tab.id"
+          :aria-controls="`${tabsId}-${tab.id}-panel`"
+          :aria-label="
+            tab.requestsCount
+              ? tab.label +
+                ' · ' +
+                t('app.aiSummary.pendingRequestsCount').replace(
+                  '{count}',
+                  tab.requestsCount,
+                )
+              : undefined
+          "
+          :tabindex="activeTab === tab.id ? 0 : -1"
+          @click="selectTab(tab.id)"
         >
-          {{ t('app.profileTabs.personalization') }}
-        </button>
-        <button
-          v-if="aiAvailable"
-          :id="`${tabsId}-ai-tab`"
-          ref="aiTab"
-          type="button"
-          role="tab"
-          :aria-selected="activeTab === 'ai'"
-          :aria-controls="`${tabsId}-ai-panel`"
-          :tabindex="activeTab === 'ai' ? 0 : -1"
-          @click="selectTab('ai')"
-        >
-          {{ t('app.profileTabs.aiFeatures') }}
+          {{ tab.label }}
+          <span
+            v-if="tab.requestsCount"
+            class="status-badge"
+            aria-hidden="true"
+            >{{ tab.requestsCount > 99 ? '99+' : tab.requestsCount }}</span
+          >
         </button>
       </div>
       <div
@@ -487,15 +608,25 @@ async function remove() {
           <h3>{{ t('app.preferences.title') }}</h3>
           <p class="muted">{{ t('app.preferences.hint') }}</p>
           <div class="profile-preference-field">
+            <span>{{ t('app.preferences.visualStyle') }}</span>
+            <ChoiceDropdown
+              v-model="draft.visualStyle"
+              :label="t('app.preferences.visualStyle')"
+              :options="visualStyleOptions"
+              :disabled="preferencesBusy"
+            />
+          </div>
+          <div class="profile-preference-field">
             <span>{{ t('app.preferences.palette') }}</span>
             <ChoiceDropdown
-              v-model="draft.palette"
+              :model-value="selectedPalette ?? ''"
               :label="t('app.preferences.palette')"
               :options="paletteOptions"
-              :disabled="preferencesBusy"
+              :disabled="preferencesBusy || selectedPalette === null"
+              @update:model-value="draft.palette = $event"
             >
               <template #selection="{ option }"
-                ><PaletteSwatch v-if="option" :value="option.value"
+                ><PaletteSwatch v-if="option?.value" :value="option.value"
               /></template>
               <template #option="{ option }"
                 ><PaletteSwatch :value="option.value" /><span>{{
@@ -536,18 +667,25 @@ async function remove() {
           </button>
         </form>
       </div>
+      <AiProfiles
+        v-if="aiAvailable && namedProfiles"
+        :tabs-id="tabsId"
+        :active-tab="activeTab"
+        :access-available="accessAvailable"
+        :open-requests="openRequests"
+        :open-create="openCreate"
+        @close-requests="clearProfileAction(sharingRequestsHash)"
+        @consume-create="clearProfileAction(newAiProfileHash)"
+      />
       <div
-        v-if="aiAvailable"
+        v-else-if="aiAvailable"
         :id="`${tabsId}-ai-panel`"
         class="profile-tab-panel"
         role="tabpanel"
         :aria-labelledby="`${tabsId}-ai-tab`"
         :hidden="activeTab !== 'ai'"
       >
-        <AiProfiles
-          v-if="session.config?.features?.aiSummary?.personalProfiles === true"
-        />
-        <AiSummarySettings v-else />
+        <AiSummarySettings />
       </div>
     </section>
     <Modal

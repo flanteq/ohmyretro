@@ -100,7 +100,8 @@ export type ProfileRow = {
 export type AiProfileType = 'generative' | 'embedding';
 export type AiRouteSelection =
   | { source: 'system' }
-  | { source: 'profile'; profileId: string };
+  | { source: 'profile'; profileId: string }
+  | { source: 'shared'; grantId: string };
 export type FrozenRoute = {
   source: 'server_default' | 'user_override';
   selection?: AiRouteSelection;

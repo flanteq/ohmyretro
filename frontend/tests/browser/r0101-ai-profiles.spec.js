@@ -1076,7 +1076,7 @@ test('mobile deletion in Russian can cancel and leaves the default unset', async
   await page.goto('/profile');
   await page.getByRole('tab', { name: 'ИИ-функции', exact: true }).click();
   const heading = page.getByRole('heading', {
-    name: 'ИИ-профили',
+    name: 'Мои ИИ-профили',
     exact: true,
   });
   const create = page.getByRole('button', {
@@ -1099,7 +1099,10 @@ test('mobile deletion in Russian can cancel and leaves the default unset', async
   ).toBeLessThan(2);
   const current = profileRow(page, 'Fast summaries');
   const remove = current.getByRole('button', { name: 'Удалить', exact: true });
-  const edit = current.getByRole('button', { name: 'Редактировать', exact: true });
+  const edit = current.getByRole('button', {
+    name: 'Редактировать',
+    exact: true,
+  });
   await expect(current).toHaveCSS('border-top-width', '0px');
   await expect(remove).toBeVisible();
   await expect(edit).toBeVisible();
@@ -1180,14 +1183,19 @@ for (const systemAvailable of [true, false]) {
     const meta = dialog.locator('dl.ai-route-meta');
     const quota = metaValue(meta, /^Daily quota$/);
     const send = confirmGeneration(dialog);
-    await expect(choice).toHaveAccessibleName(
-      /System connection · system-model/,
-    );
+    await expect(choice).toHaveAccessibleName(/System profile · system-model/);
+    await expect(metaValue(meta, /^Owner$/)).toHaveText('System');
     await expect(metaValue(meta, /^Model$/)).toHaveText('system-model');
     await expect(metaValue(meta, /^Service address$/)).toContainText(
       'https://system.example',
     );
-    await expect(meta.locator('dt').last()).toHaveText('Daily quota');
+    await expect(meta.locator('dt').last()).toHaveText('AI profiles');
+    await expect(
+      metaValue(meta, /^AI profiles$/).getByRole('link', {
+        name: 'Create an AI profile',
+        exact: true,
+      }),
+    ).toBeVisible();
 
     if (systemAvailable) {
       await expect(quota).toHaveText('2 remaining today');
@@ -1203,15 +1211,12 @@ for (const systemAvailable of [true, false]) {
         /^Exhausted You can generate again starting /,
       );
       await expect(nextAvailable).toBeVisible();
-      await expect(
-        dialog.getByRole('link', { name: 'Personal AI profiles', exact: true }),
-      ).toHaveCount(0);
       await expect(send).toBeDisabled();
       expect(fixture.previews).toEqual([]);
       await openChoice(choice);
       await expect(
         dialog.getByRole('menuitemradio', {
-          name: /^System connection/,
+          name: /^System profile/,
           checked: true,
         }),
       ).toBeDisabled();
@@ -1232,7 +1237,7 @@ for (const systemAvailable of [true, false]) {
       await openChoice(choice);
       await expect(
         dialog.getByRole('menuitemradio', {
-          name: 'System connection · system-model · Daily quota exhausted',
+          name: 'System profile · system-model · Quota: exhausted',
           exact: true,
         }),
       ).toBeDisabled();
@@ -1249,7 +1254,7 @@ for (const systemAvailable of [true, false]) {
 
 test('exhausted system quota is shown in consent when neither personal profile has a model', async ({
   page,
-}) => {
+}, info) => {
   await page.setViewportSize({ width: 390, height: 844 });
   const fixture = await aiProfilesFixture(page, {
     language: 'ru',
@@ -1257,7 +1262,13 @@ test('exhausted system quota is shown in consent when neither personal profile h
     detailedModel: '',
     systemAvailable: false,
     systemProvider: 'cloudflare-workers-ai',
+    profileSharing: true,
   });
+  await page.route('**/api/preferences/ai-profile-sharing', (route) =>
+    route.fulfill({
+      json: { incoming: [], outgoing: [], pendingIncomingCount: 0 },
+    }),
+  );
   await page.goto('/myboards');
   await openAiViewer(page);
   const dialog = summaryDialog(page);
@@ -1270,9 +1281,15 @@ test('exhausted system quota is shown in consent when neither personal profile h
   await expect(nextAvailable).toHaveCount(0);
   await regenerate.click();
   const choice = dialog.getByRole('button', { name: /^Подключение к ИИ:/ });
-  await expect(choice).toHaveAccessibleName(
-    /Системное подключение · system-model/,
-  );
+  await expect(choice).toHaveAccessibleName(/Системный профиль · system-model/);
+  await openChoice(choice);
+  await expect(
+    dialog.getByRole('menuitemradio', {
+      name: 'Системный профиль · system-model · Квота: исчерпана',
+      checked: true,
+    }),
+  ).toBeDisabled();
+  await page.keyboard.press('Escape');
   const meta = dialog.locator('dl.ai-route-meta');
   const quota = metaValue(meta, /^Суточная квота$/);
   await expect(
@@ -1280,8 +1297,13 @@ test('exhausted system quota is shown in consent when neither personal profile h
       .locator('dt')
       .filter({ hasText: /^(Подключение к ИИ|Название профиля)$/ }),
   ).toHaveCount(0);
-  const setupLinkText = { name: 'Личные ИИ-профили', exact: true };
-  const setupLink = quota.getByRole('link', setupLinkText);
+  const setupLinkText = { name: 'Создать ИИ-профиль', exact: true };
+  const profiles = metaValue(meta, /^ИИ-профили$/);
+  const setupLink = profiles.getByRole('link', setupLinkText);
+  const request = profiles.getByRole('button', {
+    name: 'Запросить подключение',
+    exact: true,
+  });
   await expect(metaValue(meta, /^Модель$/)).toHaveText('system-model');
   await expect(metaValue(meta, /^Провайдер$/)).toHaveText(
     'Cloudflare Workers AI',
@@ -1297,6 +1319,7 @@ test('exhausted system quota is shown in consent when neither personal profile h
     '00:00 · Europe/Moscow',
   );
   await expect(setupLink).toBeVisible();
+  await expect(request).toBeVisible();
   await expect(dialog.getByRole('link', setupLinkText)).toHaveCount(1);
   await expect(setupLink).toHaveCSS('text-decoration-line', 'none');
   const disclosure = dialog.getByText(/^После подтверждения запроса/);
@@ -1311,12 +1334,20 @@ test('exhausted system quota is shown in consent when neither personal profile h
       freeze.boundingBox(),
     ]);
     expect(Math.abs(below.y - above.y - above.height - gap)).toBeLessThan(1);
-    const [reset, link] = await Promise.all([
+    const [reset, link, requestBox] = await Promise.all([
       quota.getByText(nextAvailableText).boundingBox(),
       setupLink.boundingBox(),
+      request.boundingBox(),
     ]);
     expect(link.y).toBeGreaterThanOrEqual(reset.y + reset.height);
     expect(Math.abs(link.x - reset.x)).toBeLessThan(1);
+    if (width === 1440) {
+      expect(requestBox.x).toBeGreaterThan(link.x + link.width);
+      expect(Math.abs(requestBox.y - link.y)).toBeLessThan(1);
+    }
+    await dialog.screenshot({
+      path: info.outputPath(`quota-setup-${width}.png`),
+    });
   }
   await expect(
     dialog.getByRole('button', { name: 'Передать данные и создать' }),
@@ -1324,7 +1355,7 @@ test('exhausted system quota is shown in consent when neither personal profile h
   await openChoice(choice);
   await expect(
     dialog.getByRole('menuitemradio', {
-      name: /^Системное подключение/,
+      name: /^Системный профиль/,
       checked: true,
     }),
   ).toBeDisabled();
@@ -1340,11 +1371,19 @@ test('exhausted system quota is shown in consent when neither personal profile h
   await setupLink.click();
   await expect(page).toHaveURL(/\/profile\?tab=ai$/);
   await expect(
-    page.getByRole('tab', { name: 'ИИ-функции', exact: true }),
+    page.getByRole('tab', { name: 'ИИ-профили', exact: true }),
   ).toHaveAttribute('aria-selected', 'true');
+  await expect(
+    page.getByRole('dialog', { name: 'Новый профиль' }),
+  ).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('dialog', { name: 'Новый профиль' })).toHaveCount(
+    0,
+  );
   await expect(page.getByRole('heading', { name: 'ИИ-профили' })).toBeVisible();
   expect(fixture.previews).toEqual([]);
   expect(fixture.jobs).toEqual([]);
+  expect(fixture.profileWrites).toEqual([]);
   expect(fixture.errors).toEqual([]);
 });
 
@@ -1361,8 +1400,10 @@ test('consent switches explicitly between system and personal routes', async ({
     .click();
   const meta = dialog.locator('dl.ai-route-meta');
   const quota = metaValue(meta, /^Daily quota$/);
+  const owner = metaValue(meta, /^Owner$/);
 
   await expect(routeChoice(dialog)).toHaveAccessibleName(/Fast summaries/);
+  await expect(owner).toHaveText('You');
   await expect(
     meta.locator('dt').filter({ hasText: /^(AI connection|Profile name)$/ }),
   ).toHaveCount(0);
@@ -1373,13 +1414,14 @@ test('consent switches explicitly between system and personal routes', async ({
       profileId: fastProfileId,
     });
   await expect(quota).toHaveText('Not applicable');
-  await choose(dialog, routeChoice(dialog), /^System connection/);
-  await expect(meta.locator('dt').last()).toHaveText('Daily quota');
+  await choose(dialog, routeChoice(dialog), /^System profile/);
+  await expect(meta.locator('dt').last()).toHaveText('AI profiles');
+  await expect(owner).toHaveText('System');
   await expect(quota).toHaveText('2 remaining today');
   await expect
     .poll(() => fixture.previews.at(-1)?.selection)
     .toEqual({ source: 'system' });
-  await expect(routeChoice(dialog)).toHaveAccessibleName(/System connection/);
+  await expect(routeChoice(dialog)).toHaveAccessibleName(/System profile/);
   expect(fixture.jobs).toEqual([]);
 
   await choose(dialog, routeChoice(dialog), /^Detailed summaries/);

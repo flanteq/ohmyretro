@@ -276,6 +276,82 @@ r3Describe('R15 self preferences, real HTTP and PostgreSQL concurrency', () => {
     expect(await preferences.get(a.user)).toEqual(final);
   });
 
+  it('persists Folio, preserves sparse fields, and returns to Classic at the current revision', async () => {
+    const a = await actor();
+    const url = base + '/api/preferences';
+    const update = (expectedRevision: string, patch: unknown) =>
+      fetch(url, {
+        method: 'PATCH',
+        headers: a.headers,
+        body: JSON.stringify({ expectedRevision, patch }),
+      });
+
+    const initial = await update('0', {
+      palette: 'sage',
+      timeZone: 'Europe/Berlin',
+    });
+    expect(initial.status).toBe(200);
+    const folio = await update('1', { visualStyle: 'folio' });
+    expect(folio.status).toBe(200);
+    const saved: unknown = await folio.json();
+    expect(saved).toMatchObject({
+      revision: '2',
+      palette: 'sage',
+      timeZone: 'Europe/Berlin',
+      visualStyle: 'folio',
+    });
+    expect(await row(a.user)).toEqual([
+      {
+        revision: '2',
+        palette: 'sage',
+        display_time_zone: 'Europe/Berlin',
+        visual_style: 'folio',
+      },
+    ]);
+    const read = await fetch(url, { headers: a.headers });
+    expect(read.status).toBe(200);
+    expect(await read.json()).toEqual(saved);
+
+    const palette = await update('2', { palette: 'saffron' });
+    expect(palette.status).toBe(200);
+    expect(await palette.json()).toMatchObject({
+      revision: '3',
+      palette: 'saffron',
+      timeZone: 'Europe/Berlin',
+      visualStyle: 'folio',
+    });
+    expect((await update('2', { visualStyle: 'classic' })).status).toBe(409);
+    expect(await row(a.user)).toEqual([
+      {
+        revision: '3',
+        palette: 'saffron',
+        display_time_zone: 'Europe/Berlin',
+        visual_style: 'folio',
+      },
+    ]);
+
+    const classic = await update('3', { visualStyle: 'classic' });
+    expect(classic.status).toBe(200);
+    const reset: unknown = await classic.json();
+    expect(reset).toMatchObject({
+      revision: '4',
+      palette: 'saffron',
+      timeZone: 'Europe/Berlin',
+      visualStyle: 'classic',
+    });
+    expect(await row(a.user)).toEqual([
+      {
+        revision: '4',
+        palette: 'saffron',
+        display_time_zone: 'Europe/Berlin',
+        visual_style: 'classic',
+      },
+    ]);
+    const reread = await fetch(url, { headers: a.headers });
+    expect(reread.status).toBe(200);
+    expect(await reread.json()).toEqual(reset);
+  });
+
   it.each(['google', 'guest'] as const)(
     'uses Classic for a previous visual style in a %s session',
     async (type) => {
@@ -482,7 +558,7 @@ r3Describe('R15 self preferences, real HTTP and PostgreSQL concurrency', () => {
     expect(await row(b.user)).toEqual([]);
   });
 
-  const stylePatch = { visualStyle: 'classic' } as const;
+  const stylePatch = { visualStyle: 'folio' } as const;
   const legacyPatch = {
     palette: 'saffron',
     timeZone: 'Europe/Berlin',

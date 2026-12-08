@@ -75,13 +75,19 @@ export function profileVersion(value: unknown): asserts value is string {
 
 export function routeSelection(value: unknown): AiRouteSelection | undefined {
   if (value === undefined) return undefined;
-  fields(value, ['source', 'profileId']);
-  if (value.source === 'system' && !Object.hasOwn(value, 'profileId'))
+  fields(value, ['source', 'profileId', 'grantId']);
+  if (value.source === 'system' && Object.keys(value).length === 1)
     return { source: 'system' };
-  if (value.source === 'profile') {
+  if (value.source === 'profile' && !Object.hasOwn(value, 'grantId')) {
     const profileId = value.profileId;
     if (typeof profileId !== 'string') throw new InputError();
     return { source: 'profile', profileId: namedProfileId(profileId) };
+  }
+  if (value.source === 'shared' && !Object.hasOwn(value, 'profileId')) {
+    const grantId = value.grantId;
+    if (typeof grantId !== 'string') throw new InputError();
+    uuid(grantId, 'grantId');
+    return { source: 'shared', grantId: grantId.toLowerCase() };
   }
   throw new InputError();
 }

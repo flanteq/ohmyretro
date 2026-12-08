@@ -140,6 +140,48 @@ describe('AI current projections and consent identity', () => {
     expect(resource.state.data).not.toHaveProperty('routeOptions');
     resource.dispose();
   });
+  it.each([
+    'wrong grant',
+    'missing destination',
+    'missing owner',
+    'zero allowance',
+  ])(
+    'requires the selected grant and its consent details: %s',
+    async (problem) => {
+      const { resource, request, mutate } = fixture();
+      resource.apply(snapshot());
+      const selection = { source: 'shared', grantId: 'approved-grant' };
+      request.mockImplementationOnce(async (_path, { body }) => ({
+        protocol: 'ai-summary-v1',
+        boardId,
+        ...body,
+        previewToken: 'test-token',
+        expiresAt: new Date(Date.now() + 300000).toISOString(),
+        selection: {
+          ...selection,
+          grantId:
+            problem === 'wrong grant' ? 'other-grant' : selection.grantId,
+        },
+        profileName: 'Selected connection',
+        profileOwnerName: problem === 'missing owner' ? '' : 'Owner',
+        remaining: problem === 'zero allowance' ? 0 : 1,
+        route: {
+          model: 'shared-model',
+          recipient: {
+            origin:
+              problem === 'missing destination' ? '' : 'https://shared.example',
+            basePath: '/v1',
+          },
+        },
+      }));
+      await resource.prepare(selection);
+      expect(resource.state.preview).toBeNull();
+      expect(resource.state.error).toBe('PROTOCOL_MISMATCH');
+      await resource.confirm();
+      expect(mutate).not.toHaveBeenCalled();
+      resource.dispose();
+    },
+  );
   it('accepts a readable snapshot with an unknown document for local literal fallback', () => {
     const value = snapshot();
     Object.assign(value.savedResult, {

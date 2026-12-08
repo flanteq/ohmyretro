@@ -12,7 +12,7 @@ export function isPalette(value: unknown): value is Palette {
   return PALETTES.some((palette) => palette === value);
 }
 export const DEFAULT_VISUAL_STYLE = 'classic';
-export const VISUAL_STYLES = [DEFAULT_VISUAL_STYLE] as const;
+export const VISUAL_STYLES = [DEFAULT_VISUAL_STYLE, 'folio'] as const;
 export type VisualStyle = (typeof VISUAL_STYLES)[number];
 export function isVisualStyle(value: unknown): value is VisualStyle {
   return VISUAL_STYLES.some((style) => style === value);

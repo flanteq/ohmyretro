@@ -46,28 +46,32 @@ describe('personal preference isolation', () => {
     expect(preferences.palette).toBe('default');
     expect(preferences.value).toBeNull();
   });
-  it('restores the current actor palette and ignores a stale response', () => {
+  it('restores the current actor appearance and ignores a stale response', () => {
     const stored = state({
       revision: '4',
       palette: 'sage',
-      visualStyle: 'quiet-professional',
+      visualStyle: 'folio',
     });
     localStorage.getItem.mockImplementation((key) =>
       key === 'retro-preferences:owner' ? JSON.stringify(stored) : null,
     );
     showCachedAppearance('owner');
     expect(preferences.palette).toBe('sage');
+    expect(preferences.visualStyle).toBe('folio');
     expect(preferences.value).toBeNull();
     commitPreferences('owner', stored);
-    expect(preferences.value).toEqual(
-      state({ revision: '4', palette: 'sage' }),
-    );
+    expect(preferences.value).toEqual(stored);
     commitPreferences('owner', state({ revision: '3' }));
     expect(preferences.palette).toBe('sage');
+    expect(preferences.visualStyle).toBe('folio');
     showCachedAppearance('guest');
     expect(preferences.palette).toBe('default');
+    expect(preferences.visualStyle).toBe('classic');
+    commitPreferences('guest', state({ visualStyle: 'quiet-professional' }));
+    expect(preferences.visualStyle).toBe('classic');
     resetPreferences();
     expect(preferences.palette).toBe('default');
+    expect(preferences.visualStyle).toBe('classic');
   });
   it('survives malformed cache and unavailable storage', () => {
     localStorage.getItem.mockReturnValue('{broken');
@@ -79,6 +83,7 @@ describe('personal preference isolation', () => {
       commitPreferences('actor', state({ palette: 'rosewood' })),
     ).not.toThrow();
     expect(preferences.palette).toBe('rosewood');
+    expect(preferences.visualStyle).toBe('classic');
     localStorage.getItem.mockReturnValue(
       JSON.stringify(state({ palette: 'porcelain' })),
     );

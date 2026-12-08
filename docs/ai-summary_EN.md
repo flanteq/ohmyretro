@@ -63,7 +63,7 @@ been verified with mock tests.
 
 ## Settings and consent
 
-The profile's **AI features** tab lets you save multiple personal profiles.
+The profile's **AI profiles** tab lets you save multiple personal profiles.
 Each row shows the name, type, and available actions. **Edit** opens the
 selected profile's settings. **Delete** removes the entire profile after
 confirmation. Summaries use the **Generative** type. Embedding is currently
@@ -91,15 +91,16 @@ in the list without a model. The main application container loads the catalog
 through the permitted route. Saving settings and loading the catalog send no
 meeting data and create no generation job. The separate worker generates summaries.
 
-In the generation dialog, choose a personal profile or an available system
-route. The last row shows today's remaining system quota. This quota does not
-apply to personal profiles. If there is no default or no personal profile is
-ready, the dialog selects the configured system route even if its daily quota
-has run out. In that case the quota row shows when the system route can be used
-again. To send a request before then, choose a ready personal profile. Sending
-data requires explicit confirmation. The choice applies to one request, and an
-accepted job keeps its route when the default changes. On upgrade, the
-existing personal connection becomes the default and retains its authorization.
+In the generation dialog, choose a personal profile, a shared connection, or
+an available system route. The last row shows today's remaining system quota.
+This quota does not apply to personal profiles. If there is no default or no
+personal profile is ready, the dialog selects the configured system route even
+if its daily quota has run out. In that case the quota row shows when the
+system route can be used again. To send a request before then, choose a ready
+personal profile or a shared connection. Sending data requires explicit
+confirmation. The choice applies to one request, and an accepted job keeps its
+route when the default changes. On upgrade, the existing personal connection
+becomes the default and retains its authorization.
 
 The system route displays the service address without its internal path or
 the administrator's account identifier. Cloudflare Workers AI supports text
@@ -137,6 +138,29 @@ group relationships and engagement counts are specified separately. Group
 counts include the parent and its children, with each participant's vote
 counted once per group. Changing the transfer format alone does not change
 the freshness of saved summaries or start another generation.
+
+## Shared connections
+
+The owner of a completed non-guest board can request a connection in the
+summary dialog. Select a participant or enter their user ID. Users can copy
+their own ID from the top of their profile. The request notification opens the
+requests in the **AI profiles** tab, where the recipient can decline or choose a
+generative profile and set the number of available runs.
+
+The board owner can use the permission on their own completed non-guest
+boards. Before each run, the dialog shows the service address, model, data to
+be sent, and remaining runs. **Profiles shared with me** lists active
+connections. Approving another request for the same recipient and profile adds
+those runs to the profile's quota. Connection owners can open **Access** next
+to their profile to check usage or revoke all remaining runs for a recipient
+on that profile. The API key stays on the server. Board and summary access
+follows the usual rules.
+
+A run is reserved when the job is queued. If the job stops before the first
+dispatch, the reservation is released. Once dispatch is recorded, the run
+counts toward the limit, including a timeout where the service may have
+received the data. Repeating the same command uses the existing job. Charges
+depend on the connection owner's provider plan.
 
 ## Waiting, cancellation, and errors
 

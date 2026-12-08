@@ -111,7 +111,13 @@ r3Describe('R16b2 native HTTP contracts and existing permission seams', () => {
     it('authenticates named profiles and rejects embedding creation without persistence', async () => {
       const ui = await fetch(`${base}${prefix}/api/ui`);
       expect(await ui.json()).toMatchObject({
-        features: { aiSummary: { enabled: true, personalProfiles: true } },
+        features: {
+          aiSummary: {
+            enabled: true,
+            personalProfiles: true,
+            profileSharing: true,
+          },
+        },
       });
       const url = `${base}${prefix}/api/preferences/ai-profiles`;
       expect((await fetch(url)).status).toBe(401);
@@ -230,7 +236,11 @@ r3Describe('R16b2 native HTTP contracts and existing permission seams', () => {
           hint = (await ui.json()) as { features: unknown };
         expect(ui.status).toBe(200);
         expect(hint.features).toEqual({
-          aiSummary: { enabled: false, personalProfiles: false },
+          aiSummary: {
+            enabled: false,
+            personalProfiles: false,
+            profileSharing: false,
+          },
         });
         expect(JSON.stringify(hint)).not.toMatch(
           /private-model|fixture-model|synthetic-system-key|identityKey/,

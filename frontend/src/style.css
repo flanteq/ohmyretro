@@ -1,3 +1,5 @@
+@import './folio.css';
+
 :root {
   --font-ui:
     system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Arial, sans-serif;
@@ -101,13 +103,6 @@
 }
 .ai-consent-dialog .ai-route-meta dd .hint {
   margin-top: 2px;
-}
-.ai-consent-dialog .ai-summary-content > .ai-disclosure {
-  border-left: 3px solid var(--primary);
-  background: var(--surface-soft);
-  padding: 10px 12px;
-  font-size: 14px;
-  line-height: 21px;
 }
 .ai-consent-dialog .ai-summary-content > .hint {
   font-size: var(--font-support-size);
@@ -354,6 +349,14 @@
   padding: 4px 0 4px 12px;
   line-height: 1.6;
   overflow-wrap: anywhere;
+}
+.ai-notice.ai-disclosure {
+  margin: 0;
+  border-left-width: 3px;
+  background: var(--surface-soft);
+  padding: 10px 12px;
+  font-size: 14px;
+  line-height: 21px;
 }
 .ai-notice > p {
   margin: 0 0 8px;
@@ -1923,14 +1926,14 @@ svg {
   padding: 7px 11px;
   line-height: 1.4;
 }
-.profiles-header > .button,
+.profiles-header .button,
 .profile-list .button {
   min-height: 36px;
   padding: 6px 12px;
   line-height: 20px;
 }
 @media (pointer: coarse) {
-  .profiles-header > .button,
+  .profiles-header .button,
   .profile-list .button,
   .profile-tabs > button,
   .ai-consent-dialog .choice-trigger {
@@ -3780,6 +3783,25 @@ svg {
   --avatar-size: 22px;
   font-size: 9.5px;
 }
+.card-author-name {
+  display: none;
+}
+:root[data-visual-style='classic']
+  .retro-card:not(.is-golden-card)
+  > .card-face
+  > .card-footer
+  .card-author-name {
+  color: var(--text-on-soft);
+}
+/* The avatar initials stay dark on their light disc; beside it the name sits on dark gold. */
+:root[data-theme='dark']
+  .is-golden-card
+  > .card-face
+  > .card-footer
+  .card-author:is(:hover, :active, [aria-expanded='true'])
+  .card-author-name {
+  color: color-mix(in srgb, var(--golden-card-ink), white 50%);
+}
 .card-author-info {
   position: absolute;
   bottom: calc(100% + 6px);
@@ -4262,6 +4284,37 @@ svg {
 .profile-identity .avatar-large {
   --avatar-size: 64px;
 }
+.profile-identity-details {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.profile-user-id {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-1);
+  margin-top: var(--space-1);
+  font-size: 12px;
+}
+.profile-user-id > .muted {
+  flex: none;
+}
+.profile-user-id-copy {
+  min-width: 0;
+  align-items: flex-start;
+  padding: 0;
+  text-align: start;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+.profile-user-id-copy > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+.profile-user-id-copy svg {
+  flex: none;
+  margin-top: 1px;
+}
 .profile-tabs {
   display: flex;
   gap: var(--space-5);
@@ -4283,6 +4336,10 @@ svg {
   border-bottom-color: var(--primary);
   color: var(--text);
   font-weight: 600;
+}
+.profile-tabs .status-badge {
+  margin-inline-start: var(--space-1);
+  vertical-align: middle;
 }
 .profile-tab-panel {
   min-width: 0;
@@ -4328,10 +4385,15 @@ svg {
 }
 @media (max-width: 540px) {
   .profile-tabs {
+    flex-wrap: wrap;
     gap: 12px;
   }
   .profile-tabs > button {
     font-size: 13px;
+    white-space: nowrap;
+  }
+  .profile-user-id-copy > span {
+    word-break: break-all;
   }
   .profile-preference-field {
     grid-template-columns: minmax(0, 1fr);
@@ -5078,6 +5140,49 @@ svg {
 /* A moving card is drawn outside the board and shares its working density. */
 :is(.board-page:not(.is-presenting), .card-motion-layer) {
   --card-action-size: 28px;
+}
+:root[data-visual-style='classic']
+  :is(.board-page:not(.is-presenting), .card-motion-layer)
+  .card-author-container {
+  margin-inline-start: 2px;
+}
+/* Keep keyboard and visual order aligned: author, reactions, then group and menu. */
+:is(.board-page:not(.is-presenting), .card-motion-layer) .card-actions {
+  margin-inline-start: auto;
+}
+:is(.board-page:not(.is-presenting), .card-motion-layer)
+  .card-actions
+  + .card-controls {
+  margin-inline-start: 0;
+}
+@media (min-width: 761px) {
+  .card-author-container {
+    flex: 1 1 0;
+    min-width: var(--card-action-size, 24px);
+    container: card-author / inline-size;
+  }
+  .card-author {
+    width: fit-content;
+    max-width: 100%;
+    justify-content: flex-start;
+    gap: 6px;
+  }
+  .card-author-name {
+    display: block;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font: 400 12px/1.35 var(--font-ui);
+  }
+}
+/* A narrow card can leave room only for the avatar alongside its counters. */
+@container card-author (max-width: 56px) {
+  .card-author-name {
+    display: none;
+  }
+  .card-author {
+    justify-content: center;
+  }
 }
 .board-page:not(.is-presenting) .retro-column {
   padding: 8px;

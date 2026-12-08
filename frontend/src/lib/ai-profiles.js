@@ -1,4 +1,5 @@
 export const AI_PROFILES_PATH = '/api/preferences/ai-profiles';
+export const newAiProfileHash = '#new-ai-profile';
 export const profilePath = (id) =>
   `${AI_PROFILES_PATH}/${encodeURIComponent(id)}`;
 
@@ -52,6 +53,19 @@ export function routeChoices(options, t) {
       reason: profile.personalReadiness?.reason,
       model: profile.route?.model,
       revision: profile.routeRevision,
+    });
+  }
+  for (const grant of options.sharedProfiles || []) {
+    if (grant.remaining < 1) continue;
+    choices.push({
+      value: 'shared:' + (grant.profileId ?? grant.grantId),
+      label: grant.profileName,
+      model: grant.model,
+      profileOwnerName: grant.profileOwnerName,
+      remaining: grant.remaining,
+      selection: { source: 'shared', grantId: grant.grantId },
+      disabled: !grant.available,
+      reason: grant.reason,
     });
   }
   return choices;

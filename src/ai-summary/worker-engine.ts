@@ -6,6 +6,7 @@ import { AiSummaryService } from './service';
 import { captureContext } from './context';
 import { jobAad } from './route';
 import { safeOutcomeCode } from './errors';
+import { SUMMARY_SHARING } from './profile-sharing';
 import {
   AI_LIMITS,
   type ExecutionOutcome,
@@ -124,6 +125,11 @@ export class AiSummaryWorker {
         );
         return null;
       }
+      const sharingFailure = await this.service.sharedSendFailure(db, job);
+      if (sharingFailure) {
+        await this.repo.terminal(db, board, job, 'failed', sharingFailure);
+        return null;
+      }
       await db.query(
         "SELECT pg_advisory_xact_lock(hashtextextended('ai-summary-capacity:v1',0))",
       );
@@ -199,6 +205,17 @@ export class AiSummaryWorker {
         );
         if (!consumed.rowCount) throw new Error('AI_UNAVAILABLE');
       }
+      const selection = job.route_snapshot.selection;
+      if (
+        selection?.source === 'shared' &&
+        job.first_attempt_intent_at === null
+      )
+        await this.service.sharing.consume(
+          db,
+          SUMMARY_SHARING,
+          selection.grantId,
+          job.id,
+        );
       const changed = (
         await db.query<JobRow>(
           `UPDATE ai_summary_jobs SET state='running',first_attempt_intent_at=COALESCE(first_attempt_intent_at,$3),
@@ -338,6 +355,11 @@ export class AiSummaryWorker {
       return true;
     }
     if (outcome.kind === 'definiteRetry' && job.attempt_count < 3) {
+      const sharingFailure = await this.service.sharedSendFailure(db, job);
+      if (sharingFailure) {
+        await this.repo.terminal(db, board, job, 'failed', sharingFailure);
+        return true;
+      }
       await this.repo.quotaLock(db, job.owner_id);
       const now = await this.repo.clock.now(db);
       const requested = new Date(outcome.notBefore);

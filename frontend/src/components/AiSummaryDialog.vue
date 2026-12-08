@@ -1,6 +1,7 @@
 <script setup>
 import {
   computed,
+  inject,
   ref,
   onMounted,
   onBeforeUnmount,
@@ -10,11 +11,14 @@ import {
   defineAsyncComponent,
 } from 'vue';
 import Modal from './Modal.vue';
+import AiSharingRequest from './AiSharingRequest.vue';
+import { sharingKey } from '../lib/ai-profile-sharing';
 import ChoiceDropdown from './ChoiceDropdown.vue';
 import {
   aiRouteProviderLabel,
   canRequestSummary,
   initialRouteChoice,
+  newAiProfileHash,
   routeChoices,
 } from '../lib/ai-profiles';
 import AiSummaryContent from './AiSummaryContent.vue';
@@ -52,6 +56,30 @@ const props = defineProps({
 });
 const emit = defineEmits(['close']);
 const state = props.resource.state;
+const inbox = inject(sharingKey);
+const sharingTrigger = ref(null);
+const canRequestConnection = computed(
+  () =>
+    props.role === 'owner' &&
+    props.phase === 'closed' &&
+    state.data?.capabilities.canRequestSharedProfile === true,
+);
+watch(
+  () => canRequestConnection.value && state.fresh,
+  (allowed) => {
+    if (!allowed) sharingTrigger.value = null;
+  },
+);
+watch(
+  () =>
+    inbox?.data.value?.outgoing
+      .map(({ id, status, remaining }) => [id, status, remaining].join('/'))
+      .join(','),
+  (value, previous) => {
+    if (previous !== undefined && value !== previous && props.role === 'owner')
+      props.resource.read();
+  },
+);
 const confirmationPending = ref(false);
 const closeDisabled = computed(
   () => state.busy || state.sourceLoading || confirmationPending.value,
@@ -73,7 +101,7 @@ const viewerContent = ref(null),
   compactViewer = ref(false),
   readingRoom = ref(null);
 const scrollHintId = useId();
-const emptyBoardHintId = useId();
+const requestHintId = useId();
 const m = (key) => t(`app.aiSummary.${key}`);
 const editing = ref(false),
   codeMode = ref(false),
@@ -463,20 +491,32 @@ const routeMenu = computed(() => [
   ...(selectionId.value
     ? []
     : [{ value: '', label: m('chooseProfile'), disabled: true }]),
-  ...choices.value.map((item) => ({
-    ...item,
-    label: [
-      item.label,
-      item.model,
-      item.disabled &&
-        item.value !== selectionId.value &&
-        (item.reason === 'AI_MODEL_REQUIRED'
+  ...choices.value.map((item) => {
+    const shared = item.selection.source === 'shared';
+    const details = shared
+      ? [
+          m('delegatedProfileOwner').replace(
+            '{name}',
+            () => item.profileOwnerName,
+          ),
+          item.label,
+          m('routeQuotaRemaining').replace('{remaining}', item.remaining),
+        ]
+      : [item.label, item.model];
+    if (item.value === 'system' && item.reason === 'AI_DAILY_QUOTA_EXCEEDED') {
+      details.push(m('routeQuotaExhausted'));
+    } else if (item.disabled && item.value !== selectionId.value) {
+      details.push(
+        item.reason === 'AI_MODEL_REQUIRED'
           ? m('profileModelMissing')
-          : aiErrorMessage(item.reason || 'AI_ROUTE_UNAVAILABLE', t)),
-    ]
-      .filter(Boolean)
-      .join(' · '),
-  })),
+          : aiErrorMessage(item.reason || 'AI_ROUTE_UNAVAILABLE', t),
+      );
+    }
+    return {
+      ...item,
+      label: details.filter(Boolean).join(' · '),
+    };
+  }),
 ]);
 const canPrepare = computed(() => canRequestSummary(state.data));
 const unavailableReason = computed(() =>
@@ -485,18 +525,30 @@ const unavailableReason = computed(() =>
     : state.data?.capabilities.unavailableReason,
 );
 watch(
-  () => [selectedRoute.value?.value, selectedRoute.value?.revision],
-  ([id, revision], [oldId, oldRevision]) => {
+  selectedRoute,
+  (route, previous) => {
     if (
       !consenting.value ||
       !routing.value ||
-      !oldId ||
-      (id && (id !== oldId || revision === oldRevision))
+      !previous ||
+      (route && route.value !== previous.value)
     )
       return;
+    if (route?.selection.source === 'shared') {
+      if (
+        route.selection.grantId !== previous.selection.grantId ||
+        route.remaining !== previous.remaining
+      ) {
+        ++previewAttempt;
+        props.resource.clearPreview();
+        if (!state.busy && !state.recovery) prepare();
+      }
+      return;
+    }
+    if (route && route.revision === previous.revision) return;
     ++previewAttempt;
     props.resource.clearPreview();
-    if (oldId !== 'system' || !showQuotaLimit.value) {
+    if (previous.value !== 'system' || !showQuotaLimit.value) {
       requiresRouteChoice = true;
       selectionId.value = '';
     }
@@ -525,6 +577,17 @@ const showGenerate = computed(
     !state.data.activeJob &&
     !state.recovery,
 );
+const requestHint = computed(() => {
+  const reason = unavailableReason.value;
+  if (
+    reason === 'AI_EMPTY_BOARD' ||
+    (reason === 'AI_NOT_CLOSED' &&
+      state.data?.savedResult &&
+      showGenerate.value)
+  )
+    return aiErrorMessage(reason, t);
+  return '';
+});
 const displayedRoute = computed(
   () =>
     state.preview?.route ||
@@ -533,16 +596,22 @@ const displayedRoute = computed(
 const showRouteDetails = computed(() =>
   Boolean(displayedRoute.value || selectedRoute.value),
 );
-const personalSelection = computed(
-  () => selectedRoute.value?.selection.source === 'profile',
+const personalSelection = computed(() =>
+  ['profile', 'shared'].includes(selectedRoute.value?.selection.source),
 );
-const previewSource = computed(() =>
-  m(
-    displayedRoute.value && displayedRoute.value.source !== 'server_default'
-      ? 'personal'
-      : 'server',
-  ),
+const sharedSelection = computed(
+  () => selectedRoute.value?.selection.source === 'shared',
 );
+const routeOwner = computed(() => {
+  if (sharedSelection.value)
+    return (
+      state.preview?.profileOwnerName ?? selectedRoute.value.profileOwnerName
+    );
+  const ownProfile =
+    selectedRoute.value?.selection.source === 'profile' ||
+    displayedRoute.value?.source === 'user_override';
+  return m(ownProfile ? 'ownerYou' : 'ownerSystem');
+});
 const previewRecipient = computed(() => {
   const route = displayedRoute.value;
   return route
@@ -551,6 +620,8 @@ const previewRecipient = computed(() => {
     : '—';
 });
 const previewQuota = computed(() => {
+  if (sharedSelection.value)
+    return state.preview?.remaining ?? selectedRoute.value.remaining;
   if (showQuotaLimit.value) return m('quotaExhausted');
   const value = state.preview?.quota;
   if (value?.kind === 'personal_exempt') return m('quotaNotApplicable');
@@ -602,6 +673,10 @@ async function prepare(startNew = false) {
   if (
     routing.value &&
     [
+      'AI_SHARING_UNAVAILABLE',
+      'AI_SHARING_LIMIT_EXCEEDED',
+      'AI_SHARING_STATE_CHANGED',
+      'AI_SHARING_NOT_FOUND',
       'AI_PROFILE_VERSION_CONFLICT',
       'AI_PROFILE_NOT_FOUND',
       'AI_CONFIRMATION_CHANGED',
@@ -611,15 +686,17 @@ async function prepare(startNew = false) {
   ) {
     const reason = state.error;
     const wasSystem = selectionId.value === 'system';
+    const sharedLimit =
+      reason === 'AI_SHARING_LIMIT_EXCEEDED' && sharedSelection.value;
     props.resource.clearPreview();
-    selectionId.value = '';
+    if (!sharedLimit) selectionId.value = '';
     const refresh = previewAttempt;
     await props.resource.read();
     if (
       !viewerDisposed &&
       refresh === previewAttempt &&
       consenting.value &&
-      !selectedRoute.value
+      (sharedLimit || !selectedRoute.value)
     ) {
       if (
         reason === 'AI_DAILY_QUOTA_EXCEEDED' &&
@@ -644,7 +721,19 @@ function back() {
   props.resource.clearPreview();
 }
 async function confirm() {
+  const grantId = state.preview?.selection?.grantId;
   await props.resource.confirm();
+  if (
+    grantId &&
+    state.error === 'AI_SHARING_LIMIT_EXCEEDED' &&
+    !state.recovery &&
+    !viewerDisposed &&
+    consenting.value
+  ) {
+    const currentGrantId = selectedRoute.value?.selection.grantId;
+    if (currentGrantId && currentGrantId !== grantId) await prepare();
+    return;
+  }
   if (state.recovery || (!state.preview && !showQuotaLimit.value))
     consenting.value = false;
 }
@@ -821,33 +910,20 @@ onBeforeUnmount(() => {
             :disabled="state.busy || !state.fresh"
             @update:model-value="selectRoute"
           />
-          <div
-            v-if="!hasAvailableRoute && !showQuotaLimit"
-            class="ai-profile-setup"
-          >
-            <p class="hint">
-              {{ m('noGenerativeRoute') }}
-            </p>
-            <RouterLink
-              class="text-button"
-              :to="{ path: '/profile', query: { tab: 'ai' } }"
-            >
-              {{ m('personalProfilesLink') }}
-            </RouterLink>
-          </div>
         </div>
         <p v-if="state.previewBusy && !showRouteDetails" role="status">
           {{ m('loading') }}
         </p>
-        <template v-if="showRouteDetails">
-          <dl class="ai-route-meta" :aria-busy="state.previewBusy">
-            <template v-if="!routing">
-              <dt>{{ m('source') }}</dt>
-              <dd>{{ previewSource }}</dd>
-              <template v-if="state.preview?.profileName">
-                <dt>{{ m('profileName') }}</dt>
-                <dd>{{ state.preview.profileName }}</dd>
-              </template>
+        <p v-if="routing && !hasAvailableRoute && !showQuotaLimit" class="hint">
+          {{ m('noGenerativeRoute') }}
+        </p>
+        <dl class="ai-route-meta" :aria-busy="state.previewBusy">
+          <template v-if="showRouteDetails">
+            <dt>{{ m('routeOwner') }}</dt>
+            <dd>{{ routeOwner }}</dd>
+            <template v-if="!routing && state.preview?.profileName">
+              <dt>{{ m('profileName') }}</dt>
+              <dd>{{ state.preview.profileName }}</dd>
             </template>
             <dt>{{ m('provider') }}</dt>
             <dd>{{ aiRouteProviderLabel(displayedRoute) }}</dd>
@@ -873,22 +949,40 @@ onBeforeUnmount(() => {
             </dd>
             <dt>{{ m('data') }}</dt>
             <dd>{{ m('dataScope') }}</dd>
-            <dt>{{ m('quotaLabel') }}</dt>
+            <dt>{{ m(sharedSelection ? 'grantQuotaLabel' : 'quotaLabel') }}</dt>
             <dd>
               {{ previewQuota }}
               <span v-if="showQuotaLimit && nextAvailable" class="hint">
                 {{ nextAvailable }}
               </span>
-              <div v-if="showQuotaLimit && !hasAvailableRoute">
-                <RouterLink
-                  class="text-button"
-                  :to="{ path: '/profile', query: { tab: 'ai' } }"
-                >
-                  {{ m('personalProfilesLink') }}
-                </RouterLink>
-              </div>
             </dd>
-          </dl>
+          </template>
+          <dt>{{ m('profilesTitle') }}</dt>
+          <dd>
+            <div class="ai-profile-setup-actions">
+              <RouterLink
+                class="text-button"
+                :to="{
+                  path: '/profile',
+                  query: { tab: 'ai' },
+                  hash: newAiProfileHash,
+                }"
+              >
+                {{ m('createAiProfileLink') }}
+              </RouterLink>
+              <button
+                v-if="canRequestConnection"
+                type="button"
+                class="text-button"
+                :disabled="state.busy || !state.fresh"
+                @click="sharingTrigger = $event.currentTarget"
+              >
+                {{ m('requestConnection') }}
+              </button>
+            </div>
+          </dd>
+        </dl>
+        <template v-if="showRouteDetails">
           <p class="ai-notice ai-disclosure">
             {{ m('disclosure') }} {{ m('privacy') }}
           </p>
@@ -1267,10 +1361,10 @@ onBeforeUnmount(() => {
             {{ m('deleteResult') }}
           </button>
           <HintTooltip
-            v-if="showGenerate && unavailableReason === 'AI_EMPTY_BOARD'"
-            :id="emptyBoardHintId"
+            v-if="showGenerate && requestHint"
+            :id="requestHintId"
             :label="m(state.data.savedResult ? 'regenerate' : 'create')"
-            :text="m('emptyBoard')"
+            :text="requestHint"
           >
             <template
               #trigger="{
@@ -1314,12 +1408,7 @@ onBeforeUnmount(() => {
                   data-ai-owner
                   aria-hidden="true"
                   tabindex="-1"
-                  :disabled="
-                    !state.fresh ||
-                    !canPrepare ||
-                    state.busy ||
-                    Boolean(state.editorRecovery)
-                  "
+                  disabled
                 >
                   {{ m(state.data.savedResult ? 'regenerate' : 'create') }}
                 </button>
@@ -1346,14 +1435,14 @@ onBeforeUnmount(() => {
           v-if="
             role === 'owner' &&
             unavailableReason &&
-            unavailableReason !== 'AI_EMPTY_BOARD' &&
+            !requestHint &&
             !state.data.activeJob
           "
           ><p class="hint">
             {{ aiErrorMessage(unavailableReason, t) }}
           </p>
           <RouterLink
-            v-if="!canPrepare && unavailableReason !== 'AI_EMPTY_BOARD'"
+            v-if="!canPrepare && unavailableReason !== 'AI_NOT_CLOSED'"
             class="text-button"
             to="/profile"
             >{{ m('configuring') }}</RouterLink
@@ -1420,17 +1509,22 @@ onBeforeUnmount(() => {
       </p>
     </div>
   </Modal>
+  <AiSharingRequest
+    v-if="sharingTrigger && canRequestConnection && state.fresh"
+    :board-id="state.data.boardId"
+    :return-focus="sharingTrigger"
+    @close="sharingTrigger = null"
+  />
 </template>
 
 <style scoped>
 .ai-summary-content .modal-actions {
   margin-top: 0;
 }
-.ai-profile-setup {
-  grid-column: 1 / -1;
-}
-.ai-profile-setup > p {
-  margin: 0;
+.ai-profile-setup-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 var(--space-4);
 }
 .ai-consent-cost {
   min-block-size: 1.6em;

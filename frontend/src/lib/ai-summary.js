@@ -211,6 +211,7 @@ export function aiPublicSnapshot(value) {
   publicValue.capabilities = {
     ...publicValue.capabilities,
     canGenerate: false,
+    canRequestSharedProfile: false,
     canCancel: false,
     canDeleteResult: false,
     canEditResult: false,
@@ -551,7 +552,16 @@ export function createAiSummaryResource({
         !value.route ||
         (selection &&
           (value.selection?.source !== selection.source ||
-            value.selection?.profileId !== selection.profileId)) ||
+            value.selection?.profileId !== selection.profileId ||
+            value.selection?.grantId !== selection.grantId)) ||
+        (selection?.source === 'shared' &&
+          (!value.profileName ||
+            !value.profileOwnerName ||
+            !Number.isSafeInteger(value.remaining) ||
+            value.remaining < 1 ||
+            !value.route.model ||
+            !value.route.recipient?.origin ||
+            typeof value.route.recipient.basePath !== 'string')) ||
         !Number.isFinite(Date.parse(value.expiresAt))
       )
         throw new Error('PROTOCOL_MISMATCH');

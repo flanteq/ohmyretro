@@ -4,6 +4,32 @@
 
 ## [unreleased]
 
+## [1.3.0]
+
+### Added
+
+- Choose **Folio** in your personal settings for paper textures, serif
+  headings, and book illustrations on the board. The visual style applies
+  across the app and has its own paper palette in light and dark modes.
+
+- Board owners can request an AI connection from another user for summaries.
+  The connection owner chooses the profile and run limit. Additional approvals
+  for the same recipient and profile add to the same quota. Revoking access
+  removes the recipient's entire quota for that profile. The AI profiles tab
+  shows access by profile and lists active shared profiles.
+  A copyable user ID is available at the top of the profile. When the model
+  changes, the editor warns before saving that active grants will be revoked.
+
+### Changed
+
+- Classic board cards show the author's name beside their avatar when space
+  allows and group vote and comment buttons on the right.
+
+### Fixed
+
+- On a reopened board, the disabled **Create again** button explains when
+  you can regenerate the saved AI summary.
+
 ## [1.2.1]
 
 ### Fixed

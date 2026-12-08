@@ -410,3 +410,9 @@ ProseMirror. Оригинальные уведомления всех 26 доб�
 без изменений в [отдельном файле](frontend/public/assets/licenses/summary-editor-74cb6c93809d.txt).
 Коммерческие расширения не используются. Сторонние компоненты сохраняют MIT;
 лицензия приложения остаётся AGPLv3.
+
+## Шрифт интерфейса «Фолио»: PT Serif
+
+Кириллические и латинские файлы PT Serif распространяются по SIL Open Font
+License 1.1. Уведомление ParaType и полный текст лицензии доступны в
+[каталоге интерфейса](frontend/public/assets/licenses/pt-serif-ddf311c28ddf.txt).

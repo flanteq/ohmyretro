@@ -1,5 +1,6 @@
 <script setup>
-import { ref, watch } from 'vue';
+import { computed, provide, ref, watch } from 'vue';
+import { sharingKey, useSharingInbox } from './lib/ai-profile-sharing';
 import { useRoute } from 'vue-router';
 const currentRoute = useRoute();
 import { session, toasts, logout } from './lib/session';
@@ -10,7 +11,17 @@ import BrandMark from './components/BrandMark.vue';
 import Avatar from './components/Avatar.vue';
 import ConfirmationDialog from './components/ConfirmationDialog.vue';
 import { dismissConfirmation } from './lib/confirmation';
-import { preferences } from './lib/preferences';
+import { paletteForStyle, preferences } from './lib/preferences';
+const inbox = useSharingInbox();
+provide(sharingKey, inbox);
+const incomingCount = computed(
+  () => inbox.data.value?.pendingIncomingCount || 0,
+);
+const profileLabel = computed(() =>
+  incomingCount.value
+    ? t('app.aiSummary.incomingCount').replace('{count}', incomingCount.value)
+    : t('app.profile'),
+);
 defineProps({ navigationRecovery: Object, retryNavigation: Function });
 watch(
   () => currentRoute.path,
@@ -25,10 +36,13 @@ function savedTheme() {
 }
 const theme = ref(savedTheme());
 watch(
-  [theme, () => preferences.palette],
-  ([value, palette]) => {
+  [theme, () => preferences.palette, () => preferences.visualStyle],
+  ([value, palette, visualStyle]) => {
     document.documentElement.dataset.theme = value;
-    document.documentElement.dataset.palette = palette;
+    document.documentElement.dataset.visualStyle = visualStyle;
+    const activePalette = paletteForStyle(visualStyle, palette);
+    if (activePalette === null) delete document.documentElement.dataset.palette;
+    else document.documentElement.dataset.palette = activePalette;
     document
       .querySelector('meta[name="theme-color"]')
       ?.setAttribute(
@@ -86,10 +100,14 @@ watch(
           ><RouterLink
             to="/profile"
             class="profile-link"
-            :title="t('app.profile')"
-            ><Avatar :user="session.user" /><span>{{
-              session.user.name
-            }}</span></RouterLink
+            :title="profileLabel"
+            :aria-label="profileLabel"
+            ><Avatar :user="session.user" /><b
+              v-if="incomingCount"
+              class="incoming-count"
+              aria-hidden="true"
+              >{{ incomingCount > 99 ? '99+' : incomingCount }}</b
+            ><span>{{ session.user.name }}</span></RouterLink
           ><button
             class="icon-button"
             :title="t('app.logout')"
@@ -144,3 +162,22 @@ watch(
     </div>
   </div>
 </template>
+
+<style scoped>
+.profile-link {
+  position: relative;
+}
+.incoming-count {
+  position: absolute;
+  inset-inline-start: 18px;
+  top: -5px;
+  padding-inline: 4px;
+  min-width: 16px;
+  border-radius: var(--radius-round);
+  color: var(--surface);
+  background: var(--primary);
+  font-size: 11px;
+  line-height: 16px;
+  text-align: center;
+}
+</style>

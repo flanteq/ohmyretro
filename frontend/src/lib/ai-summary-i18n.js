@@ -1,5 +1,70 @@
 export const aiSummaryMessages = {
   ru: {
+    requestConnection: 'Запросить подключение',
+    requestScope:
+      'Владелец подключения сможет разрешить вам запускать ИИ-сводки на ваших завершённых досках и выбрать число запусков.',
+    sharingOwner: 'Владелец подключения',
+    choosePerson: 'Выберите пользователя',
+    enterPersonId: 'Указать ID другого пользователя',
+    personId: 'ID пользователя',
+    askForId: 'Попросите владельца скопировать свой ID в шапке профиля.',
+    sendRequest: 'Отправить запрос',
+    requestSent: 'Запрос на подключение отправлен',
+    alreadyRequested:
+      'Вы уже отправили запрос этому пользователю. Ответ появится в вашем профиле.',
+    recipientsFailed:
+      'Не удалось загрузить участников доски. Вы можете указать ID пользователя.',
+    incomingCount: 'Профиль · входящие запросы на ИИ-подключение: {count}',
+    ownProfilesTitle: 'Мои ИИ-профили',
+    delegatedCount: 'Делегирован: {count}',
+    manageAccess: 'Доступы',
+    profileAccessTitle: 'Доступ к ИИ-профилю',
+    profileAccessLabel: 'Профиль:',
+    pendingRequestsCount: 'Запросы: {count}',
+    receivedProfiles: 'Предоставленные профили',
+    grantUsage: 'Использовано: {used} из {limit}',
+    usedRuns: 'Использовано',
+    usedOutOfLimit: '{used} из {limit}',
+    noPendingRequests: 'Новых запросов нет.',
+    noProfileAccess: 'Действующих разрешений нет.',
+    myIdLabel: 'Мой ID:',
+    incomingSharing: 'Запросы',
+    incomingSharingHint:
+      'Пользователи ниже запросили доступ к вашим ИИ-профилям.',
+    sharingReadFailed: 'Не удалось обновить запросы и разрешения.',
+    copyId: 'Скопировать ID',
+    idCopied: 'ID скопирован',
+    delegatedProfileOwner: 'Делегирован ({name})',
+    routeQuotaRemaining: 'Квота: {remaining}',
+    routeQuotaExhausted: 'Квота: исчерпана',
+    shareProfile: 'Предоставить подключение',
+    shareShort: 'Разрешить',
+    declineRequest: 'Отклонить запрос',
+    declineShort: 'Отклонить',
+    revokeAccess: 'Отозвать доступ',
+    revokeShort: 'Отозвать',
+    grantAccess: 'Разрешить запуски',
+    accessGranted: 'Доступ к подключению предоставлен',
+    requestDeclined: 'Запрос отклонён',
+    accessRevoked: 'Доступ к подключению отозван',
+    accessRecipient: 'Получатель доступа',
+    yourProfile: 'Ваш генеративный профиль',
+    configureBeforeSharing:
+      'Для этого запроса нужен генеративный профиль с выбранной моделью.',
+    allowedRuns: 'Число запусков',
+    allowConditions:
+      'Получатель сможет вручную создавать сводки на своих завершённых досках. Провайдер может списать средства с вашего счёта за каждый запуск. Вы можете отозвать доступ в любой момент. Для пополнения лимита или смены подключения нужен новый запрос.',
+    revokeConditions:
+      'Получатель потеряет все оставшиеся запуски через этот профиль. Провайдер может списать средства за уже отправленный запрос.',
+    recipientNotFound:
+      'Укажите ID другого пользователя с постоянной учётной записью.',
+    sharingChanged: 'Состояние запроса изменилось. Проверьте текущий статус.',
+    sharingUnavailable:
+      'Это разрешение больше недоступно. Запросите подключение снова.',
+    sharingLimit:
+      'Запуски по этому разрешению закончились. Для пополнения отправьте новый запрос.',
+    modelChangeRevokesAccess:
+      'Изменение модели приведет к отзыву всех предоставленных доступов к этому профилю',
     profilesTitle: 'ИИ-профили',
     providerChangedKey:
       'Провайдер изменился. При сохранении прежний API-ключ будет удалён.',
@@ -19,7 +84,7 @@ export const aiSummaryMessages = {
     profileDeleted: 'ИИ-профиль удалён',
     emptyGenerative: 'У вас пока нет личных профилей для генерации.',
     chooseProfile: 'Выберите подключение',
-    systemChoice: 'Системное подключение',
+    systemChoice: 'Системный профиль',
     launchConnection: 'Подключение к ИИ',
     noGenerativeRoute: 'Нет доступного подключения для генерации.',
     profileModelMissing: 'Для профиля не задана модель',
@@ -194,6 +259,10 @@ export const aiSummaryMessages = {
       'Авторство, список участников, тексты комментариев и созданные задачи не передаются. Имена и другие персональные данные могут быть в самих текстах карточек.',
     disclosure:
       'После подтверждения запроса указанные выше данные ретроспективы будут переданы указанному сервису.',
+    routeOwner: 'Владелец',
+    ownerSystem: 'Система',
+    ownerYou: 'Вы',
+    grantQuotaLabel: 'Квота',
     quotaLabel: 'Суточная квота',
     quotaExhausted: 'Исчерпана',
     quotaRemaining: 'Осталось сегодня: {remaining}',
@@ -213,10 +282,10 @@ export const aiSummaryMessages = {
       'Время ожидания истекло. Повторите запрос и подтвердите передачу данных.',
     exportIncluded: 'В отчёт будет включена сохранённая актуальная ИИ-сводка.',
     exportStale: 'Устаревшая ИИ-сводка не включена в отчёт.',
-    openOnlyClosed: 'Новая генерация доступна после завершения ретро.',
+    openOnlyClosed: 'Новая генерация будет доступна после завершения ретро.',
     noop: 'Настройки не изменились',
     configuring: 'Настроить в профиле',
-    personalProfilesLink: 'Личные ИИ-профили',
+    createAiProfileLink: 'Создать ИИ-профиль',
     working: 'Выполняется…',
     loading: 'Загрузка…',
     tokenParameter: 'Параметр бюджета модели',
@@ -225,6 +294,69 @@ export const aiSummaryMessages = {
     checkSettings: 'Проверьте настройки провайдера и разрешённый маршрут.',
   },
   en: {
+    requestConnection: 'Request a connection',
+    requestScope:
+      'The connection owner can let you generate AI summaries on your completed boards and choose how many runs to allow.',
+    sharingOwner: 'Connection owner',
+    choosePerson: 'Choose a person',
+    enterPersonId: 'Enter another user’s ID',
+    personId: 'User ID',
+    askForId: 'Ask the owner to copy their ID from the top of their profile.',
+    sendRequest: 'Send request',
+    requestSent: 'Connection request sent',
+    alreadyRequested:
+      'You have already asked this person. Their response will appear in your profile.',
+    recipientsFailed: 'Could not load board members. You can enter a user ID.',
+    incomingCount: 'Profile · incoming AI connection requests: {count}',
+    ownProfilesTitle: 'My AI profiles',
+    delegatedCount: 'Shared: {count}',
+    manageAccess: 'Access',
+    profileAccessTitle: 'AI profile access',
+    profileAccessLabel: 'Profile:',
+    pendingRequestsCount: 'Requests: {count}',
+    receivedProfiles: 'Profiles shared with me',
+    grantUsage: 'Used: {used} of {limit}',
+    usedRuns: 'Used',
+    usedOutOfLimit: '{used} of {limit}',
+    noPendingRequests: 'No pending requests.',
+    noProfileAccess: 'No active grants.',
+    myIdLabel: 'My ID:',
+    incomingSharing: 'Requests',
+    incomingSharingHint:
+      'The users below have requested access to your AI profiles.',
+    sharingReadFailed: 'Could not refresh requests and permissions.',
+    copyId: 'Copy ID',
+    idCopied: 'ID copied',
+    delegatedProfileOwner: 'Delegated ({name})',
+    routeQuotaRemaining: 'Quota: {remaining}',
+    routeQuotaExhausted: 'Quota: exhausted',
+    shareProfile: 'Share a connection',
+    shareShort: 'Share',
+    declineRequest: 'Decline request',
+    declineShort: 'Decline',
+    revokeAccess: 'Revoke access',
+    revokeShort: 'Revoke',
+    grantAccess: 'Allow runs',
+    accessGranted: 'Connection access granted',
+    requestDeclined: 'Request declined',
+    accessRevoked: 'Connection access revoked',
+    accessRecipient: 'Access recipient',
+    yourProfile: 'Your generative profile',
+    configureBeforeSharing:
+      'This request needs a generative profile with a model selected.',
+    allowedRuns: 'Number of runs',
+    allowConditions:
+      'The recipient can manually generate summaries on completed boards they own. Your provider may charge your account for each run. You can revoke access at any time. More runs or a different connection require a new request.',
+    revokeConditions:
+      'The recipient will lose all remaining runs through this profile. Your provider may still charge for a request already sent.',
+    recipientNotFound: 'Enter the ID of another user with a permanent account.',
+    sharingChanged: 'This request has changed. Check its current status.',
+    sharingUnavailable:
+      'This permission is no longer available. Request the connection again.',
+    sharingLimit:
+      'This permission has no runs left. Send a new request for more runs.',
+    modelChangeRevokesAccess:
+      'Changing the model will revoke all access granted to this profile.',
     profilesTitle: 'AI profiles',
     providerChangedKey:
       'The provider has changed. The previously saved API key will be removed when you save.',
@@ -244,7 +376,7 @@ export const aiSummaryMessages = {
     profileDeleted: 'AI profile deleted',
     emptyGenerative: 'You have no personal generation profiles yet.',
     chooseProfile: 'Choose a connection',
-    systemChoice: 'System connection',
+    systemChoice: 'System profile',
     launchConnection: 'AI connection',
     noGenerativeRoute: 'No connection is available for generation.',
     profileModelMissing: 'No model is set for this profile',
@@ -418,6 +550,10 @@ export const aiSummaryMessages = {
       'Authorship, the participant list, comment text and created tasks are not sent. Card text itself may contain names or other personal data.',
     disclosure:
       'After you confirm the request, the retrospective data listed above will be sent to the specified service.',
+    routeOwner: 'Owner',
+    ownerSystem: 'System',
+    ownerYou: 'You',
+    grantQuotaLabel: 'Quota',
     quotaLabel: 'Daily quota',
     quotaExhausted: 'Exhausted',
     quotaRemaining: '{remaining} remaining today',
@@ -437,10 +573,11 @@ export const aiSummaryMessages = {
       'The waiting time expired. Retry the request and confirm sending the data.',
     exportIncluded: 'The report will include the current saved AI summary.',
     exportStale: 'The outdated AI summary is excluded from the report.',
-    openOnlyClosed: 'New generation is available after the retro is finished.',
+    openOnlyClosed:
+      'You will be able to generate a new summary after the retro ends.',
     noop: 'Settings are unchanged',
     configuring: 'Configure in profile',
-    personalProfilesLink: 'Personal AI profiles',
+    createAiProfileLink: 'Create an AI profile',
     working: 'Working…',
     loading: 'Loading…',
     tokenParameter: 'Model budget parameter',
@@ -452,6 +589,14 @@ export const aiSummaryMessages = {
 };
 
 export function aiErrorMessage(code, t) {
+  const sharingError = {
+    AI_SHARING_RECIPIENT_NOT_FOUND: 'recipientNotFound',
+    AI_SHARING_NOT_FOUND: 'sharingUnavailable',
+    AI_SHARING_STATE_CHANGED: 'sharingChanged',
+    AI_SHARING_UNAVAILABLE: 'sharingUnavailable',
+    AI_SHARING_LIMIT_EXCEEDED: 'sharingLimit',
+  }[code];
+  if (sharingError) return t('app.aiSummary.' + sharingError);
   if (code === 'AI_PROFILE_KEY_REQUIRED')
     return t('app.aiSummary.profileKeyRequired');
   if (code === 'AI_PROFILE_KEY_CHANGE_REQUIRED')

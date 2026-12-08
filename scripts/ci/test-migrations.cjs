@@ -33,7 +33,7 @@ function child(url, directory) {
     process.execPath,
     [
       '-e',
-      `require('./scripts/migrate.cjs').runMigrations({config:require('./scripts/ci/app-config-fixture.cjs').testConfigForDatabase(process.env.CI_APP_DATABASE_URL),directory:process.env.MIGRATION_TEST_DIRECTORY}).catch(e=>{console.error(e.message);process.exitCode=1})`,
+      `require('./scripts/migrate.cjs').runMigrations({config:require('./scripts/ci/app-config-fixture.cjs').testConfigForDatabase(process.env.CI_APP_DATABASE_URL),directory:process.env.MIGRATION_TEST_DIRECTORY}).catch(e=>{console.error(e.message,e.sqlCode??'');process.exitCode=1})`,
     ],
     {
       cwd: resolve(__dirname, '../..'),
@@ -50,21 +50,23 @@ function child(url, directory) {
   processChild.stderr.on('data', (b) => (output += b));
   return {
     process: processChild,
-    done: new Promise((resolve, reject) => {
-      processChild.once('error', reject);
+    done: new Promise((resolve) => {
+      processChild.once('error', (error) =>
+        resolve({ code: null, signal: null, output: error.code }),
+      );
       processChild.once('close', (code, signal) =>
         resolve({ code, signal, output }),
       );
     }),
   };
 }
-async function waitFor(pool, sql, params) {
+async function waitFor(pool, stage, sql, params) {
   const end = Date.now() + 15000;
   while (Date.now() < end) {
     if (Number((await pool.query(sql, params)).rows[0].n)) return;
     await new Promise((resolve) => setTimeout(resolve, 25));
   }
-  throw Error('MIGRATION_TEST_WAIT_TIMEOUT');
+  throw Error(`MIGRATION_TEST_WAIT_TIMEOUT_${stage}`);
 }
 async function main() {
   if (process.env.NODE_ENV !== 'test') throw Error('TEST_ENV_REQUIRED');
@@ -83,7 +85,8 @@ async function main() {
     connectionString: target.href,
     max: 2,
     connectionTimeoutMillis: 5000,
-    statement_timeout: 20000,
+    // FILE_COPY forces checkpoints on the isolated PostgreSQL instance.
+    statement_timeout: 60000,
   });
   async function fixture(title, test) {
     const name = `retro_migration_${randomBytes(8).toString('hex')}`;
@@ -113,6 +116,7 @@ async function main() {
           // Pool.end() can finish before PostgreSQL sees its idle clients disconnect.
           await waitFor(
             admin,
+            'FIXTURE_CLEANUP',
             'SELECT (NOT EXISTS (SELECT 1 FROM pg_stat_activity WHERE datname = $1))::int AS n',
             [name],
           );
@@ -442,29 +446,52 @@ async function main() {
           const first = (await manifest())[0],
             file = join(directory, first.name),
             sql = await fs.readFile(file, 'utf8');
-          const holder = await pool.connect();
-          await holder.query('SELECT pg_advisory_lock(1741,999)');
+          // Block after the first DDL so the test observes an open transaction
+          // without waiting for the entire initial schema to finish on disk.
           await fs.writeFile(
             file,
-            sql +
-              '\nSELECT pg_advisory_lock(1741,999); SELECT pg_advisory_unlock(1741,999);',
+            `CREATE TABLE migration_recovery_probe(id integer PRIMARY KEY);
+SELECT pg_advisory_lock(1741,999); SELECT pg_advisory_unlock(1741,999);
+${sql}`,
           );
-          const one = child(url, directory);
-          let two;
+          const holder = await pool.connect();
+          let one, two;
           try {
+            await holder.query('SELECT pg_advisory_lock(1741,999)');
+            one = child(url, directory);
             await waitFor(
               pool,
+              'FIRST_FIXTURE_LOCK',
               "SELECT count(*) n FROM pg_locks WHERE locktype='advisory' AND database=(SELECT oid FROM pg_database WHERE datname=current_database()) AND classid=1741 AND objid=999 AND NOT granted",
             );
             two = child(url, directory);
             await waitFor(
               pool,
-              `SELECT count(*) n FROM pg_locks WHERE locktype='advisory' AND database=(SELECT oid FROM pg_database WHERE datname=current_database()) AND classid=${LOCK[0]} AND objid=${LOCK[1]} AND NOT granted`,
+              'SECOND_RUNNER_LOCK',
+              `SELECT count(*) n FROM pg_locks AS runner
+               WHERE runner.locktype='advisory' AND runner.classid=${LOCK[0]}
+                 AND runner.objid=${LOCK[1]} AND NOT runner.granted
+                 AND runner.database=(SELECT oid FROM pg_database WHERE datname=current_database())
+                 AND EXISTS (
+                   SELECT 1 FROM pg_locks AS fixture
+                   WHERE fixture.locktype='advisory' AND fixture.database=runner.database
+                     AND fixture.classid=1741 AND fixture.objid=999 AND NOT fixture.granted
+                     AND fixture.pid=ANY(pg_blocking_pids(runner.pid))
+                 )`,
             );
-            if (killed) one.process.kill('SIGKILL');
+            if (killed) assert.ok(one.process.kill('SIGKILL'));
+          } catch (error) {
+            one?.process.kill('SIGKILL');
+            two?.process.kill('SIGKILL');
+            const results = await Promise.all([one?.done, two?.done]);
+            console.error('Migration barrier failed', error.message, results);
+            throw error;
           } finally {
-            await holder.query('SELECT pg_advisory_unlock(1741,999)');
-            holder.release();
+            try {
+              await holder.query('SELECT pg_advisory_unlock(1741,999)');
+            } finally {
+              holder.release();
+            }
           }
           const a = await one.done,
             b = await two.done;
@@ -496,7 +523,9 @@ main().catch((error) => {
       ? error
       : /^[A-Z0-9_]+$/.test(error.message || '')
         ? error.message
-        : 'MIGRATION_TEST_FAILED',
+        : /^[A-Z0-9]{5}$/.test(error.code || '')
+          ? `MIGRATION_TEST_FAILED SQLSTATE ${error.code}`
+          : 'MIGRATION_TEST_FAILED',
   );
   process.exitCode = 1;
 });

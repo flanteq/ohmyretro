@@ -42,6 +42,7 @@ import {
   routeSelection,
   savedNamedProfile,
 } from './named-profiles';
+import { ProfileSharing, sharingId, SUMMARY_SHARING } from './profile-sharing';
 import { Quota } from './quota';
 import { captureContext } from './context';
 import { localDay } from './clock';
@@ -137,6 +138,7 @@ export class AiSummaryService implements OnApplicationBootstrap {
   readonly crypto: AiCrypto;
   readonly routes: RouteResolver;
   readonly profiles: NamedProfiles;
+  readonly sharing: ProfileSharing;
   readonly quota: Quota;
   private sweepCursor = '00000000-0000-0000-0000-000000000000';
   private sweeping = false;
@@ -148,6 +150,7 @@ export class AiSummaryService implements OnApplicationBootstrap {
     this.crypto = new AiCrypto(config.ai?.summary ?? DISABLED_AI_SUMMARY);
     this.routes = new RouteResolver(config, this.crypto);
     this.profiles = new NamedProfiles(repo, sessions, this.routes);
+    this.sharing = new ProfileSharing(repo, sessions, this.routes);
     this.quota = new Quota(
       repo,
       config.app.displayTimeZone,
@@ -208,13 +211,17 @@ export class AiSummaryService implements OnApplicationBootstrap {
   }
   async reconcile(db: PoolClient, board: BoardRow): Promise<JobRow | null> {
     const peek = (
-      await db.query<Pick<JobRow, 'id' | 'owner_id'>>(
-        'SELECT id,owner_id FROM ai_summary_jobs WHERE board_id=$1 AND terminal_at IS NULL',
+      await db.query<{ owner_id: string; selected_source: string | null }>(
+        `SELECT owner_id,route_snapshot->'selection'->>'source' AS selected_source
+         FROM ai_summary_jobs WHERE board_id=$1 AND terminal_at IS NULL`,
         [board.id],
       )
     ).rows[0];
     if (!peek) return null;
-    const profile = await this.repo.profile(db, peek.owner_id);
+    const profile =
+      peek.selected_source === 'shared'
+        ? null
+        : await this.repo.profile(db, peek.owner_id);
     const job = await this.repo.job(db, board.id);
     if (!job) return null;
     const now = await this.repo.clock.now(db);
@@ -239,9 +246,14 @@ export class AiSummaryService implements OnApplicationBootstrap {
     else {
       try {
         const selection = job.route_snapshot?.selection;
-        // A running named attempt already committed intent. A profile edit
-        // only affects attempts that still have to acquire a send permit.
-        if (!(job.state === 'running' && selection?.source === 'profile')) {
+        // A running explicit profile attempt already committed intent. Profile
+        // changes and revocations close subsequent sends.
+        if (
+          !(
+            job.state === 'running' &&
+            (selection?.source === 'profile' || selection?.source === 'shared')
+          )
+        ) {
           const current = (
             await this.chosenRoute(db, job.owner_id, profile, selection)
           ).route;
@@ -255,14 +267,16 @@ export class AiSummaryService implements OnApplicationBootstrap {
           reason = 'AI_CREDENTIAL_UNAVAILABLE';
       } catch (error) {
         reason =
-          error instanceof Error &&
-          [
-            'AI_MODEL_REQUIRED',
-            'AI_PROFILE_NOT_FOUND',
-            'AI_PROFILE_TYPE_MISMATCH',
-          ].includes(error.message)
-            ? 'AI_ROUTE_CHANGED'
-            : 'AI_CREDENTIAL_UNAVAILABLE';
+          error instanceof Error && error.message === 'AI_SHARING_UNAVAILABLE'
+            ? error.message
+            : error instanceof Error &&
+                [
+                  'AI_MODEL_REQUIRED',
+                  'AI_PROFILE_NOT_FOUND',
+                  'AI_PROFILE_TYPE_MISMATCH',
+                ].includes(error.message)
+              ? 'AI_ROUTE_CHANGED'
+              : 'AI_CREDENTIAL_UNAVAILABLE';
       }
     }
     if (!reason && times.lease_expired && job.state === 'running')
@@ -298,15 +312,26 @@ export class AiSummaryService implements OnApplicationBootstrap {
     legacy: ProfileRow | null,
     selection?: AiRouteSelection,
     withSecrets = false,
+    sharingMode: 'preview' | 'reserve' | 'intent' | 'recheck' = 'recheck',
   ) {
+    const shared =
+      selection?.source === 'shared'
+        ? await this.sharing.resolve(
+            db,
+            actor,
+            SUMMARY_SHARING,
+            selection.grantId,
+            sharingMode,
+          )
+        : null;
     const named =
       selection?.source === 'profile'
         ? await savedNamedProfile(db, actor, selection.profileId)
-        : null;
+        : (shared?.profile ?? null);
     if (named && named.type !== 'generative')
       throw new AiSummaryError('AI_PROFILE_TYPE_MISMATCH');
     const resolved = this.routes.resolve(
-      actor,
+      shared?.profile.user_id ?? actor,
       selection ? named : legacy,
       withSecrets,
     );
@@ -322,7 +347,35 @@ export class AiSummaryService implements OnApplicationBootstrap {
       ...(named
         ? { profileName: named.name, profileRevision: named.profile_revision }
         : {}),
+      ...(shared
+        ? {
+            profileOwnerName: shared.profileOwnerName,
+            remaining: shared.remaining,
+          }
+        : {}),
     };
+  }
+  async sharedSendFailure(db: PoolClient, job: JobRow) {
+    const selection = job.route_snapshot.selection;
+    if (selection?.source !== 'shared') return null;
+    try {
+      const { route } = await this.chosenRoute(
+        db,
+        job.owner_id,
+        null,
+        selection,
+        false,
+        'intent',
+      );
+      return route.fingerprint === job.route_fingerprint
+        ? null
+        : 'AI_ROUTE_CHANGED';
+    } catch (error) {
+      if (!(error instanceof AiSummaryError)) throw error;
+      return error.message === 'AI_SHARING_UNAVAILABLE'
+        ? error.message
+        : 'AI_ROUTE_CHANGED';
+    }
   }
   private async board(
     db: PoolClient,
@@ -338,6 +391,31 @@ export class AiSummaryService implements OnApplicationBootstrap {
     if (owner && role !== 'owner')
       throw new AiSummaryError('AI_OWNER_REQUIRED');
     return { board, role };
+  }
+  sharingRecipients(user: AuthUser, id: string) {
+    id = sharingId(id, 'boardId');
+    return this.sessions.read(user, async (db) => {
+      const { board } = await this.board(db, id, user, true);
+      this.enabled(board, user);
+      const { rows } = await db.query<{ id: string; name: string }>(
+        `SELECT u.id,u.name FROM board_members m JOIN users u ON u.id=m.user_id
+         WHERE m.board_id=$1 AND u.id<>$2 AND u.type<>'guest'
+           AND CASE WHEN $3::boolean THEN m.role IS NOT NULL ELSE m.qualified_at IS NOT NULL END
+         ORDER BY u.name,u.id`,
+        [id, user.sub, !!board.password_hash],
+      );
+      return { recipients: rows };
+    });
+  }
+  requestSharing(user: AuthUser, id: string, raw: unknown) {
+    id = sharingId(id, 'boardId');
+    strictInput(raw, ['profileOwnerId']);
+    const profileOwnerId = sharingId(raw.profileOwnerId, 'profileOwnerId');
+    return this.sessions.read(user, async (db) => {
+      const { board } = await this.board(db, id, user, true);
+      this.enabled(board, user);
+      return this.sharing.request(db, user, SUMMARY_SHARING, profileOwnerId);
+    });
   }
   private enabled(board: BoardRow, user: AuthUser) {
     if (board.phase !== 'closed') throw new AiSummaryError('AI_NOT_CLOSED');
@@ -490,7 +568,7 @@ export class AiSummaryService implements OnApplicationBootstrap {
         if (active) throw new AiSummaryError('AI_GENERATION_ACTIVE');
         await this.assertHasCards(db, board.id);
         boardReady = true;
-        const p = await this.repo.profile(db, user.sub);
+        const p = await this.repo.profile(db, user.sub, false);
         const r = this.routes.resolve(user.sub, p).route;
         const q = await this.quota.inspect(db, user.sub, this.policy(r.source));
         ownerQuota = this.quotaState(q);
@@ -567,6 +645,13 @@ export class AiSummaryService implements OnApplicationBootstrap {
           }
         : null,
       capabilities: {
+        canRequestSharedProfile:
+          isOwner &&
+          board.phase === 'closed' &&
+          !board.is_guest &&
+          user.type !== 'guest' &&
+          this.routes.settings.enabled &&
+          this.crypto.available,
         canConfirmFreshness: !!(
           isOwner &&
           saved &&
@@ -637,6 +722,7 @@ export class AiSummaryService implements OnApplicationBootstrap {
       return {
         system: { route: null, errorCode: null },
         profiles: [],
+        sharedProfiles: [],
         defaultProfileId: null,
         unavailableReason,
       };
@@ -661,6 +747,7 @@ export class AiSummaryService implements OnApplicationBootstrap {
     return {
       system: { route, errorCode, ...(quota ? { quota } : {}) },
       profiles,
+      sharedProfiles: await this.sharing.options(db, user.sub, SUMMARY_SHARING),
       defaultProfileId:
         profiles.find((profile) => profile.isDefault)?.id ?? null,
       unavailableReason,
@@ -689,12 +776,23 @@ export class AiSummaryService implements OnApplicationBootstrap {
       if (await this.repo.job(db, id))
         throw new AiSummaryError('AI_GENERATION_ACTIVE');
       await this.assertHasCards(db, id);
-      const profile = await this.repo.profile(db, user.sub);
-      const { route, profileName, profileRevision } = await this.chosenRoute(
+      const profile =
+        selection?.source === 'shared'
+          ? null
+          : await this.repo.profile(db, user.sub);
+      const {
+        route,
+        profileName,
+        profileRevision,
+        profileOwnerName,
+        remaining,
+      } = await this.chosenRoute(
         db,
         user.sub,
         profile,
         selection,
+        false,
+        'preview',
       );
       const context = await captureContext(db, id);
       const policy = this.policy(route.source);
@@ -733,6 +831,9 @@ export class AiSummaryService implements OnApplicationBootstrap {
         ...input,
         ...(selection ? { selection } : {}),
         ...(profileName !== undefined ? { profileName, profileRevision } : {}),
+        ...(profileOwnerName !== undefined
+          ? { profileOwnerName, remaining }
+          : {}),
         previewToken: this.crypto.encryptPreview(claims),
         expiresAt: new Date(expires).toISOString(),
         route: this.routes.publicRoute(route),
@@ -857,14 +958,18 @@ export class AiSummaryService implements OnApplicationBootstrap {
       if (await this.repo.job(db, id))
         throw new AiSummaryError('AI_GENERATION_ACTIVE');
       await this.assertHasCards(db, id);
-      const profile = await this.repo.profile(db, user.sub);
       const claims = this.previewClaims(user, board, input);
+      const profile =
+        claims?.selection?.source === 'shared'
+          ? null
+          : await this.repo.profile(db, user.sub);
       const { route, credentials } = await this.chosenRoute(
         db,
         user.sub,
         profile,
         claims?.selection,
         true,
+        'reserve',
       );
       const policy = this.policy(route.source);
       const context = await captureContext(db, id);
@@ -916,6 +1021,13 @@ export class AiSummaryService implements OnApplicationBootstrap {
           lifecycleGeneration(board),
         ],
       );
+      if (claims.selection?.source === 'shared')
+        await this.sharing.reserve(
+          db,
+          SUMMARY_SHARING,
+          claims.selection.grantId,
+          job,
+        );
       const bounds = await this.quota.reserve(db, user.sub, job, policy);
       await this.confirm(
         db,

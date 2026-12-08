@@ -75,6 +75,7 @@ export async function aiProfilesFixture(
     language = 'en',
     theme = 'light',
     enabled = true,
+    profileSharing = false,
     savedAnthropicKey = false,
     savedOptionalKey = false,
     fastModel = 'fast-model',
@@ -151,6 +152,14 @@ export async function aiProfilesFixture(
     const state = inherited.snapshot();
     return {
       ...state,
+      ...(profileSharing
+        ? {
+            capabilities: {
+              ...state.capabilities,
+              canRequestSharedProfile: true,
+            },
+          }
+        : {}),
       quota: systemQuota,
       routeOptions: {
         profiles,
@@ -171,7 +180,9 @@ export async function aiProfilesFixture(
         providers: {},
         displayTimeZone: 'Europe/Moscow',
         serverTime: Date.now(),
-        features: { aiSummary: { enabled, personalProfiles: true } },
+        features: {
+          aiSummary: { enabled, personalProfiles: true, profileSharing },
+        },
         policies: {
           global: GLOBAL_POLICY,
           board: BOARD_POLICY,

@@ -82,15 +82,39 @@ for (const [language, width, theme] of [
         exact: true,
       })
       .click();
-    await expect(dialog.locator('.ai-route-meta')).toBeVisible();
-    const labels = await dialog.locator('.ai-route-meta dt').allTextContents();
-    expect(labels.indexOf(ru ? 'Провайдер' : 'Provider')).toBeLessThan(
-      labels.indexOf(ru ? 'Адрес сервиса' : 'Service address'),
+    const details = dialog.locator('.ai-route-meta');
+    await expect(details).toBeVisible();
+    await expect(details.locator('dt')).toContainText(
+      ru
+        ? [
+            /^Провайдер$/,
+            /^Адрес сервиса$/,
+            /^Данные$/,
+            /^Суточная квота$/,
+            /^ИИ-профили$/,
+          ]
+        : [
+            /^Provider$/,
+            /^Service address$/,
+            /^Data$/,
+            /^Daily quota$/,
+            /^AI profiles$/,
+          ],
     );
-    expect(labels.at(-1)).toBe(ru ? 'Суточная квота' : 'Daily quota');
-    await expect(dialog.locator('.ai-route-meta dd').last()).toHaveText(
-      ru ? 'Без лимита' : 'Unlimited',
-    );
+    const quota = details
+      .getByText(ru ? 'Суточная квота' : 'Daily quota', { exact: true })
+      .locator('xpath=following-sibling::*[1][self::dd]');
+    await expect(quota).toBeVisible();
+    await expect(quota).toHaveText(ru ? 'Без лимита' : 'Unlimited');
+    await expect(
+      details.getByRole('link', {
+        name: ru ? 'Создать ИИ-профиль' : 'Create an AI profile',
+        exact: true,
+      }),
+    ).toBeVisible();
+    expect(
+      await dialog.evaluate((node) => node.scrollWidth <= node.clientWidth),
+    ).toBe(true);
     await expect(dialog).toContainText(
       ru
         ? 'После подтверждения запроса указанные выше данные ретроспективы будут переданы указанному сервису.'

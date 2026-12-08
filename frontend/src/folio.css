@@ -1,0 +1,606 @@
+/* Local PT Serif from ParaType. The distribution includes its SIL OFL 1.1 notice. */
+@font-face {
+  font-family: 'PT Serif';
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url('./assets/folio/pt-serif-cyrillic-400.woff2') format('woff2');
+  unicode-range: U+0301, U+0400-045F, U+0490-0491, U+04B0-04B1, U+2116;
+}
+@font-face {
+  font-family: 'PT Serif';
+  font-style: normal;
+  font-weight: 700;
+  font-display: swap;
+  src: url('./assets/folio/pt-serif-cyrillic-700.woff2') format('woff2');
+  unicode-range: U+0301, U+0400-045F, U+0490-0491, U+04B0-04B1, U+2116;
+}
+@font-face {
+  font-family: 'PT Serif';
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url('./assets/folio/pt-serif-latin-400.woff2') format('woff2');
+  unicode-range:
+    U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC,
+    U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212,
+    U+2215, U+FEFF, U+FFFD;
+}
+@font-face {
+  font-family: 'PT Serif';
+  font-style: normal;
+  font-weight: 700;
+  font-display: swap;
+  src: url('./assets/folio/pt-serif-latin-700.woff2') format('woff2');
+  unicode-range:
+    U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC,
+    U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212,
+    U+2215, U+FEFF, U+FFFD;
+}
+
+/* Folio supplies paper and ink to the same semantic roles used by Classic. */
+html:root[data-visual-style='folio'] {
+  --bg: #f4eddd;
+  --surface: #fffaf0;
+  --surface-soft: #ece3cf;
+  --text: #302a22;
+  --muted: #675e4e;
+  --line: #cfc2a8;
+  --primary: #79452d;
+  --primary-hover: #693b27;
+  --primary-soft: var(--surface-soft);
+  --focus: #79452d;
+  --danger: #8e4037;
+  --presence-offline: #7f786a;
+  --shadow-color: rgb(78 57 26 / 14%);
+  --shadow-card-color: rgb(78 57 26 / 13%);
+  --shadow-popover-color: rgb(60 45 24 / 17%);
+  --shadow-dialog-color: rgb(53 39 22 / 22%);
+  --tone-1: #d7c6a9;
+  --tone-2: #ddc4af;
+  --tone-3: #ced1b6;
+  --tone-4: #c7d0cd;
+  --tone-5: #e4d7b6;
+  --folio-serif: 'PT Serif', Georgia, serif;
+  --folio-fiber: url('./assets/folio/paper.webp');
+  --folio-grain-size: 188px 188px;
+  --folio-sheet: #fbf6e8;
+  --folio-header: #faf5e8;
+  --folio-rule: #ded3bc;
+  --folio-book: url('./assets/folio/book.webp');
+  --folio-signature: url('./assets/folio/signature-ink.svg?no-inline');
+  --folio-book-opacity: 0.7;
+  --folio-wash: 38%;
+  --folio-reaction-ink: #a1361c;
+}
+html:root[data-visual-style='folio'][data-theme='dark'] {
+  --bg: #26231e;
+  --surface: #38332a;
+  --surface-soft: #473e31;
+  --text: #f4ead8;
+  --muted: #cbbda6;
+  --line: #6b604e;
+  --primary: #e0ac8d;
+  --primary-hover: #ebbd9d;
+  --primary-soft: var(--surface-soft);
+  --focus: #efba95;
+  --danger: #eba99c;
+  --presence-offline: #a9a092;
+  --shadow-color: rgb(0 0 0 / 26%);
+  --shadow-card-color: rgb(0 0 0 / 25%);
+  --shadow-popover-color: rgb(0 0 0 / 34%);
+  --shadow-dialog-color: rgb(0 0 0 / 42%);
+  --tone-1: #554a37;
+  --tone-2: #614a3c;
+  --tone-3: #484c3c;
+  --tone-4: #434a49;
+  --tone-5: #574e35;
+  --folio-sheet: #302c25;
+  --folio-header: #2c2822;
+  --folio-rule: #534b3c;
+  --folio-signature: url('./assets/folio/signature-bronze.svg?no-inline');
+  --folio-book-opacity: 0.53;
+  --folio-wash: 25%;
+  --folio-reaction-ink: #ffad6e;
+}
+:root[data-visual-style='folio'] .app-shell {
+  background: var(--folio-fiber) 0 0 / var(--folio-grain-size) var(--bg);
+}
+:root[data-visual-style='folio']
+  :is(
+    .app-header,
+    .panel,
+    .modal,
+    .board-tile,
+    .dropdown-menu,
+    .empty-state,
+    .card-composer
+  ) {
+  background-color: var(--folio-sheet);
+  background-image: var(--folio-fiber);
+  background-size: var(--folio-grain-size);
+}
+:root[data-visual-style='folio'] .app-header {
+  background-color: var(--folio-header);
+}
+:root[data-visual-style='folio']
+  :is(h1, h2, .board-tile-title, .card-text, .action-item-row strong) {
+  font-family: var(--folio-serif);
+}
+:root[data-visual-style='folio'] :is(.page-heading, .login-story) h1 {
+  font-weight: 400;
+  letter-spacing: -0.025em;
+}
+:root[data-visual-style='folio']
+  .board-page:not(.is-presenting)
+  .board-heading {
+  min-height: clamp(62px, 5.2vw, 82px);
+  gap: var(--space-3);
+}
+:root[data-visual-style='folio'] .board-heading-title h1 {
+  font-size: clamp(22px, 2.4vw, 36px);
+  font-weight: 400;
+  line-height: 1.15;
+  letter-spacing: -0.025em;
+}
+:root[data-visual-style='folio'] .board-heading-title > .icon-button {
+  flex-shrink: 0;
+}
+:root[data-visual-style='folio']
+  .board-page:not(.is-presenting)
+  .board-heading::after {
+  content: '';
+  align-self: stretch;
+  flex: 0 1 clamp(72px, 24%, 355px);
+  min-width: 0;
+  background-color: var(--muted);
+  mask: var(--folio-book) right center / contain no-repeat;
+  opacity: var(--folio-book-opacity);
+  pointer-events: none;
+}
+:root[data-visual-style='folio']
+  .board-page:not(.is-presenting)
+  > .board-toolbar {
+  padding: 8px clamp(4px, 0.8vw, 12px);
+  margin-block: 4px var(--space-3);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-panel);
+  background: var(--folio-fiber) center / var(--folio-grain-size)
+    var(--folio-sheet);
+  box-shadow: var(--shadow);
+}
+/* Only the outer panel carries the imprint. The native list scrolls above it. */
+:root[data-visual-style='folio'] .participants-panel {
+  background-image: var(--folio-signature), var(--folio-fiber);
+  background-position:
+    center bottom clamp(20px, 3.3vh, 36px),
+    left top;
+  background-size:
+    min(56%, 103px) auto,
+    var(--folio-grain-size);
+  background-repeat: no-repeat, repeat;
+}
+:root[data-visual-style='folio'] .participant-entry {
+  border-bottom: 1px solid var(--folio-rule);
+  margin-bottom: 0;
+}
+:root[data-visual-style='folio'] .presentation-panel-heading h2 {
+  font-size: 17px;
+  line-height: 1.2;
+}
+
+/* The persisted color preset follows its column through edits and reordering. */
+:root[data-visual-style='folio'] [data-color='blue'] {
+  --folio-illustration: url('./assets/folio/quill.webp?no-inline');
+}
+:root[data-visual-style='folio'] [data-color='coral'] {
+  --folio-illustration: url('./assets/folio/sheets.webp?no-inline');
+}
+:root[data-visual-style='folio'] [data-color='violet'] {
+  --folio-illustration: url('./assets/folio/ribbon.webp?no-inline');
+}
+:root[data-visual-style='folio'] [data-color='mint'] {
+  --folio-illustration: url('./assets/folio/twig.webp?no-inline');
+}
+:root[data-visual-style='folio'] [data-color='amber'] {
+  --folio-illustration: url('./assets/folio/spool.webp?no-inline');
+}
+:root[data-visual-style='folio'] [data-color='cyan'] {
+  --folio-illustration: url('./assets/folio/inkwell.webp?no-inline');
+}
+:root[data-visual-style='folio'] [data-color='slate'] {
+  --folio-illustration: url('./assets/folio/clip.webp?no-inline');
+}
+:root[data-visual-style='folio'] :is([data-color], .card-motion-ghost) {
+  --folio-pigment: color-mix(in srgb, var(--column-accent) 80%, var(--muted));
+  --folio-column-edge: color-mix(
+    in srgb,
+    var(--folio-pigment) 49%,
+    var(--folio-sheet)
+  );
+  --card-bg: color-mix(in srgb, var(--folio-pigment) 2%, var(--surface));
+  --card-border: var(--folio-rule);
+}
+:root[data-visual-style='folio'] .board-page:not(.is-presenting) .retro-column {
+  --folio-column-inset: 8px;
+  padding: var(--folio-column-inset);
+  border-color: var(--folio-column-edge);
+  background-image: var(--folio-fiber);
+  background-size: var(--folio-grain-size);
+}
+:root[data-visual-style='folio']
+  .board-page:not(.is-presenting)
+  .column-heading {
+  min-height: 58px;
+  padding: 2px clamp(9px, 1vw, 16px);
+  margin: calc(-1 * var(--folio-column-inset))
+    calc(-1 * var(--folio-column-inset)) 4px;
+  border-radius: var(--board-radius) var(--board-radius) 0 0;
+  border-bottom: 1px solid var(--folio-column-edge);
+  background: var(--folio-fiber) 0 0 / 164px 164px
+    color-mix(
+      in srgb,
+      var(--folio-pigment) var(--folio-wash),
+      var(--folio-sheet)
+    );
+}
+:root[data-visual-style='folio'] .column-heading::before {
+  content: '';
+  flex: none;
+  width: clamp(32px, 3vw, 47px);
+  height: 40px;
+  background-color: color-mix(in srgb, var(--text) 66%, var(--folio-pigment));
+  mask: var(--folio-illustration) center / contain no-repeat;
+  pointer-events: none;
+}
+:root[data-visual-style='folio']
+  .board-page:not(.is-presenting)
+  .column-heading
+  h2 {
+  min-width: 0;
+  font-size: clamp(18px, 1.45vw, 22px);
+  line-height: 1.18;
+}
+:root[data-visual-style='folio'] .retro-card:not(.is-golden-card) > .card-face {
+  border-inline-start: 3px solid var(--folio-pigment);
+  background-image: var(--folio-fiber);
+  background-size: 218px 218px;
+}
+:root[data-visual-style='folio']
+  :is(.board-page:not(.is-presenting), .card-motion-layer)
+  .card-text {
+  font-size: 16px;
+  line-height: 1.4;
+}
+:root[data-visual-style='folio']
+  :is(
+    .retro-card:not(.is-golden-card) > .card-face,
+    .retro-card:not(.is-golden-card) > .card-face > .card-content
+  )
+  > .card-footer {
+  border-top: 1px solid var(--folio-rule);
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+@media (max-width: 760px), (max-height: 650px) {
+  :root[data-visual-style='folio']
+    .board-page:not(.is-presenting)
+    .board-heading {
+    min-height: 52px;
+  }
+  :root[data-visual-style='folio']
+    .board-page:not(.is-presenting)
+    > .board-toolbar {
+    padding: 4px 2px;
+    margin-bottom: 6px;
+  }
+  :root[data-visual-style='folio']
+    .board-page:not(.is-presenting)
+    .column-heading {
+    min-height: 48px;
+  }
+  :root[data-visual-style='folio'] .column-heading::before {
+    width: 32px;
+    height: 34px;
+  }
+}
+
+/* Paint the free tip on the label, beyond the native input's paint box. */
+:root[data-visual-style='folio']
+  .visibility-options
+  label:has(> .blind-switch) {
+  position: relative;
+  align-items: center;
+  min-height: 28px;
+}
+:root[data-visual-style='folio'] .visibility-options .blind-switch {
+  width: 16px;
+  min-width: 16px;
+  height: 16px;
+  margin: 0;
+  border: 1px solid color-mix(in srgb, var(--muted) 69%, var(--line));
+  border-radius: 3px;
+  background: var(--folio-fiber) 0 0 / var(--folio-grain-size)
+    var(--folio-sheet);
+}
+:root[data-visual-style='folio'] .visibility-options .blind-switch:checked {
+  border-color: var(--primary);
+  background-color: var(--surface-soft);
+}
+:root[data-visual-style='folio'] .visibility-options .blind-switch::before {
+  content: none;
+}
+:root[data-visual-style='folio']
+  .visibility-options
+  label:has(> .blind-switch:checked)::after {
+  content: '';
+  position: absolute;
+  pointer-events: none;
+  inset-inline-start: 1px;
+  top: calc(50% - 13px);
+  width: 21px;
+  height: 20px;
+  background: var(--primary);
+  clip-path: path(
+    'M 1.4 12.1 Q 3.8 11.6 6.7 14.5 Q 11.4 6.6 20.1 0.6 Q 14.7 6.8 7.7 17.6 Q 7 18.5 6.3 17.7 Q 4.5 14.4 1.4 12.1 Z'
+  );
+}
+:root[data-visual-style='folio']
+  .visibility-options
+  label:has(> .blind-switch:disabled)::after {
+  opacity: 0.55;
+}
+@media (forced-colors: active) {
+  :root[data-visual-style='folio'] .visibility-options .blind-switch {
+    appearance: auto;
+  }
+  :root[data-visual-style='folio']
+    .visibility-options
+    label:has(> .blind-switch:checked)::after {
+    display: none;
+  }
+}
+
+:root[data-visual-style='folio']
+  :is(
+    .phase-label,
+    .status-badge,
+    .ai-previous-result,
+    .board-tile-role,
+    .blind-phase-badge,
+    .action-item-status,
+    .card-edit-badge,
+    .ai-edited-badge
+  ) {
+  padding: 1px 6px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-badge);
+  background: var(--folio-fiber) 0 0 / var(--folio-grain-size)
+    var(--surface-soft);
+  font: 400 var(--folio-badge-size, 13px) / var(--folio-badge-leading, 18px)
+    var(--folio-serif);
+  letter-spacing: normal;
+  color: var(--muted);
+}
+:root[data-visual-style='folio'] .count {
+  border: 1px solid var(--line);
+  background-image: var(--folio-fiber);
+  background-size: var(--folio-grain-size);
+}
+:root[data-visual-style='folio'] .board-title-line .phase-label {
+  min-inline-size: 0;
+}
+:root[data-visual-style='folio']
+  :is(
+    .blind-phase-badge,
+    .status-badge:not(.status-badge-muted),
+    .history-current,
+    .action-item-status[data-status='in_progress'],
+    .card-edit-badge
+  ) {
+  border-color: color-mix(in srgb, var(--primary) 36%, var(--line));
+  color: var(--primary);
+}
+:root[data-visual-style='folio'] .action-item-status[data-status='done'] {
+  color: var(--text);
+}
+:root[data-visual-style='folio'] .action-item-status[data-status='cancelled'] {
+  background-color: var(--folio-sheet);
+}
+:root[data-visual-style='folio'] .column-heading .count {
+  flex-shrink: 0;
+  min-width: 27px;
+  height: 26px;
+  padding: 0 6px;
+  border-color: var(--folio-column-edge);
+  border-radius: 6px;
+  color: #fffaf1;
+  font: 700 14px/1 var(--font-ui);
+  font-variant-numeric: tabular-nums;
+}
+@media (max-width: 760px) {
+  :root[data-visual-style='folio'] {
+    --folio-badge-size: 12px;
+    --folio-badge-leading: 16px;
+  }
+}
+
+/* Leave the focus outline inside the ruled row, including when a stack opens. */
+:root[data-visual-style='folio']
+  :is(.board-page:not(.is-presenting), .card-motion-layer)
+  .retro-card
+  > .card-face {
+  --folio-footer-space: 6px;
+  padding-block-end: var(--folio-footer-space);
+}
+:root[data-visual-style='folio']
+  :is(.board-page:not(.is-presenting), .card-motion-layer)
+  .card-face
+  > .card-footer {
+  margin-block-start: var(--folio-footer-space);
+  padding: var(--folio-footer-space) var(--space-1) 0;
+}
+:root[data-visual-style='folio']
+  :is(.board-page:not(.is-presenting), .card-motion-layer)
+  .card-footer
+  + .card-children:not(.card-group-enter-from, .card-group-leave-to) {
+  margin-block-start: var(--folio-footer-space);
+}
+/* The divider adds space above its line inside the text row. */
+:root[data-visual-style='folio']
+  :is(.board-page:not(.is-presenting), .card-motion-layer)
+  .card-footer
+  + .comments {
+  margin-block-start: 0;
+  & .comments-divider {
+    line-height: 12px;
+  }
+}
+:root[data-visual-style='folio']
+  :is(.board-page:not(.is-presenting), .card-motion-layer)
+  .is-golden-card
+  > .card-face
+  > .card-footer {
+  /* Split the lower inset between the raised gold rim and the edge of the card. */
+  padding-block-end: 3px;
+  margin-block-end: -3px;
+}
+:root[data-visual-style='folio']
+  :is(.board-page:not(.is-presenting), .card-motion-layer)
+  .card-footer
+  :is(.card-author, .card-action, .card-menu > .icon-button) {
+  background: transparent;
+  &:is(:disabled, [aria-disabled='true']) {
+    color: var(--text-on-soft);
+  }
+  &:enabled:not([aria-disabled='true']):hover {
+    color: var(
+      --golden-hover-ink,
+      var(--folio-card-action-ink, var(--primary))
+    );
+  }
+  &:enabled:not([aria-disabled='true']):is(
+      :active,
+      .selected,
+      [aria-pressed='true'],
+      [aria-expanded='true']
+    ) {
+    color: var(
+      --golden-selected-ink,
+      var(--folio-card-action-ink, var(--primary-hover))
+    );
+  }
+  &:enabled:not([aria-disabled='true']):is(
+      .selected,
+      [aria-expanded='true']
+    ):hover {
+    color: var(
+      --golden-selected-hover-ink,
+      var(--folio-card-action-ink, var(--primary-hover))
+    );
+  }
+}
+:root[data-visual-style='folio']
+  :is(.board-page:not(.is-presenting), .card-motion-layer)
+  .card-actions {
+  --folio-card-action-ink: var(--folio-reaction-ink);
+}
+
+/* Keep the reading cue outside the scrolling text. The two rows share the
+   viewer's available height, so the actions stay put when the cue disappears. */
+:root[data-visual-style='folio'] .ai-saved-viewer:not(.ai-editor-dialog) {
+  & .ai-saved-reading {
+    display: grid;
+    grid-template-rows: minmax(0, 1fr) auto;
+    max-height: min(55dvh, 640px, var(--ai-reading-room, 100dvh));
+  }
+  &.ai-saved-compact .ai-saved-reading {
+    max-height: min(45dvh, 360px);
+  }
+  & .ai-saved-more {
+    position: static;
+    align-items: center;
+    min-height: 0;
+    padding: 2px var(--space-2);
+    background: transparent;
+  }
+  & .ai-viewer-actions {
+    background: transparent;
+  }
+  &.ai-saved-compact .ai-viewer-actions {
+    background: var(--folio-fiber) 0 0 / var(--folio-grain-size)
+      var(--folio-sheet);
+  }
+}
+
+:root[data-visual-style='folio'] .action-items-dialog .action-item-group {
+  background: transparent;
+}
+:root[data-visual-style='folio']
+  .action-items-dialog
+  .action-item-group-heading {
+  background: color-mix(in srgb, var(--line) 26%, transparent);
+}
+:root[data-visual-style='folio']
+  .action-items-dialog
+  .action-item-row:is(:hover, [aria-expanded='true']) {
+  background: color-mix(in srgb, var(--line) 18%, transparent);
+}
+
+/* The presentation reader scrolls; its sibling composer shares the same paper and text inset. */
+:root[data-visual-style='folio'] .presentation-root {
+  --folio-reading-inset: 18px;
+
+  & > .card-face > .card-content {
+    padding-inline: var(--folio-reading-inset);
+    &:focus-visible {
+      outline-offset: -3px;
+    }
+  }
+  & .card-footer {
+    margin: 6px 0 0;
+    padding: 6px 0 0;
+  }
+  & .card-author-static {
+    align-self: stretch;
+    gap: 6px;
+  }
+  & .card-footer + .card-children {
+    margin-block-start: 6px;
+  }
+  & .card-footer + .comments {
+    margin-block-start: 0;
+    & .comments-divider {
+      line-height: 12px;
+    }
+  }
+  &
+    :is(
+      .is-golden-card > .card-face,
+      .is-golden-card > .card-face > .card-content
+    )
+    > .card-footer {
+    margin-inline: -4px;
+    padding-inline: 4px;
+    padding-block-end: 3px;
+    margin-block-end: -3px;
+  }
+  & > .card-face > .presentation-composer.is-active {
+    background: transparent;
+    border-end-start-radius: inherit;
+    border-end-end-radius: inherit;
+    padding: 0 var(--folio-reading-inset) var(--space-2);
+  }
+  & > .card-face > .presentation-composer > .comment-form {
+    margin: 0;
+    padding: 6px 0 0;
+    border-color: var(--folio-rule);
+  }
+}
+@media (max-width: 760px) {
+  :root[data-visual-style='folio'] .presentation-root {
+    --folio-reading-inset: 11px;
+  }
+}

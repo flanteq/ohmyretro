@@ -42,6 +42,7 @@ export class FrontendController {
         aiSummary: {
           enabled: aiSummaryEnabled,
           personalProfiles: aiSummaryEnabled,
+          profileSharing: aiSummaryEnabled,
         },
       },
       providers: {

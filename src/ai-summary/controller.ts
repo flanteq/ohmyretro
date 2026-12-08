@@ -194,6 +194,26 @@ export class NamedAiProfileController {
 @Controller('api/boards/:id/ai-summary')
 export class AiSummaryController {
   constructor(private readonly service: AiSummaryService) {}
+  @Get('sharing-recipients')
+  @Header('Cache-Control', 'private, no-store')
+  sharingRecipients(
+    @Param('id') id: string,
+    @Req() req: Request,
+    @Query() query: Record<string, unknown>,
+  ) {
+    return this.service.sharingRecipients(user(req, query), id);
+  }
+  @Post('sharing-requests')
+  @HttpCode(200)
+  @Header('Cache-Control', 'private, no-store')
+  requestSharing(
+    @Param('id') id: string,
+    @Req() req: Request,
+    @Query() query: Record<string, unknown>,
+    @Body() body: unknown,
+  ) {
+    return this.service.requestSharing(user(req, query), id, body);
+  }
   @Get('result/source') @Header('Cache-Control', 'private, no-store') source(
     @Param('id') id: string,
     @Req() req: Request,
@@ -322,5 +342,53 @@ export class AiSummaryController {
     return this.command(body, () =>
       this.service.deleteResult(user(req, query), id, body),
     );
+  }
+}
+
+@Controller('api/preferences/ai-profile-sharing')
+export class AiProfileSharingController {
+  constructor(private readonly service: AiSummaryService) {}
+
+  @Get() @Header('Cache-Control', 'private, no-store') inbox(
+    @Req() req: Request,
+    @Query() query: Record<string, unknown>,
+  ) {
+    return this.service.sharing.inbox(user(req, query));
+  }
+
+  @Post(':id/accept')
+  @HttpCode(200)
+  @Header('Cache-Control', 'private, no-store')
+  accept(
+    @Param('id') id: string,
+    @Req() req: Request,
+    @Query() query: Record<string, unknown>,
+    @Body() body: unknown,
+  ) {
+    return this.service.sharing.accept(user(req, query), id, body);
+  }
+
+  @Post(':id/decline')
+  @HttpCode(200)
+  @Header('Cache-Control', 'private, no-store')
+  decline(
+    @Param('id') id: string,
+    @Req() req: Request,
+    @Query() query: Record<string, unknown>,
+    @Body() body: unknown,
+  ) {
+    return this.service.sharing.decide(user(req, query), id, body, 'decline');
+  }
+
+  @Post(':id/revoke')
+  @HttpCode(200)
+  @Header('Cache-Control', 'private, no-store')
+  revoke(
+    @Param('id') id: string,
+    @Req() req: Request,
+    @Query() query: Record<string, unknown>,
+    @Body() body: unknown,
+  ) {
+    return this.service.sharing.decide(user(req, query), id, body, 'revoke');
   }
 }

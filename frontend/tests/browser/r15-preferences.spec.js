@@ -153,6 +153,67 @@ async function fixture(
   };
 }
 
+test('visual style survives a preference conflict and remains active across pages', async ({
+  page,
+}) => {
+  const mock = await fixture(page, { palette: 'sage', theme: 'dark' });
+  const root = page.locator('html');
+  await page.goto('/profile');
+  const style = page.getByRole('button', { name: /^Visual style:/ });
+  const palette = page.getByRole('button', { name: /^Palette:/ });
+  const save = page.getByRole('button', { name: 'Save', exact: true });
+  const selectStyle = async (label) => {
+    await style.click();
+    await page.getByRole('menuitemradio', { name: label, exact: true }).click();
+  };
+  await expect(style).toHaveAccessibleName('Visual style: Classic');
+  await expect(palette).toHaveAccessibleName('Palette: Sage');
+  await palette.click();
+  await page
+    .getByRole('menuitemradio', { name: 'Lavender', exact: true })
+    .click();
+  await selectStyle('Folio');
+  await expect(palette).toBeVisible();
+  await expect(palette).toBeDisabled();
+  await expect(palette).toHaveAccessibleName('Palette: Set by style');
+  await palette.press('ArrowDown');
+  await expect(palette).toHaveAttribute('aria-expanded', 'false');
+  await expect(root).toHaveAttribute('data-visual-style', 'classic');
+  mock.conflict({ palette: 'porcelain' });
+  await save.click();
+  await expect(
+    page.getByText(/Settings changed on another device/),
+  ).toBeVisible();
+  await expect(style).toHaveAccessibleName('Visual style: Folio');
+  await expect(palette).toBeDisabled();
+  await expect(root).toHaveAttribute('data-palette', 'porcelain');
+  await save.click();
+  await expect(root).toHaveAttribute('data-visual-style', 'folio');
+  expect(mock.patches).toEqual([
+    { expectedRevision: '0', patch: { visualStyle: 'folio' } },
+    { expectedRevision: '1', patch: { visualStyle: 'folio' } },
+  ]);
+  await page.getByRole('link', { name: 'My boards', exact: true }).click();
+  await expect(page).toHaveURL(/\/myboards$/);
+  await page.reload();
+  await expect(root).toHaveAttribute('data-visual-style', 'folio');
+  await expect(root).not.toHaveAttribute('data-palette', /./);
+  await expect(root).toHaveAttribute('data-theme', 'dark');
+  await page.goto('/profile');
+  await expect(palette).toBeDisabled();
+  await selectStyle('Classic');
+  await expect(palette).toBeEnabled();
+  await expect(palette).toHaveAccessibleName('Palette: Blue porcelain');
+  await save.click();
+  await expect(root).toHaveAttribute('data-visual-style', 'classic');
+  await expect(root).toHaveAttribute('data-palette', 'porcelain');
+  expect(mock.patches.at(-1)).toEqual({
+    expectedRevision: '2',
+    patch: { visualStyle: 'classic' },
+  });
+  expect(mock.errors).toEqual([]);
+});
+
 test('profile preserves draft on CAS conflict and requires an explicit retry', async ({
   page,
 }) => {

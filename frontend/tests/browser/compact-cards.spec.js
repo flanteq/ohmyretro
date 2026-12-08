@@ -116,6 +116,13 @@ test('compact card footers keep controls aligned and mobile columns leave a prev
         'title',
         longName,
       );
+      const authorName = rootFooter.locator('.card-author-name');
+      if (width === 1440) {
+        await expect(authorName).toBeVisible();
+        await expect(authorName).toHaveText(longName);
+      } else if (width <= 760) {
+        await expect(authorName).toBeHidden();
+      }
       for (const footer of [
         rootFooter,
         nested.locator(':scope > .card-face > .card-footer'),
@@ -130,7 +137,7 @@ test('compact card footers keep controls aligned and mobile columns leave a prev
           };
           const style = getComputedStyle(footer);
           return {
-            compact: footer.classList.contains('compact-card-footer'),
+            gap: parseFloat(style.columnGap),
             padding: parseFloat(style.paddingRight),
             border: parseFloat(style.borderTopWidth),
             radius: parseFloat(style.borderTopLeftRadius),
@@ -142,15 +149,15 @@ test('compact card footers keep controls aligned and mobile columns leave a prev
             avatar: box('.card-author'),
             actions: box('.card-actions'),
             controls: box('.card-controls'),
-            right: footer.getBoundingClientRect().right,
             overflow: footer.scrollWidth > footer.clientWidth,
           };
         });
         expect(geometry.overflow, JSON.stringify({ width, geometry })).toBe(
           false,
         );
-        expect(geometry.actions.x - geometry.avatar.right).toBeCloseTo(
-          width <= 360 ? 2 : 4,
+        expect(geometry.avatar.right).toBeLessThan(geometry.actions.x);
+        expect(geometry.controls.x - geometry.actions.right).toBeCloseTo(
+          geometry.gap,
           0,
         );
         expect(geometry.actions.center).toBeCloseTo(geometry.avatar.center, 0);
@@ -159,16 +166,6 @@ test('compact card footers keep controls aligned and mobile columns leave a prev
         expect(geometry.border).toBe(0);
         expect(geometry.radius).toBe(geometry.cardRadius);
         expect(geometry.controls.right).toBeCloseTo(geometry.contentRight, 0);
-        if (footer === rootFooter) {
-          const second = page
-            .locator('.retro-column')
-            .first()
-            .locator(':scope > .column-cards > .retro-card')
-            .nth(1);
-          expect(
-            (await second.locator('.card-actions').boundingBox()).x,
-          ).toBeCloseTo(geometry.actions.x, 0);
-        }
       }
       if (width <= 760) {
         expect(

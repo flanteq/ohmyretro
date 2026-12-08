@@ -4,6 +4,7 @@ import { AiSummaryService } from './service';
 import { AiSummaryRepository } from './repository';
 import { SqlClock } from './clock';
 import {
+  AiProfileSharingController,
   AiSummaryController,
   AiSummaryProfileController,
   NamedAiProfileController,
@@ -30,6 +31,7 @@ import { CATALOG_EXECUTOR } from './catalog.types';
     },
   ],
   controllers: [
+    AiProfileSharingController,
     AiSummaryController,
     AiSummaryProfileController,
     NamedAiProfileController,

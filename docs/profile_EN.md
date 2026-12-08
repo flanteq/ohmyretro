@@ -3,17 +3,22 @@
 [Русский](profile_RU.md) | **English**
 
 Open your profile by clicking your avatar in the header. The
-**Personalization** tab contains your avatar, language, palette and time zone.
-Your palette and time zone are saved for your current account and are available
-on other devices. Each participant sees their own colors and displayed times.
+**Personalization** tab contains your avatar, language, visual style, palette
+and time zone. Your visual style, palette and time zone are saved for your
+current account and are available on other devices.
 
 ## Appearance
 
-The palette changes interface colors in the **Classic** style. **Warm linen**
-is the default. **Blue porcelain**,
-**Silver and saffron**, **Rosewood**, the soft green **Sage** and the lilac
-**Lavender** are also available. Color samples in the selector show the main
-colors. Column colors remain board settings.
+Choose **Classic** or **Folio** under **Visual style**. Classic is the default.
+Folio brings paper textures and serif headings to the interface. The choice
+applies across the app.
+
+Classic offers **Warm linen** (the default), **Blue porcelain**,
+**Silver and saffron**, **Rosewood**, **Sage**, and **Lavender**.
+The selector shows samples of the main colors. Folio uses its own paper
+palette, so the palette selector is disabled while Folio is selected.
+Switching back to Classic restores your saved palette. Column colors remain
+board settings.
 
 Switch between light and dark modes separately in the header. This choice
 is stored in your browser.
@@ -59,7 +64,7 @@ the same name does not transfer the previous settings.
 
 ## AI settings
 
-Permanent accounts have an **AI features** tab when AI features are enabled on
+Permanent accounts have an **AI profiles** tab when AI features are enabled on
 the server. You can create several generative profiles with different providers
 or models. The list shows each profile type and marks the default. In the
 editor, you can turn the default setting on or off when saving your changes.
@@ -74,5 +79,10 @@ it before saving. The model field and catalog then appear in
 the same dialog. Choose a model or enter its identifier and save the selection.
 Choose a personal profile or an available system route when requesting a
 summary. Saving settings alone sends no meeting data. [AI Summary guide](ai-summary_EN.md)
+
+To request someone else’s connection, use their user ID. Copy your own ID
+from the top of your profile. Open **Access** next to a profile to manage its
+grants. Active connections granted to you appear under **Profiles shared with
+me** in the **AI profiles** tab.
 
 [Product overview and documentation](../README.md).

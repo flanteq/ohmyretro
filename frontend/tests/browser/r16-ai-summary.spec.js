@@ -35,10 +35,18 @@ for (const language of ['ru', 'en'])
         })
         .click();
       const details = dialog(page).locator('.ai-route-meta');
-      await expect(details.locator('dt').last()).toHaveText(
-        language === 'ru' ? 'Суточная квота' : 'Daily quota',
+      await expect(details.locator('dt')).toContainText(
+        language === 'ru'
+          ? [/^Данные$/, /^Суточная квота$/, /^ИИ-профили$/]
+          : [/^Data$/, /^Daily quota$/, /^AI profiles$/],
       );
-      await expect(details.locator('dd').last()).toHaveText(
+      const quota = details
+        .getByText(language === 'ru' ? 'Суточная квота' : 'Daily quota', {
+          exact: true,
+        })
+        .locator('xpath=following-sibling::*[1][self::dd]');
+      await expect(quota).toBeVisible();
+      await expect(quota).toHaveText(
         language === 'ru'
           ? `Осталось сегодня: ${limit ?? 1}`
           : `${limit ?? 1} remaining today`,
@@ -166,6 +174,47 @@ test('demotion removes owner-only failure details and readers open a saved noncl
   expect(mock.errors).toEqual([]);
 });
 
+test('a saved result on a reopened board explains why regeneration is disabled', async ({
+  page,
+}) => {
+  const mock = await aiFixture(page, { phase: 'discussion' });
+  await page.goto('/myboards');
+  await openAiViewer(page);
+  const viewer = dialog(page);
+  const reason = 'Новая генерация будет доступна после завершения ретро.';
+  const regenerate = viewer.getByRole('button', {
+    name: 'Создать заново',
+    exact: true,
+  });
+  const tooltip = viewer.getByRole('tooltip');
+
+  await expect(viewer.locator('.ai-saved-result')).toBeVisible();
+  await expect(regenerate).toBeDisabled();
+  await expect(
+    viewer.getByRole('link', { name: 'Настроить в профиле', exact: true }),
+  ).toHaveCount(0);
+  await expect(viewer.getByText(reason, { exact: true })).toBeHidden();
+
+  await regenerate.hover();
+  await expect(tooltip).toBeVisible();
+  await page.mouse.move(0, 0);
+  await expect(tooltip).toBeHidden();
+
+  await regenerate.focus();
+  await expect(tooltip).toBeVisible();
+  await expect(regenerate).toHaveAccessibleDescription(reason);
+  await regenerate.press('Enter');
+  await expect(viewer).not.toHaveClass(/ai-consent-dialog/);
+
+  await page.keyboard.press('Escape');
+  await expect(tooltip).toBeHidden();
+  await expect(viewer).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(viewer).toHaveCount(0);
+  expect(mock.mutations).toEqual([]);
+  expect(mock.errors).toEqual([]);
+});
+
 test('a reader retains the saved-summary action when continuation is no longer permitted', async ({
   page,
 }) => {
@@ -209,9 +258,11 @@ test('same-input regeneration requires fresh consent, preserves old text and kee
     .getByRole('button', { name: 'Создать заново', exact: true })
     .click();
   await expect(dialog(page)).toContainText('https://configured.example');
-  await expect(dialog(page).locator('.ai-route-meta dd').last()).toHaveText(
-    'Осталось сегодня: 1',
-  );
+  const quota = dialog(page)
+    .locator('.ai-route-meta')
+    .getByText('Суточная квота', { exact: true })
+    .locator('xpath=following-sibling::*[1][self::dd]');
+  await expect(quota).toHaveText('Осталось сегодня: 1');
   await expect(dialog(page)).toContainText('Маршрут не использует API-ключ');
   expect(mock.mutations).toHaveLength(0);
   mock.bumpUnrelated();

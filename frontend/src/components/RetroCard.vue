@@ -643,6 +643,9 @@ async function group(id) {
               @keydown.esc.stop.prevent="authorOpen = false"
             >
               <Avatar :user="author" />
+              <span class="card-author-name" aria-hidden="true">{{
+                author.name
+              }}</span>
             </button>
             <span
               v-if="authorOpen"

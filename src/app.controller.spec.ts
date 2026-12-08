@@ -10,7 +10,11 @@ describe('SPA board metadata API', () => {
     const controller = new FrontendController(stub({}), unitSessions(), config);
     const projected = controller.config();
     expect(projected.features).toEqual({
-      aiSummary: { enabled: false, personalProfiles: false },
+      aiSummary: {
+        enabled: false,
+        personalProfiles: false,
+        profileSharing: false,
+      },
     });
     expect(projected.displayTimeZone).toBe('Europe/Berlin');
     expect(projected.serverTime).toEqual(expect.any(Number));
@@ -33,7 +37,11 @@ describe('SPA board metadata API', () => {
     const config = testConfig({ ai: { summary: syntheticAiSummary() } });
     const controller = new FrontendController(stub({}), unitSessions(), config);
     expect(controller.config().features).toEqual({
-      aiSummary: { enabled: true, personalProfiles: true },
+      aiSummary: {
+        enabled: true,
+        personalProfiles: true,
+        profileSharing: true,
+      },
     });
     expect(JSON.stringify(controller.config())).not.toMatch(
       /fixture-model|synthetic-system-key|llm.example.invalid|identityKey/,

@@ -80,13 +80,13 @@ for (const [width, theme, language] of [
     const controls = page.locator(
       '.profile-language .choice-trigger, .profile-preferences .choice-trigger',
     );
-    await expect(controls).toHaveCount(3);
+    await expect(controls).toHaveCount(4);
+    const languageBox = await controls.first().boundingBox();
     for (const control of await controls.all()) {
       const box = await control.boundingBox();
       expect(Math.abs(box.x - uploadBox.x)).toBeLessThanOrEqual(1);
-      expect(
-        Math.abs(box.width - (await controls.first().boundingBox()).width),
-      ).toBeLessThanOrEqual(1);
+      expect(Math.abs(box.width - languageBox.width)).toBeLessThanOrEqual(1);
+      expect(Math.abs(box.height - languageBox.height)).toBeLessThanOrEqual(1);
       await openMenu(page, control);
       const menu = page.getByRole('menu');
       await expect(menu).toBeVisible();

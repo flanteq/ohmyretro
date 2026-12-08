@@ -31,7 +31,7 @@ import {
 } from '../lib/ai-models';
 
 // Named profiles reuse the established connection editor and catalog.
-const props = defineProps({ named: Object });
+const props = defineProps({ named: Object, hasGrantedAccess: Boolean });
 const emit = defineEmits(['saved', 'close', 'reload']);
 const name = ref(props.named?.item?.name || '');
 const nameInput = ref(null);
@@ -113,6 +113,11 @@ const catalog = createModelCatalog({
 });
 const modelChanged = computed(
   () => form.model !== (profile.value?.override?.model || ''),
+);
+const modelChangeRevokesAccess = computed(
+  () =>
+    props.hasGrantedAccess &&
+    form.model.trim() !== (props.named?.item?.route.model || ''),
 );
 const providerChanged = computed(() =>
   Boolean(
@@ -815,6 +820,14 @@ onBeforeUnmount(() => {
             "
             @discover="catalog.read($event)"
           />
+          <div v-if="hasGrantedAccess" role="status">
+            <p
+              v-if="modelChangeRevokesAccess"
+              class="ai-notice ai-disclosure ai-model-access-warning"
+            >
+              {{ m('modelChangeRevokesAccess') }}
+            </p>
+          </div>
           <p
             v-if="
               profile.personalReadiness?.reason &&
@@ -974,6 +987,9 @@ onBeforeUnmount(() => {
 .ai-profile-name {
   font-size: inherit;
   font-weight: inherit;
+}
+.ai-disclosure.ai-model-access-warning {
+  margin-block-start: var(--modal-section-gap);
 }
 .profile-create-actions .button {
   padding-inline: var(--space-3);
