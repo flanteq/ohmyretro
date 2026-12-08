@@ -374,43 +374,31 @@ test('MyBoards uses one page projection for twelve passive icons and its viewer 
   await expect(
     page.locator('.tile-actions button[aria-label="Действия"]').first(),
   ).toBeFocused();
-  const before = mock.requests.filter(
-    ({ path }) => path === '/api/boards/my',
-  ).length;
+  const boardReads = () =>
+    mock.requests.filter(({ path }) => path === '/api/boards/my').length;
+  const before = boardReads();
   await mock.setOnline(false);
   await page.clock.runFor(16000);
-  expect(
-    mock.requests.filter(({ path }) => path === '/api/boards/my'),
-  ).toHaveLength(before);
+  expect(boardReads()).toBe(before);
   await mock.setOnline(true);
-  await expect
-    .poll(
-      () =>
-        mock.requests.filter(({ path }) => path === '/api/boards/my').length,
-    )
-    .toBe(before + 1);
-  const online = mock.requests.filter(
-    ({ path }) => path === '/api/boards/my',
-  ).length;
+  await expect.poll(boardReads).toBe(before + 1);
+  // The next poll is scheduled after the reconnect response has been applied.
+  await expect(page.locator('.myboards-refresh')).toBeEnabled();
+  mock.pending();
   await page.clock.runFor(8100);
-  await expect
-    .poll(
-      () =>
-        mock.requests.filter(({ path }) => path === '/api/boards/my').length,
-    )
-    .toBe(online + 1);
+  await expect(
+    page.locator('.tile-ai-status[data-ai-state="pending"]'),
+  ).toHaveCount(12);
+  expect(boardReads()).toBe(before + 2);
   mock.finish();
   await page.clock.runFor(8100);
   await expect(
     page.locator('.tile-ai-status[data-ai-state="complete"]'),
   ).toHaveCount(12);
-  const idle = mock.requests.filter(
-    ({ path }) => path === '/api/boards/my',
-  ).length;
+  const idle = boardReads();
+  expect(idle).toBe(before + 3);
   await page.clock.runFor(24000);
-  expect(
-    mock.requests.filter(({ path }) => path === '/api/boards/my').length,
-  ).toBe(idle);
+  expect(boardReads()).toBe(idle);
   expect(
     mock.requests.filter(({ path }) => /\/ai-summary$/.test(path)),
   ).toHaveLength(1);
