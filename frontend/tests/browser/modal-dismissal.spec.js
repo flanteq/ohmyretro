@@ -679,9 +679,27 @@ for (const sample of samples) {
           ),
         ).toBe(true);
       }
+      let releaseCandidates;
+      await page.route('**/assignee-candidates', async (route) => {
+        await new Promise((resolve) => {
+          releaseCandidates = resolve;
+        });
+        await route.fallback();
+      });
       await create.click();
       const description = dialog.locator('textarea');
-      await description.fill('A long task draft to select with the mouse.');
+      const assignee = dialog.locator(
+        '[data-form-field="assigneeId"] .choice-trigger',
+      );
+      await expect(assignee).toBeDisabled();
+      await description.focus();
+      await expect.poll(() => Boolean(releaseCandidates)).toBe(true);
+      releaseCandidates();
+      await expect(assignee).toBeEnabled();
+      await expect(description).toBeFocused();
+      await page.keyboard.insertText(
+        'A long task draft to select with the mouse.',
+      );
       await dragOutside(page, description);
       await expect(dialog).toBeVisible();
       await expect(description).toHaveValue(

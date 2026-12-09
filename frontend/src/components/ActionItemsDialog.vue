@@ -740,8 +740,8 @@ async function create(card = null) {
   form.description = card?.text || '';
   initial.value = JSON.stringify(form);
   view.value = 'editor';
-  await loadCandidates();
   await focusTitle();
+  await loadCandidates();
 }
 async function edit() {
   ++windowSelectionIntent;
@@ -774,8 +774,8 @@ async function edit() {
   view.value = 'editor';
   conflict.value = false;
   errorText.value = '';
-  await loadCandidates();
   await focusTitle();
+  await loadCandidates();
 }
 async function focusTitle() {
   await nextTick();
