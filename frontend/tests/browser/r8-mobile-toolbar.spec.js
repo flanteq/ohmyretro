@@ -189,6 +189,8 @@ async function fixture(page, options = {}) {
     }
     const request = route.request(),
       path = new URL(request.url()).pathname;
+    if (path === '/api/boards/series/mine' && request.method() === 'GET')
+      return route.fulfill({ json: { series: [] } });
     requests.push({ path, method: request.method() });
     let code = 200,
       body = {};

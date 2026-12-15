@@ -2,11 +2,14 @@ import { APP_CONFIG, type AppConfig } from '../config/app-config';
 import { Inject, Injectable, Optional } from '@nestjs/common';
 import type { Pool, PoolClient } from 'pg';
 import { activeBoardSql } from '../boards/trash/board-lifecycle';
+import { COLUMN_COLORS, columnColor } from '../columns/column-colors';
 import {
   ActionItemCore,
   ActionItemSourceCard,
   AssigneeLabel,
   Metadata,
+  PersonalActionItemCounts,
+  PersonalActionItemDashboardQuery,
   PersonalActionItemRow,
   PersonalActionItemQuery,
   PersonalActionItemSectionsQuery,
@@ -65,18 +68,33 @@ export class ActionItemsRepository {
       ).rows[0] ?? null
     );
   }
-  async sourceCard(item: ActionItemCore, db: PoolClient) {
+  async sourceCard(
+    item: ActionItemCore,
+    db: PoolClient,
+  ): Promise<ActionItemSourceCard | null> {
     if (!item.sourceCardId) return null;
-    return (
-      (
-        await db.query<ActionItemSourceCard>(
-          `SELECT c.id,c.text FROM column_cards c
+    const card = (
+      await db.query<{
+        id: string;
+        text: string;
+        columnName: string;
+        style: string;
+        position: number;
+      }>(
+        `SELECT c.id,c.text,col.name AS "columnName",col.style,col.position FROM column_cards c
            JOIN board_columns col ON col.id=c.column_id
            WHERE c.id=$1 AND col.board_id=$2`,
-          [item.sourceCardId, item.boardId],
-        )
-      ).rows[0] ?? null
-    );
+        [item.sourceCardId, item.boardId],
+      )
+    ).rows[0];
+    if (!card) return null;
+    const color = columnColor(card.style, Math.max(0, card.position));
+    return {
+      id: card.id,
+      text: card.text,
+      columnName: card.columnName,
+      columnColor: COLUMN_COLORS.find((value) => value === color) ?? null,
+    };
   }
   async labels(ids: string[], db: PoolClient) {
     return (
@@ -183,10 +201,19 @@ export class ActionItemsRepository {
       )
     ).rows;
   }
-  async personal(sub: string, query: PersonalActionItemQuery, db: PoolClient) {
+  async personal(
+    sub: string,
+    query: PersonalActionItemQuery | PersonalActionItemDashboardQuery,
+    db: PoolClient,
+  ) {
     // One SQL snapshot owns ACL, totals, normalized page and rows.
-    const order = (alias: string) =>
-      `${alias}.overdue DESC,${query.sort === 'deadline' ? `${alias}.due_date ASC NULLS LAST,` : ''}${alias}.board_created_at DESC,${alias}.source_board_id DESC,${alias}.created_at DESC,${alias}.id DESC`;
+    const dashboard = 'view' in query;
+    const order = (alias: string) => {
+      const priority = dashboard ? '' : `${alias}.overdue DESC,`;
+      const deadline =
+        query.sort === 'deadline' ? `${alias}.due_date ASC NULLS LAST,` : '';
+      return `${priority}${deadline}${alias}.board_created_at DESC,${alias}.source_board_id DESC,${alias}.created_at DESC,${alias}.id DESC`;
+    };
     return (
       await db.query<{
         total: number;
@@ -195,19 +222,35 @@ export class ActionItemsRepository {
         items: PersonalActionItemRow[];
         today_utc: string;
         today: string;
+        counts?: PersonalActionItemCounts;
       }>(
         `WITH utc AS MATERIALIZED (SELECT (statement_timestamp() AT TIME ZONE 'UTC')::date AS utc_today, (statement_timestamp() AT TIME ZONE $4)::date AS today),
-      visible AS MATERIALIZED (
-      SELECT a.*,a.version::text AS wire_version,b.name AS board_name,b.phase AS board_phase,b.lifecycle_generation::text AS board_lifecycle_generation,b.anonymous AS board_anonymous,b.is_guest,b.password_hash,
+      accessible AS ${dashboard ? 'MATERIALIZED' : 'NOT MATERIALIZED'} (
+      SELECT a.*,a.version::text AS wire_version,b.name AS board_name,b.phase AS board_phase,b.lifecycle_generation::text AS board_lifecycle_generation,b.anonymous AS board_anonymous,b.is_guest,
       to_char(b.created_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS board_created_at,
       COALESCE(a.status IN ('open','in_progress') AND a.due_date<utc.today,false) AS overdue,
       COALESCE((SELECT role::text FROM board_members m WHERE m.board_id=b.id AND m.user_id=$1),'participant') AS viewer_role,
       u.name AS assignee_name FROM action_items a JOIN boards b ON b.id=a.source_board_id LEFT JOIN users u ON u.id=a.assignee_id CROSS JOIN utc
-      WHERE ${activeBoardSql()} AND a.assignee_id=$1 AND ${ACCESSIBLE}
-        AND ($3='all' OR ($3='unfinished' AND a.status IN ('open','in_progress')) OR ($3='overdue' AND a.status IN ('open','in_progress') AND a.due_date<utc.today))),
+      WHERE ${activeBoardSql()} AND a.assignee_id=$1 AND ${ACCESSIBLE}),
+      visible AS MATERIALIZED (
+      SELECT * FROM accessible
+      WHERE $3='all' OR ($3='unfinished' AND status IN ('open','in_progress'))
+        OR ($3='overdue' AND overdue) OR status::text=$3),
       paging AS (SELECT count(*)::int AS total,GREATEST(1,ceil(count(*)/20.0)::int) AS pages FROM visible),
       p AS (SELECT *,LEAST($2::int,pages) AS page FROM paging)
       SELECT p.*,(SELECT utc_today::text FROM utc) AS today_utc,(SELECT today::text FROM utc) AS today,
+      ${
+        dashboard
+          ? `(SELECT json_build_object(
+        'all',count(*),
+        'open',count(*) FILTER (WHERE status='open'),
+        'in_progress',count(*) FILTER (WHERE status='in_progress'),
+        'done',count(*) FILTER (WHERE status='done'),
+        'overdue',count(*) FILTER (WHERE overdue),
+        'cancelled',count(*) FILTER (WHERE status='cancelled')
+      ) FROM accessible) AS counts,`
+          : ''
+      }
       COALESCE((SELECT json_agg(to_jsonb(r) || jsonb_build_object(
         'created_at',to_char(r.created_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"'),
         'updated_at',to_char(r.updated_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"'),

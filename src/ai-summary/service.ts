@@ -14,7 +14,12 @@ import {
   sourceSchema,
   type SourceFormat,
 } from './document';
-import { Inject, Injectable, OnApplicationBootstrap } from '@nestjs/common';
+import {
+  Inject,
+  Injectable,
+  Optional,
+  OnApplicationBootstrap,
+} from '@nestjs/common';
 import { Cron } from '@nestjs/schedule';
 import type { PoolClient } from 'pg';
 import { randomUUID, timingSafeEqual } from 'node:crypto';
@@ -33,6 +38,8 @@ import {
   DISABLED_AI_SUMMARY,
 } from '../../scripts/ai-summary-config.cjs';
 import { DEV_BYPASS_SYSTEM_AI_DAILY_QUOTA } from '../development/flags';
+import { AnalyticsVectorCapability } from '../ai-analytics/capability';
+import { createAnalyticsRouteResolvers } from '../ai-analytics/route-policy';
 import { AiCrypto } from './crypto';
 import { AiSummaryRepository } from './repository';
 import { RouteResolver, profileAad, jobAad } from './route';
@@ -42,7 +49,12 @@ import {
   routeSelection,
   savedNamedProfile,
 } from './named-profiles';
-import { ProfileSharing, sharingId, SUMMARY_SHARING } from './profile-sharing';
+import {
+  ProfileSharing,
+  sharingId,
+  sharingOperation,
+  SUMMARY_SHARING,
+} from './profile-sharing';
 import { Quota } from './quota';
 import { captureContext } from './context';
 import { localDay } from './clock';
@@ -50,6 +62,7 @@ import { AiSummaryError, safeOutcomeCode, AI_ERROR_STATUS } from './errors';
 import {
   AI_PROTOCOL,
   type AiRouteSelection,
+  type AiProfileType,
   type ProfileRow,
   type QuotaPolicy,
   type JobRow,
@@ -146,11 +159,27 @@ export class AiSummaryService implements OnApplicationBootstrap {
     readonly repo: AiSummaryRepository,
     private readonly sessions: SessionService,
     @Inject(APP_CONFIG) readonly config: AppConfig,
+    @Optional() analyticsCapability?: AnalyticsVectorCapability,
   ) {
     this.crypto = new AiCrypto(config.ai?.summary ?? DISABLED_AI_SUMMARY);
     this.routes = new RouteResolver(config, this.crypto);
-    this.profiles = new NamedProfiles(repo, sessions, this.routes);
-    this.sharing = new ProfileSharing(repo, sessions, this.routes);
+    const analyticsRoutes = createAnalyticsRouteResolvers(config);
+    const personalAnalyticsRoute = (type: AiProfileType) =>
+      analyticsCapability?.storageReady && this.crypto.available
+        ? (analyticsRoutes?.[type] ?? null)
+        : null;
+    this.profiles = new NamedProfiles(
+      repo,
+      sessions,
+      this.routes,
+      personalAnalyticsRoute,
+    );
+    this.sharing = new ProfileSharing(
+      repo,
+      sessions,
+      this.routes,
+      personalAnalyticsRoute,
+    );
     this.quota = new Quota(
       repo,
       config.app.displayTimeZone,
@@ -409,12 +438,15 @@ export class AiSummaryService implements OnApplicationBootstrap {
   }
   requestSharing(user: AuthUser, id: string, raw: unknown) {
     id = sharingId(id, 'boardId');
-    strictInput(raw, ['profileOwnerId']);
+    strictInput(raw, ['profileOwnerId', 'operation']);
     const profileOwnerId = sharingId(raw.profileOwnerId, 'profileOwnerId');
+    const operation = sharingOperation(raw.operation);
+    if (operation.operation !== 'summary')
+      throw new InputError('VALIDATION_ERROR', 'operation');
     return this.sessions.read(user, async (db) => {
       const { board } = await this.board(db, id, user, true);
       this.enabled(board, user);
-      return this.sharing.request(db, user, SUMMARY_SHARING, profileOwnerId);
+      return this.sharing.request(db, user, operation, profileOwnerId);
     });
   }
   private enabled(board: BoardRow, user: AuthUser) {

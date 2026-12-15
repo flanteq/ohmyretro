@@ -26,7 +26,7 @@ for (const scenario of [
     const refresh = page.locator('.myboards-refresh');
     const actions = page.locator(`[data-board-actions="${aiBoard}"] > button`);
     const next = page.locator('.myboards-pagination > button').last();
-    const jump = page.locator('.myboards-page-jump input');
+    const jump = page.locator('.myboards-pagination input');
     const dialog = page.locator('.ai-summary-dialog');
     let active = false;
     const pendingList = Promise.withResolvers();

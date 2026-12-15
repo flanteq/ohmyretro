@@ -32,12 +32,12 @@ import {
   actionItemFormError,
   sourceActionItems,
   assigneeLabel,
-  formatActionDate,
   actionItemOverdue,
   isUuid,
 } from '../lib/action-items';
 import Modal from './Modal.vue';
 import Icon from './Icon.vue';
+import ActionItemList from './ActionItemList.vue';
 import ActionItemDetails from './ActionItemDetails.vue';
 import ChoiceDropdown from './ChoiceDropdown.vue';
 import DateRangePicker from './DateRangePicker.vue';
@@ -58,6 +58,7 @@ const props = defineProps({
   board: Object,
   offboard: Boolean,
   embedded: Boolean,
+  editorOnly: Boolean,
   detailsOnly: Boolean,
   onlyItemId: String,
   series: Object,
@@ -777,6 +778,13 @@ async function edit() {
   await focusTitle();
   await loadCandidates();
 }
+async function openEditor(id) {
+  opened.value = true;
+  selectedId.value = id;
+  await readDetail();
+  await edit();
+  return view.value === 'editor';
+}
 async function focusTitle() {
   await nextTick();
   document.getElementById('action-item-title')?.focus({ preventScroll: true });
@@ -940,6 +948,10 @@ async function save() {
   };
   if (editingId.value && !Object.keys(submitted.payload.patch || {}).length) {
     clearForm();
+    if (props.editorOnly) {
+      emit('close');
+      return;
+    }
     await restoreListFocus();
     return;
   }
@@ -966,9 +978,13 @@ async function submitMetadata(submitted) {
     if (boardCommandApplied(outcome)) {
       uncertain.value = null;
       const id = outcome.result?.refs?.actionItemId || editingId.value;
-      listVisible.value = true;
       clearForm();
       notify(t('app.actionItems.saved'));
+      if (props.editorOnly) {
+        emit('close');
+        return;
+      }
+      listVisible.value = true;
       if (outcome.result?.resourceGone || !id) {
         detail.value = null;
         selectedId.value = null;
@@ -1231,6 +1247,7 @@ watch(deleting, (value) => {
 defineExpose({
   closeDisabled,
   openList,
+  openEditor,
   create,
   select,
   close,
@@ -1463,101 +1480,62 @@ defineExpose({
           <h3>{{ t('app.actionItems.empty') }}</h3>
           <p v-if="!offboard">{{ t('app.actionItems.emptyHint') }}</p>
         </div>
-        <div v-else class="action-item-group">
-          <div
-            class="action-items-columns action-item-group-heading"
-            aria-hidden="true"
+        <ActionItemList
+          v-else
+          :items="rowItems"
+          :people="people"
+          :is-expanded="(item) => selectedId === item.id"
+          @toggle="select($event.id)"
+          v-slot="{ item }"
+        >
+          <p
+            v-if="selectedId === item.id && reading && !detail"
+            role="status"
+            class="visually-hidden"
           >
-            <span>{{ t('app.actionItems.taskColumn') }}</span
-            ><span>{{ t('app.actionItems.statusLabel') }}</span
-            ><span>{{ t('app.actionItems.assignee') }}</span
-            ><span>{{ t('app.actionItems.dueDate') }}</span>
-          </div>
-          <ul class="action-item-list">
-            <li
-              v-for="item in rowItems"
-              :key="item.id"
-              :class="{ 'is-overdue': actionItemOverdue(item) }"
+            {{ t('app.actionItems.loadingDetails') }}
+          </p>
+          <Transition
+            name="action-item-expansion"
+            :css="animateDetails"
+            @before-enter="enterDetails"
+            @before-leave="leaveDetails"
+            @after-leave="afterDetailsLeave"
+          >
+            <div
+              v-if="selectedId === item.id && detail"
+              class="action-item-expansion"
+              :data-action-item-id="item.id"
             >
-              <button
-                type="button"
-                class="action-item-row"
-                :aria-expanded="selectedId === item.id"
-                @click="select(item.id)"
-              >
-                <Icon
-                  :name="selectedId === item.id ? 'down' : 'right'"
-                  :size="16"
-                /><strong>{{ item.title }}</strong
-                ><span class="action-item-status" :data-status="item.status">{{
-                  t(`app.actionItems.status.${item.status}`)
-                }}</span
-                ><span>{{
-                  item.assignee
-                    ? assigneeLabel(item.assignee, people)
-                    : t('app.actionItems.unassigned')
-                }}</span
-                ><time
-                  v-if="item.dueDate"
-                  :datetime="item.dueDate"
-                  :class="{
-                    'action-item-due-overdue': actionItemOverdue(item),
-                  }"
-                  ><span class="action-item-calendar-date">{{
-                    formatActionDate(item.dueDate, locale)
-                  }}</span></time
-                ><span v-else>{{ t('app.actionItems.noDue') }}</span>
-              </button>
-              <p
-                v-if="selectedId === item.id && reading && !detail"
-                role="status"
-                class="visually-hidden"
-              >
-                {{ t('app.actionItems.loadingDetails') }}
-              </p>
-              <Transition
-                name="action-item-expansion"
-                :css="animateDetails"
-                @before-enter="enterDetails"
-                @before-leave="leaveDetails"
-                @after-leave="afterDetailsLeave"
-              >
-                <div
-                  v-if="selectedId === item.id && detail"
-                  class="action-item-expansion"
-                  :data-action-item-id="item.id"
-                >
-                  <div class="action-item-expansion-content">
-                    <ActionItemDetails
-                      :item="detail"
-                      :hidden-metadata="['status', 'assignee', 'dueDate']"
-                      :people="people"
-                      :source="source"
-                      :hide-source="sourceMasked"
-                      :source-interactive="!offboard"
-                      :personal="offboard"
-                      :disabled="
-                        reading ||
-                        saving ||
-                        busy ||
-                        !ready ||
-                        Boolean(pendingStatus) ||
-                        deleting ||
-                        deleteUnknown ||
-                        Boolean(uncertain)
-                      "
-                      metadata
-                      @edit="edit"
-                      @status="status"
-                      @source="showSource"
-                      @delete="deletion.remove"
-                    />
-                  </div>
-                </div>
-              </Transition>
-            </li>
-          </ul>
-        </div>
+              <div class="action-item-expansion-content">
+                <ActionItemDetails
+                  :item="detail"
+                  :hidden-metadata="['status', 'assignee', 'dueDate']"
+                  :people="people"
+                  :source="source"
+                  :hide-source="sourceMasked"
+                  :source-interactive="!offboard"
+                  :personal="offboard"
+                  :disabled="
+                    reading ||
+                    saving ||
+                    busy ||
+                    !ready ||
+                    Boolean(pendingStatus) ||
+                    deleting ||
+                    deleteUnknown ||
+                    Boolean(uncertain)
+                  "
+                  metadata
+                  @edit="edit"
+                  @status="status"
+                  @source="showSource"
+                  @delete="deletion.remove"
+                />
+              </div>
+            </div>
+          </Transition>
+        </ActionItemList>
         <Transition
           name="action-item-expansion"
           :css="animateDetails"
@@ -1751,7 +1729,9 @@ defineExpose({
             tabindex="-1"
             v-bind="errors.attributes('assigneeId')"
           >
-            <span>{{ t('app.actionItems.assignee') }}</span
+            <span class="form-field-label">{{
+              t('app.actionItems.assignee')
+            }}</span
             ><ChoiceDropdown
               v-model="form.assigneeId"
               :label="t('app.actionItems.assignee')"
@@ -1772,7 +1752,9 @@ defineExpose({
             tabindex="-1"
             v-bind="errors.attributes('dueDate')"
           >
-            <span>{{ t('app.actionItems.dueDate') }}</span>
+            <span class="form-field-label">{{
+              t('app.actionItems.dueDate')
+            }}</span>
             <DateRangePicker
               selection-mode="single"
               :model-value="form.dueDate"

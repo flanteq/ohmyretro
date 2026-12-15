@@ -1,4 +1,5 @@
 <script setup>
+import { computed } from 'vue';
 import {
   ArrowLeft,
   ArrowRight,
@@ -7,6 +8,8 @@ import {
   ChevronRight,
   Clock,
   CalendarDays,
+  CircleMinus,
+  CirclePlus,
   Search,
   StickyNote,
   Copy,
@@ -54,10 +57,14 @@ import {
   Volume2,
   VolumeX,
 } from '@lucide/vue';
-defineProps({
+import { iconMarkup } from '../assets/icons/markup';
+import { preferences } from '../lib/preferences';
+
+const props = defineProps({
   name: { type: String, default: 'plus' },
   size: { type: Number, default: 18 },
 });
+const markup = computed(() => iconMarkup(preferences.visualStyle, props.name));
 const icons = {
   back: ArrowLeft,
   next: ArrowRight,
@@ -66,6 +73,8 @@ const icons = {
   right: ChevronRight,
   clock: Clock,
   calendar: CalendarDays,
+  'circle-minus': CircleMinus,
+  'circle-plus': CirclePlus,
   search: Search,
   cards: StickyNote,
   presentation: Projector,
@@ -116,7 +125,29 @@ const icons = {
 </script>
 <template>
   <svg
-    v-if="name === 'board-finish'"
+    v-if="markup"
+    :data-icon="name"
+    :width="size"
+    :height="size"
+    viewBox="0 0 24 24"
+    fill="none"
+    stroke="currentColor"
+    stroke-width="1.8"
+    :stroke-linecap="preferences.visualStyle === 'alloy' ? 'butt' : 'round'"
+    :stroke-linejoin="preferences.visualStyle === 'alloy' ? 'bevel' : 'round'"
+    :class="{
+      'retro-anonymous-icon': name === 'anonymous',
+      'retro-board-finish-icon': name === 'board-finish',
+      'retro-board-reopen-icon': name === 'board-reopen',
+      'retro-series-continue-icon': name === 'series-continue',
+    }"
+    aria-hidden="true"
+    focusable="false"
+    v-html="markup"
+  ></svg>
+  <svg
+    v-else-if="name === 'board-finish'"
+    :data-icon="name"
     :width="size"
     :height="size"
     viewBox="0 0 24 24"
@@ -138,6 +169,7 @@ const icons = {
   </svg>
   <svg
     v-else-if="name === 'series-continue' || name === 'board-reopen'"
+    :data-icon="name"
     :width="size"
     :height="size"
     viewBox="0 0 24 24"
@@ -170,26 +202,8 @@ const icons = {
     </template>
   </svg>
   <svg
-    v-else-if="name === 'anonymous'"
-    :width="size"
-    :height="size"
-    viewBox="0 0 24 24"
-    fill="none"
-    stroke="currentColor"
-    stroke-width="1.8"
-    stroke-linecap="round"
-    stroke-linejoin="round"
-    class="retro-anonymous-icon"
-    aria-hidden="true"
-    focusable="false"
-  >
-    <path
-      d="M3 7.2c2.5-2 6.8-2 9 0 2.2-2 6.5-2 9 0l-1 5.6c-2.4 2.7-5.2 2.5-8-1-2.8 3.5-5.6 3.7-8 1Z"
-    />
-    <path d="M6 9.6q2-1.5 4 0-2 1.6-4 0Zm8 0q2-1.5 4 0-2 1.6-4 0Z" />
-  </svg>
-  <svg
     v-else-if="name === 'clap' || name === 'think'"
+    :data-icon="name"
     :width="size"
     :height="size"
     viewBox="0 0 24 24"
@@ -227,9 +241,10 @@ const icons = {
   </svg>
   <component
     v-else
-    :is="icons[name] || icons.plus"
+    :is="Object.hasOwn(icons, name) ? icons[name] : icons.plus"
     :size="size"
     :stroke-width="1.8"
+    :data-icon="name"
     aria-hidden="true"
   />
 </template>

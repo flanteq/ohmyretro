@@ -1,5 +1,9 @@
 import { expect, test } from '@playwright/test';
-import { openAiViewer, syntheticKey } from './r16-ai-summary-fixture';
+import {
+  consentTableValue as metaValue,
+  openAiViewer,
+  syntheticKey,
+} from './r16-ai-summary-fixture';
 import {
   aiProfilesFixture,
   createdProfileId,
@@ -14,14 +18,9 @@ const profileRow = (page, name) =>
   page.getByRole('listitem').filter({ hasText: name });
 const summaryDialog = (page) => page.locator('.ai-summary-dialog');
 const routeChoice = (dialog) =>
-  dialog.getByRole('button', { name: /^AI connection/ });
+  dialog.getByRole('button', { name: /^Profile/ });
 const confirmGeneration = (dialog) =>
   dialog.getByRole('button', { name: 'Send data and create', exact: true });
-const metaValue = (meta, name) =>
-  meta
-    .locator('dt')
-    .filter({ hasText: name })
-    .locator('xpath=following-sibling::dd[1]');
 
 async function openPersonalProfiles(page) {
   await page.goto('/profile');
@@ -253,6 +252,14 @@ test('390px create saves a connection, reveals the model in the same form and sa
     name: /^Список моделей/,
     includeHidden: true,
   });
+  const labelType = (field) =>
+    field.evaluate((input) => {
+      const { fontSize, fontWeight } = getComputedStyle(
+        input.labels[0].querySelector('span'),
+      );
+      return { fontSize, fontWeight };
+    });
+  expect(await labelType(key)).toEqual(await labelType(name));
   await expectInlineActions(save, close);
   await expect(
     form.getByRole('button', { name: /Сбросить|Отменить изменения/ }),
@@ -1180,16 +1187,16 @@ for (const systemAvailable of [true, false]) {
       .getByRole('button', { name: 'Create again', exact: true })
       .click();
     const choice = routeChoice(dialog);
-    const meta = dialog.locator('dl.ai-route-meta');
-    const quota = metaValue(meta, /^Daily quota$/);
+    const meta = dialog.getByRole('table');
+    const quota = metaValue(meta, /^Quota$/);
     const send = confirmGeneration(dialog);
     await expect(choice).toHaveAccessibleName(/System profile · system-model/);
-    await expect(metaValue(meta, /^Owner$/)).toHaveText('System');
+    await expect(metaValue(meta, /^Profile owner$/)).toHaveText('System');
     await expect(metaValue(meta, /^Model$/)).toHaveText('system-model');
     await expect(metaValue(meta, /^Service address$/)).toContainText(
       'https://system.example',
     );
-    await expect(meta.locator('dt').last()).toHaveText('AI profiles');
+    await expect(meta.getByRole('rowheader').last()).toHaveText('AI profiles');
     await expect(
       metaValue(meta, /^AI profiles$/).getByRole('link', {
         name: 'Create an AI profile',
@@ -1280,7 +1287,7 @@ test('exhausted system quota is shown in consent when neither personal profile h
   });
   await expect(nextAvailable).toHaveCount(0);
   await regenerate.click();
-  const choice = dialog.getByRole('button', { name: /^Подключение к ИИ:/ });
+  const choice = dialog.getByRole('button', { name: /^Профиль:/ });
   await expect(choice).toHaveAccessibleName(/Системный профиль · system-model/);
   await openChoice(choice);
   await expect(
@@ -1290,13 +1297,17 @@ test('exhausted system quota is shown in consent when neither personal profile h
     }),
   ).toBeDisabled();
   await page.keyboard.press('Escape');
-  const meta = dialog.locator('dl.ai-route-meta');
-  const quota = metaValue(meta, /^Суточная квота$/);
+  const meta = dialog.getByRole('table');
+  const quota = metaValue(meta, /^Квота$/);
   await expect(
-    meta
-      .locator('dt')
-      .filter({ hasText: /^(Подключение к ИИ|Название профиля)$/ }),
+    meta.getByRole('rowheader', { name: 'Название профиля' }),
   ).toHaveCount(0);
+  await expect(meta.getByRole('rowheader').first()).toHaveText('Профиль');
+  await expect(
+    metaValue(meta, 'Профиль').getByRole('button', {
+      name: /^Профиль:/,
+    }),
+  ).toBeVisible();
   const setupLinkText = { name: 'Создать ИИ-профиль', exact: true };
   const profiles = metaValue(meta, /^ИИ-профили$/);
   const setupLink = profiles.getByRole('link', setupLinkText);
@@ -1365,7 +1376,7 @@ test('exhausted system quota is shown in consent when neither personal profile h
     }),
   ).toBeDisabled();
   await page.keyboard.press('Escape');
-  await dialog.getByRole('button', { name: 'Назад', exact: true }).click();
+  await dialog.getByRole('button', { name: 'Отмена', exact: true }).click();
   await expect(nextAvailable).toHaveCount(0);
   await regenerate.click();
   await setupLink.click();
@@ -1398,15 +1409,22 @@ test('consent switches explicitly between system and personal routes', async ({
   await dialog
     .getByRole('button', { name: 'Create again', exact: true })
     .click();
-  const meta = dialog.locator('dl.ai-route-meta');
-  const quota = metaValue(meta, /^Daily quota$/);
-  const owner = metaValue(meta, /^Owner$/);
+  const meta = dialog.getByRole('table');
+  const quota = metaValue(meta, /^Quota$/);
+  const owner = metaValue(meta, /^Profile owner$/);
 
   await expect(routeChoice(dialog)).toHaveAccessibleName(/Fast summaries/);
+  expect((await routeChoice(dialog).boundingBox()).height).toBe(36);
   await expect(owner).toHaveText('You');
   await expect(
-    meta.locator('dt').filter({ hasText: /^(AI connection|Profile name)$/ }),
+    meta.getByRole('rowheader', { name: 'Profile name' }),
   ).toHaveCount(0);
+  await expect(meta.getByRole('rowheader').first()).toHaveText('Profile');
+  await expect(
+    metaValue(meta, 'Profile').getByRole('button', {
+      name: /^Profile:/,
+    }),
+  ).toBeVisible();
   await expect
     .poll(() => fixture.previews.at(-1)?.selection)
     .toEqual({
@@ -1415,7 +1433,7 @@ test('consent switches explicitly between system and personal routes', async ({
     });
   await expect(quota).toHaveText('Not applicable');
   await choose(dialog, routeChoice(dialog), /^System profile/);
-  await expect(meta.locator('dt').last()).toHaveText('AI profiles');
+  await expect(meta.getByRole('rowheader').last()).toHaveText('AI profiles');
   await expect(owner).toHaveText('System');
   await expect(quota).toHaveText('2 remaining today');
   await expect
@@ -1459,11 +1477,11 @@ test('rapid connection changes keep consent visible and accept only the latest s
     .click();
   const confirm = confirmGeneration(dialog);
   await expect(confirm).toBeEnabled();
-  const meta = dialog.locator('dl.ai-route-meta');
+  const meta = dialog.getByRole('table');
   const model = metaValue(meta, /^Model$/);
   const provider = metaValue(meta, /^Provider$/);
   const address = metaValue(meta, /^Service address$/);
-  const quota = metaValue(meta, /^Daily quota$/);
+  const quota = metaValue(meta, /^Quota$/);
   await expect(model).toHaveText('fast-model');
   const originalMeta = await meta.elementHandle();
   const originalConfirm = await confirm.elementHandle();
@@ -1549,7 +1567,7 @@ test('a profile without a model is disabled with the short Russian reason', asyn
     exact: true,
   });
   await expect(confirm).toBeEnabled();
-  const routes = dialog.getByRole('button', { name: /^Подключение к ИИ/ });
+  const routes = dialog.getByRole('button', { name: /^Профиль/ });
   await openChoice(routes);
   const unavailable = dialog.getByRole('menuitemradio', {
     name: 'Detailed summaries · Для профиля не задана модель',
@@ -1561,6 +1579,51 @@ test('a profile without a model is disabled with the short Russian reason', asyn
   ]);
   expect(fixture.jobs).toEqual([]);
   expect(fixture.errors).toEqual([]);
+});
+
+test('a rejected confirmation for the current profile renews only its preview', async ({
+  page,
+}) => {
+  const fixture = await aiProfilesFixture(page);
+  let rejected;
+  await page.route('**/api/boards/*/ai-summary/jobs', async (route) => {
+    if (rejected) return route.fallback();
+    const body = route.request().postDataJSON();
+    rejected = body.previewToken;
+    await route.fulfill({
+      status: 409,
+      json: {
+        ok: false,
+        status: 'rejected',
+        commandId: body.commandId,
+        code: 'AI_CONFIRMATION_CHANGED',
+        message: 'AI_CONFIRMATION_CHANGED',
+      },
+    });
+  });
+  await page.goto('/myboards');
+  await openAiViewer(page);
+  const dialog = summaryDialog(page);
+  await dialog
+    .getByRole('button', { name: 'Create again', exact: true })
+    .click();
+  const confirm = confirmGeneration(dialog);
+  await confirm.click();
+  const retry = dialog.getByRole('button', { name: 'Try again', exact: true });
+  await expect(retry).toBeEnabled();
+  await expect(
+    dialog.getByRole('heading', { name: 'Create AI Summary?' }),
+  ).toBeVisible();
+  expect(fixture.acceptedJobs).toEqual([]);
+  const old = fixture.previews.at(-1);
+  await retry.click();
+  await expect(confirm).toBeEnabled();
+  expect(fixture.previews.at(-1).selection).toEqual(old.selection);
+  expect(fixture.previews.at(-1).commandId).not.toBe(old.commandId);
+  expect(fixture.acceptedJobs).toEqual([]);
+  await confirm.click();
+  await expect.poll(() => fixture.acceptedJobs.length).toBe(1);
+  expect(fixture.jobs[0].previewToken).not.toBe(rejected);
 });
 
 test('a revoked selection requires new consent without fallback', async ({
@@ -1584,7 +1647,7 @@ test('a revoked selection requires new consent without fallback', async ({
   fixture.removeProfile(fastProfileId);
   await confirmGeneration(dialog).click();
   await expect(dialog).toContainText(
-    'Retry the request and confirm sending the data.',
+    'The request details changed. Review the connection and confirm sending the data again.',
   );
   expect(fixture.jobs).toHaveLength(1);
   expect(fixture.jobs[0].commandId).toBe(original.commandId);
@@ -1594,9 +1657,9 @@ test('a revoked selection requires new consent without fallback', async ({
     .getByRole('button', { name: 'Create again', exact: true })
     .click();
   await expect(routeChoice(dialog)).toHaveAccessibleName(
-    'AI connection: Choose a connection',
+    'Profile: Choose a connection',
   );
-  await expect(confirmGeneration(dialog)).toHaveCount(0);
+  await expect(confirmGeneration(dialog)).toBeDisabled();
   expect(fixture.previews).toHaveLength(previewCount);
   expect(fixture.jobs).toHaveLength(1);
   expect(fixture.profileWrites).toEqual([]);
@@ -1622,4 +1685,89 @@ test('disabled AI does not load personal profiles or start previews', async ({
   expect(fixture.previews).toEqual([]);
   expect(fixture.jobs).toEqual([]);
   expect(fixture.errors).toEqual([]);
+});
+
+test('analytics-only profile editor saves the connection then selects a model from its embedding catalog', async ({
+  page,
+}) => {
+  const fixture = await aiProfilesFixture(page, {
+    analytics: true,
+    enabled: false,
+  });
+  await page.route('**/api/preferences/ai-profile-sharing', (r) =>
+    r.fulfill({
+      json: { incoming: [], outgoing: [], pendingIncomingCount: 0 },
+    }),
+  );
+  await page.goto('/profile?tab=ai');
+  await page.getByRole('button', { name: 'New profile', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: 'New profile', exact: true });
+  await dialog
+    .getByLabel('Profile name', { exact: true })
+    .fill('Synthetic embeddings');
+  const provider = dialog.getByRole('button', { name: /^Provider:/ });
+  await choose(dialog, provider, 'Anthropic');
+  const type = dialog.getByRole('button', { name: /^Profile type:/ });
+  await choose(dialog, type, 'Embedding');
+  await expect(provider).toHaveAccessibleName('Provider: OpenAI');
+  await provider.click();
+  await expect(dialog.getByRole('menuitemradio')).toHaveCount(2);
+  await expect(
+    dialog.getByRole('menuitemradio', {
+      name: 'OpenAI-compatible',
+      exact: true,
+    }),
+  ).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(
+    dialog.getByRole('button', { name: /^Connection:/ }),
+  ).toHaveAccessibleName(/Global proxy/i);
+  const model = dialog.getByLabel('Model', { exact: true });
+  const catalog = dialog.getByRole('button', { name: /^Model list/ });
+  const next = dialog.getByRole('button', { name: 'Continue', exact: true });
+  await expect(model).toHaveCount(0);
+  await expect(catalog).toHaveCount(0);
+  await expect(next).toBeDisabled();
+  await dialog.getByLabel('API key', { exact: true }).fill(syntheticKey);
+  await next.click();
+  await expect(type).toBeDisabled();
+  await expect(model).toBeFocused();
+  const save = dialog.getByRole('button', { name: 'Save', exact: true });
+  await expect(save).toBeDisabled();
+  await openChoice(catalog);
+  await expect(dialog.getByRole('menuitemradio')).toHaveCount(1);
+  await dialog
+    .getByRole('menuitemradio', { name: /Synthetic embedding model/ })
+    .click();
+  await expect(model).toHaveValue('synthetic-embed-v1');
+  await save.click();
+  await expect(dialog).toHaveCount(0);
+  await expect(profileRow(page, 'Synthetic embeddings')).toContainText(
+    'Embedding',
+  );
+  expect(fixture.profileWrites).toHaveLength(2);
+  const [create, update] = fixture.profileWrites;
+  expect(create).toMatchObject({
+    method: 'POST',
+    body: {
+      type: 'embedding',
+      route: { provider: 'openai' },
+      transportMode: 'global_proxy',
+      apiKey: { operation: 'replace' },
+    },
+  });
+  expect(create.body.route).not.toHaveProperty('model');
+  expect(fixture.matchesKey(create, syntheticKey)).toBe(true);
+  expect(fixture.catalogReads).toEqual([
+    { id: createdProfileId, expectedRevision: '1' },
+  ]);
+  expect(update).toMatchObject({
+    method: 'PUT',
+    id: createdProfileId,
+    body: {
+      expectedRevision: '1',
+      apiKey: { operation: 'keep' },
+      route: { model: 'synthetic-embed-v1' },
+    },
+  });
 });

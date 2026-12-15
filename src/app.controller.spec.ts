@@ -18,12 +18,14 @@ describe('SPA board metadata API', () => {
     });
     expect(projected.displayTimeZone).toBe('Europe/Berlin');
     expect(projected.serverTime).toEqual(expect.any(Number));
+    expect(projected.aiAnalyticsAvailable).toBe(false);
     expect(projected.providers).toEqual({
       google: false,
       github: false,
       ldap: false,
     });
     expect(Object.keys(projected).sort()).toEqual([
+      'aiAnalyticsAvailable',
       'basePath',
       'displayTimeZone',
       'features',

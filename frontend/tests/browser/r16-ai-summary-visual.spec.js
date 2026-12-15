@@ -99,7 +99,7 @@ for (const width of [1440, 390, 320])
             });
           await expect(confirm).toBeEnabled();
           const back = page.locator('.ai-consent-dialog').getByRole('button', {
-            name: language === 'ru' ? 'Назад' : 'Back',
+            name: language === 'ru' ? 'Отмена' : 'Cancel',
             exact: true,
           });
           await expect(back).toHaveCSS('white-space', 'nowrap');

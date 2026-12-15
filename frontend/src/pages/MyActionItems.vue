@@ -1,5 +1,5 @@
 <script setup>
-import { sourceItem, sourceRead } from '../lib/board-privacy';
+import { personalSourceItem, sourceRead } from '../lib/board-privacy';
 import {
   boardGeneration,
   capturedLifecycle,
@@ -28,83 +28,122 @@ import {
   isUuid,
   formatActionDate,
   actionItemOverdue,
-  actionItemMatchesFilter,
   actionItemRowProjection,
 } from '../lib/action-items';
 import { t, locale } from '../lib/i18n';
 import { onCalendarChange } from '../lib/display-time';
 import Icon from '../components/Icon.vue';
+import Pagination from '../components/Pagination.vue';
+import DashboardBack from '../components/DashboardBack.vue';
+import Dropdown from '../components/Dropdown.vue';
 import ActionItemDetails from '../components/ActionItemDetails.vue';
-import ChoiceDropdown from '../components/ChoiceDropdown.vue';
+import ActionItemStatus from '../components/ActionItemStatus.vue';
+import BoardActionItemsDialog from '../components/BoardActionItemsDialog.vue';
+import FilterCards from '../components/SeriesAnalyticsFilters.vue';
+import FilteredEmptyState from '../components/FilteredEmptyState.vue';
+import SourceCards from '../components/SeriesAnalyticsCards.vue';
+const m = (key) => t('app.actionItems.' + key);
 const route = useRoute(),
   router = useRouter(),
   actor = captureSession();
-const emptySection = () => ({
-  items: [],
-  pagination: { total: 0, page: 1, pages: 1 },
-});
-const sections = ref({ overdue: emptySection(), tasks: emptySection() }),
-  activeTotal = ref(null),
-  items = computed(() => [
-    ...sections.value.overdue.items,
-    ...sections.value.tasks.items,
-  ]),
+const items = ref([]),
+  pagination = ref({ page: 1, pages: 1, total: 0 }),
+  counts = ref(null),
   loading = ref(true),
   loaded = ref(false),
   failed = ref(false),
   stale = ref(false),
-  overduePage = ref(1),
-  tasksPage = ref(1);
-const filter = ref('unfinished'),
-  sort = ref('retro_date'),
-  today = ref(''),
-  displayedOverdue = ref(''),
-  displayedTasks = ref('');
-const overdueKey = computed(() => String(overduePage.value)),
-  tasksKey = computed(() => `${filter.value}:${sort.value}:${tasksPage.value}`),
-  queryKey = computed(() => `${overdueKey.value}:${tasksKey.value}`);
-const filters = computed(() =>
-  ['unfinished', 'all', 'open', 'in_progress', 'done', 'cancelled'].map(
-    (value) => ({
-      value,
-      label: ['unfinished', 'all'].includes(value)
-        ? t(`app.actionItems.personalFilter.${value}`)
-        : t(`app.actionItems.status.${value}`),
-    }),
-  ),
+  page = ref(1),
+  filter = ref('all'),
+  today = ref('');
+const activeTotal = computed(() =>
+  counts.value ? counts.value.open + counts.value.in_progress : null,
 );
-const sorts = computed(() =>
-  ['retro_date', 'deadline'].map((value) => ({
-    value,
-    label: t(`app.actionItems.personalSort.${value}`),
+const waitingForItems = computed(
+  () =>
+    loading.value &&
+    counts.value === null &&
+    !items.value.length &&
+    !selected.value &&
+    !unavailable.value,
+);
+const filteredEmpty = computed(
+  () =>
+    loaded.value &&
+    !loading.value &&
+    !stale.value &&
+    !items.value.length &&
+    (filter.value !== 'all' ||
+      (counts.value?.all === 0 && !selected.value && !unavailable.value)),
+);
+const queryKey = computed(() => [filter.value, page.value].join(':'));
+const filters = computed(() =>
+  [
+    ['all', 'checklist'],
+    ['open', 'cards'],
+    ['in_progress', 'play'],
+    ['done', 'check'],
+    ['overdue', 'warning'],
+    ['cancelled', 'circle-minus'],
+  ].map(([key, icon]) => ({
+    key,
+    text: m('dashboardFilter.' + key),
+    icon,
+    count: stale.value ? null : counts.value?.[key],
   })),
 );
 const isOverdue = (item) => actionItemOverdue(item, today.value);
 const matchesTasks = (item, day = today.value) =>
   filter.value === 'all' ||
-  (filter.value === 'unfinished'
-    ? actionItemMatchesFilter(item, 'unfinished', day)
+  (filter.value === 'overdue'
+    ? actionItemOverdue(item, day)
     : item.status === filter.value);
-const visibleSections = computed(() => [
-  ...(sections.value.overdue.pagination.total > 0
-    ? [{ key: 'overdue', ...sections.value.overdue }]
-    : []),
-  { key: 'tasks', ...sections.value.tasks },
-]);
-const sectionCurrent = (key) =>
-  key === 'overdue'
-    ? displayedOverdue.value === overdueKey.value
-    : displayedTasks.value === tasksKey.value;
+const media = window.matchMedia('(max-width: 760px)');
+const narrow = ref(media.matches),
+  mobileDetail = ref(false),
+  returnedRow = ref(null),
+  dashboard = ref(null),
+  frame = ref(null),
+  heading = ref(null),
+  filterCards = ref(null),
+  detailPane = ref(null);
+const frameHeight = ref(null);
+const submitting = computed(() => saving.value || deleting.value);
+const writeLocked = computed(
+  () =>
+    submitting.value ||
+    !!pendingStatus.value ||
+    deleteUnknown.value ||
+    !!taskToEdit.value,
+);
+const sourceCards = computed(() => {
+  const item = detail.value;
+  if (typeof item?.sourceCard?.text !== 'string') return [];
+  return [
+    {
+      cardId: item.sourceCard.id,
+      text: item.sourceCard.text,
+      columnName: item.sourceCard.columnName,
+      columnColor: item.sourceCard.columnColor,
+      meetingName: item.board?.name,
+      meetingDate: item.board?.createdAt,
+    },
+  ];
+});
 const projectedRow = (item) => actionItemRowProjection(item, detail.value);
 const selected = ref(null),
   detail = ref(null),
+  taskToEdit = ref(null),
   detailLoading = ref(false),
+  detailFailed = ref(false),
   unavailable = ref(false),
-  animateDetails = ref(false),
   saving = ref(false),
   pendingStatus = ref(null),
   statusUnknown = ref(false),
   statusExpired = ref(false);
+const previousDetail = computed(() =>
+  Boolean(detail.value && detail.value.id !== selected.value),
+);
 let disposed = false,
   sequence = 0,
   detailSequence = 0,
@@ -153,8 +192,9 @@ const deletion = createActionItemDeletion({
     if (!current() || epoch !== accessEpoch) throw cancelledRequest();
     taskLifecycle(result.actionItem);
     if (result.today) today.value = result.today;
-    if (selected.value === id) detail.value = sourceItem(result.actionItem);
-    return sourceItem(result.actionItem);
+    const item = personalSourceItem(result.actionItem);
+    if (selected.value === id) detail.value = item;
+    return item;
   },
   forget: forgetItem,
   onReadError: (error, id) => {
@@ -172,14 +212,44 @@ const deleting = deletion.busy,
   deleteUnknown = deletion.unknown,
   deleteExpired = deletion.expired;
 async function removeItem(item) {
-  if (saving.value || pendingStatus.value || deleting.value) return;
+  if (
+    writeLocked.value ||
+    stale.value ||
+    loading.value ||
+    detailLoading.value ||
+    previousDetail.value ||
+    !item?.capabilities?.canDelete
+  )
+    return;
   await deletion.remove(item);
-  if (current()) await load();
+  await refreshAfterDelete();
+}
+function editTask(item) {
+  if (
+    !item?.capabilities?.canEditMetadata ||
+    writeLocked.value ||
+    previousDetail.value
+  )
+    return;
+  taskToEdit.value = { id: item.id, boardId: item.boardId };
+}
+function editorAccessDenied() {
+  const task = taskToEdit.value;
+  taskToEdit.value = null;
+  if (task) forgetItem(task.id);
+  load();
 }
 async function retryDelete() {
   if (saving.value) return;
   await deletion.retry();
-  if (current()) await load();
+  await refreshAfterDelete();
+}
+async function refreshAfterDelete() {
+  if (!current()) return;
+  await load();
+  await nextTick();
+  if (!items.value.length && document.activeElement === document.body)
+    focusRow();
 }
 function forgetItem(id) {
   deletion.noticeDeleted(id);
@@ -188,36 +258,24 @@ function forgetItem(id) {
   detailSequence++;
   loading.value = false;
   detailLoading.value = false;
-  animateDetails.value = false;
-  redactLeavingDetails(id);
   stale.value = true;
-  for (const section of Object.values(sections.value))
-    section.items = section.items.filter((item) => item.id !== id);
+  items.value = items.value.filter((item) => item.id !== id);
   if (detail.value?.id === id) detail.value = null;
-  if (selected.value === id) {
-    selected.value = null;
-    const query = { ...route.query };
-    delete query.item;
-    router.replace({ query });
-    nextTick(() => {
-      if (document.activeElement === document.body)
-        document
-          .querySelector(
-            '.personal-action-item-list .action-item-row, .my-action-items-page .page-heading button',
-          )
-          ?.focus({ preventScroll: true });
-    });
-  }
+  if (selected.value !== id) return;
+  setSelection(null);
+  mobileDetail.value = false;
+  clearAddress();
+  nextTick(() => focusRow());
 }
-const people = computed(() =>
-  items.value.map((item) => item.assignee).filter(Boolean),
-);
+
 function clear() {
-  sections.value = { overdue: emptySection(), tasks: emptySection() };
-  activeTotal.value = null;
-  ++selectionIntent;
-  afterDetailsLeave();
+  items.value = [];
+  counts.value = null;
+  returnedRow.value = null;
+  mobileDetail.value = false;
   detail.value = null;
+  detailFailed.value = false;
+  taskToEdit.value = null;
   selected.value = null;
   pendingStatus.value = null;
   statusUnknown.value = false;
@@ -248,9 +306,9 @@ async function readDetail() {
     epoch = accessEpoch,
     query = queryKey.value;
   detailLoading.value = true;
+  detailFailed.value = false;
   unavailable.value = false;
   if (detail.value) {
-    animateDetails.value = false;
     detail.value = { ...detail.value, capabilities: null };
   }
   try {
@@ -264,16 +322,16 @@ async function readDetail() {
     ) {
       taskLifecycle(result.actionItem);
       const day = result.today || today.value;
-      if (
-        !actionItemOverdue(result.actionItem, day) &&
-        !matchesTasks(result.actionItem, day)
-      ) {
-        const nextQuery = { ...route.query };
-        delete nextQuery.item;
-        await router.replace({ query: nextQuery });
+      if (!matchesTasks(result.actionItem, day)) {
+        items.value = items.value.filter((item) => item.id !== id);
+        setSelection(null);
+        mobileDetail.value = false;
+        await clearAddress();
+        if (!narrow.value && items.value.length) chooseDefault();
+        nextTick(() => focusRow());
         return;
       }
-      detail.value = sourceItem(result.actionItem);
+      detail.value = personalSourceItem(result.actionItem);
       if (result.today) today.value = result.today;
     }
   } catch (error) {
@@ -289,13 +347,13 @@ async function readDetail() {
       // A read authorized before this denial must never restore any old rows.
       // A new post-denial read captures the new epoch and may show regranted access.
       accessEpoch++;
-      animateDetails.value = false;
       detail.value = null;
       unavailable.value = true;
-      redactLeavingDetails(id);
       stale.value = true;
-      for (const section of Object.values(sections.value))
-        section.items = section.items.filter((item) => item.id !== id);
+      items.value = items.value.filter((item) => item.id !== id);
+    } else if (detail.value?.id !== id) {
+      detail.value = null;
+      detailFailed.value = true;
     } else {
       stale.value = true;
       report(error);
@@ -304,15 +362,20 @@ async function readDetail() {
     if (request === detailSequence) detailLoading.value = false;
   }
 }
-function readActiveTotal(result) {
-  const valid = (count) => Number.isSafeInteger(count) && count >= 0;
-  if (valid(result.activeTotal)) return result.activeTotal;
-  if (filter.value !== 'unfinished') return null;
-  const overdue = result.sections.overdue.pagination.total,
-    tasks = result.sections.tasks.pagination.total;
-  return valid(overdue) && valid(tasks) && valid(overdue + tasks)
-    ? overdue + tasks
-    : null;
+function setSelection(id, keepPrevious = false) {
+  if (selected.value === id) return;
+  detailSequence++;
+  detailLoading.value = false;
+  if (!keepPrevious) detail.value = null;
+  detailFailed.value = false;
+  unavailable.value = false;
+  selected.value = id;
+}
+function chooseDefault() {
+  const id = items.value[0]?.id;
+  if (!id || narrow.value || selected.value) return;
+  setSelection(id);
+  readDetail();
 }
 async function load() {
   if (!current()) return;
@@ -321,14 +384,15 @@ async function load() {
     query = queryKey.value;
   loading.value = true;
   failed.value = false;
-  if (detail.value) {
-    animateDetails.value = false;
-    detail.value = { ...detail.value, capabilities: null };
-  }
+  if (detail.value) detail.value = { ...detail.value, capabilities: null };
   try {
-    const result = await api(
-      `/api/action-items/my?view=sections&tasksFilter=${filter.value}&sort=${sort.value}&overduePage=${overduePage.value}&tasksPage=${tasksPage.value}`,
-    );
+    const params = new URLSearchParams({
+      view: 'dashboard',
+      filter: filter.value,
+      sort: 'deadline',
+      page: String(page.value),
+    });
+    const result = await api('/api/action-items/my?' + params);
     if (
       !current() ||
       request !== sequence ||
@@ -336,46 +400,32 @@ async function load() {
       query !== queryKey.value
     )
       return;
-    const placement = (value, id) =>
-      ['overdue', 'tasks'].find((key) =>
-        value[key].items.some((item) => item.id === id),
-      ) || 'fallback';
-    const id = selected.value,
-      intent = selectionIntent;
-    const moved =
-      id &&
-      detail.value &&
-      placement(sections.value, id) !== placement(result.sections, id);
-    if (moved) await collapseDetails();
+    for (const item of result.items) taskLifecycle(item, true);
+    items.value = sourceRead(result).items;
     if (
-      !current() ||
-      request !== sequence ||
-      epoch !== accessEpoch ||
-      query !== queryKey.value
+      previousDetail.value &&
+      !items.value.some((item) => item.id === detail.value.id)
     )
-      return;
-    for (const section of Object.values(result.sections))
-      for (const item of section.items) taskLifecycle(item, true);
-    sections.value = sourceRead(result).sections;
-    activeTotal.value = readActiveTotal(result);
-    overduePage.value = result.sections.overdue.pagination.page;
-    tasksPage.value = result.sections.tasks.pagination.page;
+      detail.value = null;
+    counts.value = result.counts;
+    pagination.value = result.pagination;
+    page.value = result.pagination.page;
     today.value = result.today || '';
-    displayedOverdue.value = overdueKey.value;
-    displayedTasks.value = tasksKey.value;
-    if (moved && intent === selectionIntent) {
-      selected.value = id;
-      animateDetails.value = true;
-    }
     stale.value = false;
-    // An absent row can have moved to another page. Only strict personal detail
-    // determines whether an open assignment is still available.
+    // A strict detail read also covers a deep link to a different list page.
     if (selected.value) await readDetail();
+    else chooseDefault();
   } catch (error) {
-    if (!current() || request !== sequence) return;
+    if (!current() || request !== sequence || epoch !== accessEpoch) return;
+    if ([401, 403].includes(error.status)) {
+      ++accessEpoch;
+      items.value = [];
+      counts.value = null;
+      setSelection(null);
+      mobileDetail.value = false;
+    }
     failed.value = !items.value.length;
     stale.value = true;
-    report(error);
   } finally {
     if (request === sequence) {
       loading.value = false;
@@ -383,104 +433,109 @@ async function load() {
     }
   }
 }
-function select(id) {
-  if (saving.value || deleting.value) return;
+function clearAddress() {
+  if (!route.query.item) return;
   const query = { ...route.query };
-  if (selected.value === id) delete query.item;
-  else query.item = id;
-  router.push({ query });
+  delete query.item;
+  return router.replace({ query });
 }
-watch([filter, sort], async () => {
-  tasksPage.value = 1;
-  const query = queryKey.value;
-  ++sequence;
-  const active =
-    detail.value || items.value.find((item) => item.id === selected.value);
-  // The lower section's criteria do not collapse an overdue assignment.
-  if (selected.value && (!active || !isOverdue(active))) {
-    const nextQuery = { ...route.query };
-    delete nextQuery.item;
-    if (route.query.item) await router.replace({ query: nextQuery });
-    await collapseDetails();
-  }
-  if (current() && query === queryKey.value) load();
+function focusRow(id = selected.value) {
+  if (!current()) return;
+  const list = dashboard.value?.querySelector('.task-list');
+  const target =
+    list?.querySelector('[data-row-id="' + id + '"]') ||
+    list?.querySelector('[data-row-id]');
+  if (target) target.focus({ preventScroll: !narrow.value });
+  else filterCards.value?.focusSelected();
+}
+function select(id) {
+  if (submitting.value) return;
+  if (route.query.item === id && !narrow.value && !detailFailed.value) return;
+  mobileDetail.value = narrow.value;
+  if (route.query.item !== id)
+    router.push({ query: { ...route.query, item: id } });
+  else activateAddress(id);
+}
+function activateAddress(id) {
+  const previous = selected.value;
+  const focusInDetails = detailPane.value?.contains(document.activeElement);
+  const target = isUuid(id) ? id.toLowerCase() : null;
+  setSelection(target, Boolean(target && !narrow.value));
+  mobileDetail.value = narrow.value && !!target;
+  if (target) {
+    readDetail();
+    if (narrow.value)
+      nextTick(() => detailPane.value?.focus({ preventScroll: false }));
+  } else if (narrow.value && focusInDetails) {
+    returnedRow.value = previous;
+    nextTick(() => focusRow(previous));
+  } else chooseDefault();
+}
+watch(() => route.query.item, activateAddress);
+watch(queryKey, () => {
+  returnedRow.value = null;
 });
-let selectionIntent = 0,
-  collapsePromise = null,
-  finishCollapse = null;
-const leavingDetails = new Map();
-function afterDetailsLeave(element) {
-  if (!element) {
-    finishCollapse?.();
-    leavingDetails.clear();
-    return;
-  }
-  const leaving = leavingDetails.get(element);
-  leavingDetails.delete(element);
-  leaving?.finish?.();
+async function back() {
+  const old = selected.value;
+  returnedRow.value = old;
+  mobileDetail.value = false;
+  setSelection(null);
+  await clearAddress();
+  await nextTick();
+  focusRow(old);
 }
-function redactLeavingDetails(id) {
-  for (const [element, entry] of leavingDetails) {
-    if (entry.id !== id) continue;
-    leavingDetails.delete(element);
-    element.remove();
-    entry.finish?.();
-  }
-}
-async function collapseDetails() {
-  if (collapsePromise) return collapsePromise;
-  const visible = Boolean(selected.value && detail.value);
-  if (visible)
-    collapsePromise = new Promise((resolve) => {
-      finishCollapse = resolve;
-    });
-  animateDetails.value = true;
-  selected.value = null;
-  detail.value = null;
+async function changeFilter(nextFilter) {
+  if (submitting.value || filter.value === nextFilter) return;
+  ++sequence;
   ++detailSequence;
-  detailLoading.value = false;
-  if (!visible) return;
-  await collapsePromise;
-  collapsePromise = null;
-  finishCollapse = null;
-}
-function enterDetails(element) {
-  element.inert = false;
-}
-function leaveDetails(element) {
-  if (element.contains(document.activeElement)) {
-    const row = element.previousElementSibling;
-    const target = row?.matches('.action-item-row')
-      ? row
-      : document.querySelector('.my-action-items-page .page-heading button');
-    target?.focus({ preventScroll: true });
+  loading.value = true;
+  filter.value = nextFilter;
+  page.value = 1;
+  items.value = [];
+  pagination.value = { page: 1, pages: 1, total: 0 };
+  const keep =
+    !narrow.value &&
+    detail.value &&
+    !previousDetail.value &&
+    matchesTasks(detail.value);
+  if (!keep) {
+    setSelection(null);
+    mobileDetail.value = false;
+    await clearAddress();
   }
-  leavingDetails.set(element, {
-    id: element.dataset.leavingItemId,
-    finish: finishCollapse,
-  });
-  element.inert = true;
+  load();
 }
-watch(
-  () => route.query.item,
-  async (id) => {
-    const intent = ++selectionIntent;
-    const target = isUuid(id) ? id.toLowerCase() : null;
-    await collapseDetails();
-    if (!current() || intent !== selectionIntent) return;
-    unavailable.value = false;
-    selected.value = target;
-    if (selected.value) readDetail();
-  },
-  { immediate: true },
-);
+function changePage(value) {
+  if (submitting.value || loading.value) return;
+  page.value = value;
+  load();
+}
+let observer;
+function measureFrame() {
+  if (!frame.value || narrow.value) return;
+  const top = frame.value.getBoundingClientRect().top + window.scrollY;
+  const padding = parseFloat(getComputedStyle(dashboard.value).paddingBottom);
+  frameHeight.value = Math.max(
+    256,
+    Math.floor(window.innerHeight - top - padding),
+  );
+}
+function resize() {
+  if (media.matches !== narrow.value) {
+    const focused = detailPane.value?.contains(document.activeElement);
+    narrow.value = media.matches;
+    mobileDetail.value = narrow.value && (focused || !!route.query.item);
+    if (!narrow.value) chooseDefault();
+  }
+  measureFrame();
+}
 async function status(value) {
   if (
-    saving.value ||
-    deleting.value ||
-    deleteUnknown.value ||
+    writeLocked.value ||
     stale.value ||
     detailLoading.value ||
+    previousDetail.value ||
+    value === detail.value?.status ||
     !detail.value?.capabilities?.allowedStatuses.includes(value)
   )
     return;
@@ -524,13 +579,10 @@ async function submitStatus() {
     )
       forgetItem(intent.actionItemId);
     await load();
-    await nextTick();
-    if (document.activeElement === document.body)
-      document
-        .querySelector('.personal-action-item-tools .choice-trigger')
-        ?.focus({ preventScroll: true });
   } finally {
     saving.value = false;
+    await nextTick();
+    if (document.activeElement === document.body) focusRow();
   }
 }
 function foreground() {
@@ -540,12 +592,6 @@ onCalendarChange(() => {
   stale.value = true;
   foreground();
 });
-function changePage(section, value) {
-  if (saving.value || deleting.value) return;
-  if (section === 'overdue') overduePage.value = value;
-  else tasksPage.value = value;
-  load();
-}
 onBeforeRouteLeave(
   () =>
     !current() ||
@@ -557,13 +603,20 @@ onBeforeRouteLeave(
 );
 onMounted(() => {
   document.title = `${t('app.actionItems.myTitle')} · OhMyRetro`;
+  if (route.query.item) activateAddress(route.query.item);
   load();
+  observer = new ResizeObserver(measureFrame);
+  observer.observe(dashboard.value);
+  observer.observe(heading.value);
+  window.addEventListener('resize', resize);
   window.addEventListener('focus', foreground);
   window.addEventListener('online', foreground);
   document.addEventListener('visibilitychange', foreground);
 });
 onBeforeUnmount(() => {
   disposed = true;
+  observer?.disconnect();
+  window.removeEventListener('resize', resize);
   clear();
   mutate.dispose();
   window.removeEventListener('focus', foreground);
@@ -573,10 +626,11 @@ onBeforeUnmount(() => {
 </script>
 <template>
   <div
-    class="workspace-page my-action-items-page"
+    ref="dashboard"
+    class="workspace-page workspace-dashboard my-action-items-page"
     :aria-busy="loading || detailLoading || saving"
   >
-    <div class="page-heading workspace-collection-heading">
+    <div ref="heading" class="page-heading workspace-collection-heading">
       <div>
         <span class="eyebrow">{{
           t('app.identity.conversationToAction')
@@ -607,255 +661,200 @@ onBeforeUnmount(() => {
         }}</span>
       </button>
     </div>
-    <p v-if="stale" role="status" class="connection-banner">
-      {{ t('app.actionItems.stale') }}
+    <p v-if="failed" role="alert" class="empty-state">
+      {{ t('app.unavailable') }}
     </p>
-    <p v-if="loading && !loaded" role="status">{{ t('app.loading') }}</p>
-    <div v-if="failed && !items.length" class="empty-state">
-      <h2>{{ t('app.unavailable') }}</h2>
-      <button class="button secondary" @click="load">
-        {{ t('app.retry') }}
-      </button>
-    </div>
     <template v-else>
-      <section
-        v-for="section in visibleSections"
-        :key="section.key"
-        class="personal-action-item-section"
-        :class="`personal-section-${section.key}`"
-        :aria-labelledby="`personal-${section.key}-heading`"
-        :aria-busy="loading && !sectionCurrent(section.key)"
+      <p v-if="waitingForItems" role="status">{{ t('app.loading') }}</p>
+      <p v-else-if="stale" role="status" class="connection-banner">
+        {{ t('app.actionItems.stale') }}
+      </p>
+      <FilterCards
+        ref="filterCards"
+        :label="m('personalFilterLabel')"
+        :selected="filter"
+        :options="filters"
+        :disabled="submitting"
+        @select="changeFilter"
+      />
+      <div
+        v-if="!waitingForItems"
+        ref="frame"
+        class="task-frame dashboard-frame"
+        :class="{
+          'task-split dashboard-split dashboard-panels': !filteredEmpty,
+        }"
+        :style="frameHeight && { '--task-frame-height': frameHeight + 'px' }"
       >
-        <div class="personal-section-heading">
-          <h2 :id="`personal-${section.key}-heading`">
-            {{
-              t(
-                section.key === 'overdue'
-                  ? 'app.actionItems.overdueSection'
-                  : 'app.actionItems.otherSection',
-              )
-            }}
-          </h2>
-          <div
-            v-if="section.key === 'tasks'"
-            class="personal-action-item-tools"
-          >
-            <ChoiceDropdown
-              v-model="filter"
-              :label="t('app.actionItems.statusLabel')"
-              :options="filters"
-              :disabled="saving || deleting"
-              show-label
-              icon="checklist"
-            />
-            <ChoiceDropdown
-              v-model="sort"
-              class="personal-sort"
-              :label="t('app.sorting')"
-              :options="sorts"
-              :disabled="saving || deleting"
-              show-label
-              icon="sort"
-            />
-          </div>
-        </div>
-        <p
-          v-if="loading && loaded && !sectionCurrent(section.key)"
-          role="status"
-        >
-          {{ t('app.loading') }}
-        </p>
-        <template v-if="section.items.length">
-          <div
-            class="action-items-columns personal-action-items-columns"
-            aria-hidden="true"
-          >
-            <span>{{ t('app.actionItems.taskColumn') }}</span
-            ><span>{{ t('app.actionItems.statusLabel') }}</span
-            ><span>{{ t('app.actionItems.retroColumn') }}</span
-            ><span>{{ t('app.actionItems.dueDate') }}</span>
-          </div>
-          <ul class="action-item-list personal-action-item-list">
-            <li
-              v-for="item in section.items.map(projectedRow)"
-              :key="item.id"
-              :class="{
-                'is-overdue': section.key === 'overdue' && isOverdue(item),
-              }"
-            >
-              <button
-                type="button"
-                class="action-item-row"
-                :aria-expanded="selected === item.id"
-                @click="select(item.id)"
-              >
-                <Icon
-                  :name="selected === item.id ? 'down' : 'right'"
-                  :size="16"
-                /><strong>{{ item.title }}</strong
-                ><span class="action-item-status" :data-status="item.status">{{
-                  t(`app.actionItems.status.${item.status}`)
-                }}</span
-                ><span class="action-item-retro" :title="item.board.name"
-                  ><span class="personal-mobile-label"
-                    >{{ t('app.actionItems.retroColumn') }}: </span
-                  >{{ item.board.name }}</span
-                ><time
-                  v-if="item.dueDate"
-                  :datetime="item.dueDate"
-                  :class="{ 'action-item-due-overdue': isOverdue(item) }"
-                  ><span class="personal-mobile-label"
-                    >{{ t('app.actionItems.dueDate') }}: </span
-                  ><span class="action-item-calendar-date">{{
-                    formatActionDate(item.dueDate, locale)
-                  }}</span></time
-                ><span v-else>{{ t('app.actionItems.noDue') }}</span>
-              </button>
-              <Transition
-                name="action-item-expansion"
-                :css="animateDetails"
-                @before-enter="enterDetails"
-                @before-leave="leaveDetails"
-                @after-leave="afterDetailsLeave"
-              >
-                <div
-                  v-if="selected === item.id && detail"
-                  class="action-item-expansion"
-                  :data-leaving-item-id="item.id"
-                >
-                  <div class="action-item-expansion-content">
-                    <ActionItemDetails
-                      :item="detail"
-                      :hidden-metadata="['status', 'assignee', 'dueDate']"
-                      :people="people"
-                      :disabled="
-                        stale ||
-                        saving ||
-                        deleting ||
-                        deleteUnknown ||
-                        detailLoading ||
-                        Boolean(pendingStatus)
-                      "
-                      personal
-                      :source-interactive="false"
-                      :today="today"
-                      @status="status"
-                      @delete="removeItem"
-                    />
-                  </div>
-                </div>
-              </Transition>
-            </li>
-          </ul>
-        </template>
-        <div
-          v-else-if="
-            loaded && !loading && !stale && sectionCurrent(section.key)
-          "
-          class="empty-state compact"
-        >
-          <h3>
-            {{
-              t(
-                filter === 'all'
-                  ? 'app.actionItems.myEmpty'
-                  : 'app.actionItems.filteredItemsEmpty',
-              )
-            }}
-          </h3>
-          <p>{{ t('app.actionItems.myEmptyHint') }}</p>
-        </div>
-        <div
-          v-if="section.pagination.pages > 1"
-          class="pagination"
-          :aria-label="
-            t(
-              section.key === 'overdue'
-                ? 'app.actionItems.overdueSection'
-                : 'app.actionItems.otherSection',
-            )
-          "
+        <FilteredEmptyState
+          v-if="filteredEmpty"
+          :message="m(filter === 'all' ? 'myEmpty' : 'filteredItemsEmpty')"
+          :hint="filter === 'all' ? m('myEmptyHint') : undefined"
+        />
+        <nav
+          v-else-if="!narrow || !mobileDetail"
+          class="task-list dashboard-list panel"
+          :aria-label="m('allItems')"
         >
           <button
+            v-for="item in items.map(projectedRow)"
+            :key="item.id"
             type="button"
-            class="icon-button"
-            :aria-label="t('app.back')"
-            :disabled="
-              section.pagination.page <= 1 || loading || saving || deleting
-            "
-            @click="changePage(section.key, section.pagination.page - 1)"
+            class="action-item-row task-row dashboard-row"
+            :data-row-id="item.id"
+            :aria-pressed="(selected ?? (narrow && returnedRow)) === item.id"
+            :disabled="submitting"
+            @click="select(item.id)"
           >
-            <Icon name="back" /></button
-          ><span
-            >{{ section.pagination.page }} /
-            {{ section.pagination.pages }}</span
-          ><button
-            type="button"
-            class="icon-button"
-            :aria-label="t('app.continue')"
-            :disabled="
-              section.pagination.page >= section.pagination.pages ||
-              loading ||
-              saving ||
-              deleting
-            "
-            @click="changePage(section.key, section.pagination.page + 1)"
-          >
-            <Icon name="next" />
+            <span class="dashboard-row-body"
+              ><strong>{{ item.title }}</strong>
+              <span class="task-due">
+                {{ m('dueDate') }}:
+                <time v-if="item.dueDate" :datetime="item.dueDate">{{
+                  formatActionDate(item.dueDate, locale)
+                }}</time>
+                <template v-else>—</template>
+              </span>
+              <span class="task-badges dashboard-badges"
+                ><ActionItemStatus :status="item.status" />
+                <span
+                  v-if="isOverdue(item)"
+                  class="action-item-status status-badge task-overdue"
+                  data-tone="overdue"
+                  >{{ m('overdue') }}</span
+                ></span
+              > </span
+            ><Icon name="right" class="task-chevron" :size="16" />
           </button>
-        </div>
-      </section>
-    </template>
-    <p v-if="detailLoading && !detail" role="status" class="visually-hidden">
-      {{ t('app.actionItems.loadingDetails') }}
-    </p>
-    <p v-if="unavailable" class="action-item-notice" role="status">
-      {{ t('app.actionItems.unavailable') }}
-    </p>
-    <Transition
-      name="action-item-expansion"
-      :css="animateDetails"
-      @before-enter="enterDetails"
-      @before-leave="leaveDetails"
-      @after-leave="afterDetailsLeave"
-    >
-      <section
-        v-if="loaded && detail && !items.some((item) => item.id === selected)"
-        class="action-item-expansion personal-action-item-fallback"
-        :class="{ 'is-overdue': isOverdue(detail) }"
-        :data-leaving-item-id="detail.id"
-      >
-        <div class="action-item-expansion-content">
-          <p class="hint action-item-retro">{{ detail.board?.name }}</p>
-          <button
-            type="button"
-            class="action-item-row action-item-fallback-row"
-            aria-expanded="true"
-            @click="select(detail.id)"
-          >
-            <Icon name="down" :size="16" /><strong>{{ detail.title }}</strong>
-          </button>
-          <ActionItemDetails
-            :item="detail"
-            :hidden-metadata="['assignee']"
-            :people="people"
-            :disabled="
-              stale ||
-              saving ||
-              deleting ||
-              deleteUnknown ||
-              detailLoading ||
-              Boolean(pendingStatus)
-            "
-            personal
-            :source-interactive="false"
-            :today="today"
-            @status="status"
-            @delete="removeItem"
+          <Pagination
+            v-if="pagination.pages > 1"
+            :label="t('app.taskPages')"
+            :page="page"
+            :pages="pagination.pages"
+            :disabled="loading || submitting"
+            @change="changePage"
           />
-        </div>
-      </section>
-    </Transition>
+        </nav>
+        <section
+          v-if="
+            !filteredEmpty &&
+            (!narrow || mobileDetail) &&
+            (selected || unavailable)
+          "
+          ref="detailPane"
+          class="task-details panel"
+          tabindex="-1"
+          :aria-label="detail?.title || m('taskColumn')"
+        >
+          <header class="task-heading dashboard-heading">
+            <DashboardBack
+              v-if="narrow"
+              class="task-back"
+              :label="m('backToList')"
+              :disabled="submitting"
+              @click="back"
+            />
+            <p v-if="unavailable" class="action-item-notice" role="status">
+              {{ m('unavailable') }}
+            </p>
+            <p v-else-if="detailFailed" class="action-item-notice" role="alert">
+              {{ m('detailLoadFailed') }}
+            </p>
+            <p v-else-if="detailLoading && !detail" role="status">
+              {{ m('loadingDetails') }}
+            </p>
+            <div v-if="detail" class="task-title-line dashboard-title-line">
+              <h2>{{ detail.title }}</h2>
+              <ActionItemStatus :status="detail.status" />
+            </div>
+            <Dropdown
+              :key="detail.id"
+              v-if="detail?.boardId"
+              :label="m('taskActions')"
+              trigger-class="icon-button"
+              align="end"
+              action-menu
+              :disabled="previousDetail"
+              preserve-focus
+            >
+              <template #trigger><Icon name="more" :size="18" /></template>
+              <template #default="{ close }">
+                <button
+                  v-if="detail.capabilities?.canEditMetadata"
+                  type="button"
+                  role="menuitem"
+                  :disabled="writeLocked || stale || loading || detailLoading"
+                  @click="
+                    close(true);
+                    editTask(detail);
+                  "
+                >
+                  <Icon name="edit" :size="16" />{{ t('app.edit') }}
+                </button>
+                <RouterLink
+                  role="menuitem"
+                  :to="`/board/${detail.boardId}?item=${detail.id}`"
+                  @click="close(true)"
+                  @keydown.space.prevent="$event.currentTarget.click()"
+                  ><Icon name="boards" :size="16" />{{
+                    m('goToBoard')
+                  }}</RouterLink
+                >
+                <button
+                  type="button"
+                  role="menuitem"
+                  class="danger-text"
+                  v-if="detail.capabilities?.canDelete"
+                  :disabled="writeLocked || stale || loading || detailLoading"
+                  @click="
+                    close(true);
+                    removeItem(detail);
+                  "
+                >
+                  <Icon name="delete" :size="16" />{{ t('app.delete') }}
+                </button>
+              </template>
+            </Dropdown>
+          </header>
+          <template v-if="detail">
+            <h3 v-if="detail.board?.name" class="task-retro">
+              {{ detail.board.name }}
+            </h3>
+            <ActionItemDetails
+              :key="detail.id"
+              :item="detail"
+              :hidden-metadata="['status', 'assignee']"
+              :disabled="
+                stale ||
+                loading ||
+                writeLocked ||
+                detailLoading ||
+                previousDetail
+              "
+              dashboard
+              hide-source
+              :today="today"
+              @status="status"
+            >
+              <template #after-description>
+                <section v-if="sourceCards.length" class="task-source">
+                  <h3>{{ m('linkedCard') }}</h3>
+                  <SourceCards :rows="sourceCards" full-text />
+                </section>
+              </template>
+            </ActionItemDetails>
+          </template>
+        </section>
+      </div>
+    </template>
+    <BoardActionItemsDialog
+      v-if="taskToEdit"
+      :board-id="taskToEdit.boardId"
+      :edit-item-id="taskToEdit.id"
+      @close="taskToEdit = null"
+      @denied="editorAccessDenied"
+      @changed="load"
+    />
     <div v-if="statusUnknown" class="action-item-notice" role="status">
       <p>
         {{
@@ -898,34 +897,70 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
-.personal-action-item-section {
-  margin-block: var(--space-5);
+.task-frame {
+  margin-block-start: var(--space-5);
+  display: grid;
+  height: var(--task-frame-height, 55dvh);
 }
-.personal-action-item-section + .personal-action-item-section {
-  padding-top: var(--space-4);
+.task-due {
+  color: var(--muted);
+  font-size: var(--font-support-size);
+  line-height: 1.4;
 }
-.personal-section-heading {
-  gap: var(--space-2) var(--space-4);
-  margin-bottom: var(--space-2);
+.task-details :deep(.action-item-status-control) {
+  flex-direction: row;
+  flex-wrap: wrap;
+  width: 100%;
+  align-items: center;
+  gap: var(--space-2);
 }
-.personal-section-heading h2 {
-  font-size: 17px;
-  line-height: 24px;
+.task-details :deep(.action-item-controls:has(.action-item-status-control)) {
+  margin-block-start: var(--space-4);
+  padding-block-start: var(--space-3);
+  border-block-start: var(--border-width) solid var(--line);
 }
-.personal-action-item-list {
-  margin: var(--space-1) 0 0;
+.task-details :deep(.action-item-status-control .choice-dropdown) {
+  width: auto;
+  min-width: 7rem;
+  max-width: 100%;
+}
+
+.task-details {
+  min-width: 0;
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  padding: var(--space-4) var(--dashboard-panel-inset);
+  overflow-wrap: anywhere;
+}
+.task-retro,
+.task-source h3 {
+  margin: var(--space-2) 0;
+  font-size: 0.875rem;
+}
+.task-source {
+  margin-top: var(--space-3);
+  font-size: 1rem;
+}
+
+.task-details :deep(.action-item-detail) {
+  padding: 0;
+}
+.task-details :deep(.action-item-meta) {
+  display: flex;
+  flex-wrap: wrap;
+}
+.task-details :deep(.action-item-description) {
+  font-size: 0.9375rem;
 }
 @media (max-width: 760px) {
-  .my-action-items-page > .page-heading {
-    margin-bottom: var(--space-6);
+  .task-frame {
+    height: auto;
+    grid-template-columns: minmax(0, 1fr);
   }
-  .personal-refresh {
-    justify-self: start;
-  }
-}
-@media (max-width: 375px) {
-  .personal-sort :deep(.choice-label) {
-    font-size: 0.8125rem;
+  .task-details {
+    overflow: visible;
+    padding-block: var(--space-3);
   }
 }
 </style>

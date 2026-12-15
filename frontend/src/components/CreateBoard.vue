@@ -7,7 +7,7 @@ import { useBoardFormError } from '../lib/board-form-error';
 import BoardCapacity from './BoardCapacity.vue';
 import { rememberCreatedBoard } from '../lib/board-creation';
 import { useModalDiscard } from '../lib/modal-discard';
-import SelectMenu from './SelectMenu.vue';
+import ChoiceDropdown from './ChoiceDropdown.vue';
 import VisibilityOptions from './VisibilityOptions.vue';
 import AnonymityOption from './AnonymityOption.vue';
 import HintTooltip from './HintTooltip.vue';
@@ -177,8 +177,8 @@ async function create() {
         :aria-label="t('app.template')"
         :aria-describedby="templateDescriptionId"
       >
-        <span>{{ t('app.template') }}</span>
-        <SelectMenu
+        <span class="form-field-label">{{ t('app.template') }}</span>
+        <ChoiceDropdown
           v-model="template"
           :label="t('app.template')"
           :options="

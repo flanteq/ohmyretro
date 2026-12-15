@@ -17,7 +17,10 @@ import { commandError, errorStatus } from '../boards/board-command.types';
 import { BoardsGateway } from '../boards/boards.gateway';
 import { object, uuid } from '../common/runtime-validation';
 import { ActionItemsService } from './service';
-import { personalActionItemSectionsQuery } from './validation';
+import {
+  personalActionItemDashboardQuery,
+  personalActionItemSectionsQuery,
+} from './validation';
 
 @Controller('api')
 export class ActionItemsController {
@@ -50,6 +53,11 @@ export class ActionItemsController {
     @Query() query?: Record<string, unknown>,
   ) {
     return this.run(req, async (user) => {
+      if (query?.view === 'dashboard')
+        return this.items.personalList(
+          user,
+          personalActionItemDashboardQuery(query),
+        );
       if (query?.view !== undefined)
         return this.items.personalSections(
           user,

@@ -42,6 +42,8 @@ async function fixture(
   await page.route('**/api/**', async (route) => {
     const request = route.request(),
       path = new URL(request.url()).pathname;
+    if (path === '/api/boards/series/mine' && request.method() === 'GET')
+      return route.fulfill({ json: { series: [] } });
     const device = request.headers()['x-client-time-zone'];
     const full = () => ({
       ...value,
@@ -201,6 +203,24 @@ test('visual style survives a preference conflict and remains active across page
   await expect(root).toHaveAttribute('data-theme', 'dark');
   await page.goto('/profile');
   await expect(palette).toBeDisabled();
+  await style.press('Enter');
+  await page.getByRole('menuitemradio', { name: 'Alloy' }).press('Enter');
+  await expect(style).toBeFocused();
+  await expect(style).toHaveAccessibleName('Visual style: Alloy');
+  await expect(palette).toBeDisabled();
+  await expect(palette).toHaveAccessibleName('Palette: Set by style');
+  await expect(root).toHaveAttribute('data-visual-style', 'folio');
+  await save.click();
+  await expect(root).toHaveAttribute('data-visual-style', 'alloy');
+  expect(mock.patches.at(-1)).toEqual({
+    expectedRevision: '2',
+    patch: { visualStyle: 'alloy' },
+  });
+  await page.reload();
+  await expect(style).toHaveAccessibleName('Visual style: Alloy');
+  await expect(root).toHaveAttribute('data-visual-style', 'alloy');
+  await expect(root).not.toHaveAttribute('data-palette', /./);
+  await expect(root).toHaveAttribute('data-theme', 'dark');
   await selectStyle('Classic');
   await expect(palette).toBeEnabled();
   await expect(palette).toHaveAccessibleName('Palette: Blue porcelain');
@@ -208,7 +228,7 @@ test('visual style survives a preference conflict and remains active across page
   await expect(root).toHaveAttribute('data-visual-style', 'classic');
   await expect(root).toHaveAttribute('data-palette', 'porcelain');
   expect(mock.patches.at(-1)).toEqual({
-    expectedRevision: '2',
+    expectedRevision: '3',
     patch: { visualStyle: 'classic' },
   });
   expect(mock.errors).toEqual([]);

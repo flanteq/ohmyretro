@@ -1,0 +1,229 @@
+/* Task badges in teleported dialogs share the dashboard's status palette. */
+.workspace-dashboard,
+.action-item-status {
+  --dashboard-blue: #285c84;
+  --dashboard-green: #396747;
+  --dashboard-amber: #765818;
+  --dashboard-red: #94434a;
+}
+[data-theme='dark'] :is(.workspace-dashboard, .action-item-status) {
+  --dashboard-blue: #acd4f2;
+  --dashboard-green: #b7d8b7;
+  --dashboard-amber: #dabd72;
+  --dashboard-red: #f0b2b5;
+}
+:is(.workspace-dashboard *, .action-item-status)[data-tone] {
+  --filter-ink: var(--muted);
+  --filter-bg: color-mix(in srgb, var(--surface-soft) 55%, var(--surface));
+}
+.workspace-dashboard [data-tone='active'],
+:is(.workspace-dashboard *, .action-item-status)[data-tone='open'] {
+  --filter-ink: var(--dashboard-blue);
+  --filter-bg: color-mix(in srgb, #57a3d8 15%, var(--surface));
+}
+.workspace-dashboard [data-tone='resolved'],
+:is(.workspace-dashboard *, .action-item-status)[data-tone='done'] {
+  --filter-ink: var(--dashboard-green);
+  --filter-bg: color-mix(in srgb, #5baa69 15%, var(--surface));
+}
+:is(.workspace-dashboard *, .action-item-status)[data-tone='in_progress'] {
+  --filter-ink: var(--dashboard-amber);
+  --filter-bg: color-mix(in srgb, #aa842d 16%, var(--surface));
+}
+:is(.workspace-dashboard *, .action-item-status)[data-tone='overdue'] {
+  --filter-ink: var(--danger);
+  --filter-bg: color-mix(in srgb, var(--danger) 11%, var(--surface));
+}
+.workspace-dashboard :is([data-tone='recurrences'], [data-tone='attention']) {
+  --filter-ink: var(--dashboard-red);
+  --filter-bg: color-mix(in srgb, #d86a73 15%, var(--surface));
+}
+:is(.workspace-dashboard .status-badge, .action-item-status)[data-tone] {
+  color: var(--filter-ink);
+  background-color: var(--filter-bg);
+}
+:root[data-visual-style='folio']
+  :is(.workspace-dashboard .status-badge, .action-item-status)[data-tone] {
+  color: var(--filter-ink);
+  border-color: color-mix(in srgb, var(--filter-ink) 35%, var(--line));
+  background-color: var(--filter-bg);
+}
+.dashboard-split {
+  display: grid;
+  grid-template-columns: minmax(0, 0.9fr) minmax(0, 2fr);
+  min-height: 0;
+}
+.dashboard-panels {
+  --dashboard-panel-inset: var(--space-4);
+  gap: var(--space-4);
+}
+.dashboard-list {
+  --dashboard-list-padding: var(--space-2);
+  min-height: 0;
+  min-width: 0;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  padding: var(--dashboard-list-padding);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+.dashboard-list:only-child {
+  grid-column: 1 / -1;
+}
+.dashboard-list .dashboard-row {
+  flex: none;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--space-2);
+  width: 100%;
+  padding-block: var(--space-3);
+  padding-inline-start: var(--space-3);
+  padding-inline-end: calc(
+    var(--dashboard-panel-inset) - var(--dashboard-list-padding) -
+      var(--border-width)
+  );
+  border: 1px solid transparent;
+  border-radius: var(--radius-control);
+  background: transparent;
+  font: inherit;
+  text-align: start;
+  color: var(--text);
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.dashboard-row-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-2);
+}
+.dashboard-row .dashboard-row-body :is(strong, h3) {
+  font-size: 0.875rem;
+  line-height: 1.4;
+  font-weight: 600;
+  white-space: pre-wrap;
+}
+.dashboard-badges {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1);
+}
+.dashboard-row > svg {
+  color: var(--muted);
+}
+.dashboard-row:is([aria-pressed='true'], [aria-current='true']) {
+  border-color: var(--line);
+  box-shadow: inset 3px 0 var(--primary);
+  background: var(--surface-soft);
+}
+.dashboard-row[aria-pressed='true'] > svg {
+  color: var(--primary);
+}
+.dashboard-row:where(button):hover {
+  background: var(--surface-soft);
+}
+.dashboard-row:is(
+    :where(button):hover,
+    [aria-pressed='true'],
+    [aria-current='true']
+  )
+  .status-badge-muted {
+  background-color: var(--surface);
+  border-color: var(--line);
+}
+.dashboard-row:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 1px;
+}
+.board-dialog-list {
+  --board-dialog-row-inset: var(--space-3);
+  margin-block: 0;
+  margin-inline: calc(-1 * (var(--board-dialog-row-inset) + var(--border-width)));
+  padding-inline: 0;
+  list-style: none;
+}
+.board-dialog-list .dashboard-row {
+  padding-inline: var(--board-dialog-row-inset);
+}
+.board-dialog-list .dashboard-row-body {
+  gap: var(--space-1);
+}
+@media (hover: hover) {
+  .board-dialog-list .dashboard-row:not([aria-current]):hover {
+    background: var(--surface-soft);
+  }
+  .board-dialog-list .dashboard-row:not([aria-current]):hover .status-badge-muted {
+    background-color: var(--surface);
+    border-color: var(--line);
+  }
+}
+.dashboard-heading {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+  gap: var(--space-2);
+}
+.dashboard-title-line {
+  min-width: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-2);
+}
+.dashboard-title-line :is(h2, h5) {
+  min-width: 0;
+  margin: 0;
+  font-size: var(--heading-section-size);
+  line-height: 1.3;
+  letter-spacing: normal;
+}
+:root[data-visual-style='folio']
+  .workspace-dashboard
+  :is(.dashboard-row strong, .dashboard-title-line h5) {
+  font-family: var(--folio-serif);
+}
+@media (min-width: 761px) {
+  .workspace-dashboard:has(.dashboard-frame) {
+    padding-block-end: var(--space-6);
+  }
+  .dashboard-title-line {
+    min-height: 34px;
+  }
+}
+@media (min-width: 761px) and (max-width: 880px) {
+  .workspace-page.workspace-dashboard {
+    padding-inline: var(--space-5);
+  }
+}
+@media (max-width: 760px) {
+  .workspace-dashboard > .page-heading {
+    margin-bottom: var(--space-5);
+  }
+  .workspace-dashboard .workspace-heading-button {
+    justify-self: start;
+  }
+  .dashboard-split {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .dashboard-list {
+    overflow: visible;
+  }
+  .dashboard-heading {
+    grid-template-columns: auto minmax(0, 1fr) auto;
+  }
+  .dashboard-heading > .dropdown {
+    margin-block-start: calc(-1 * var(--space-1));
+  }
+}
+@media (max-width: 600px) {
+  .board-dialog-list {
+    --board-dialog-row-inset: var(--space-2);
+  }
+}
+@media (forced-colors: active) {
+  .dashboard-row:is([aria-pressed='true'], [aria-current='true']) {
+    border: 2px solid Highlight;
+  }
+}

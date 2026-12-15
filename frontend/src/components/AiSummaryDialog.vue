@@ -23,7 +23,8 @@ import {
 } from '../lib/ai-profiles';
 import AiSummaryContent from './AiSummaryContent.vue';
 import Icon from './Icon.vue';
-import HintTooltip from './HintTooltip.vue';
+import AiDisabledRequest from './AiDisabledRequest.vue';
+import AiConsentActions from './AiConsentActions.vue';
 import { t, locale } from '../lib/i18n';
 import { aiErrorMessage } from '../lib/ai-summary-i18n';
 import { boardTime } from '../lib/board-command';
@@ -101,7 +102,6 @@ const viewerContent = ref(null),
   compactViewer = ref(false),
   readingRoom = ref(null);
 const scrollHintId = useId();
-const requestHintId = useId();
 const m = (key) => t(`app.aiSummary.${key}`);
 const editing = ref(false),
   codeMode = ref(false),
@@ -656,6 +656,47 @@ const nextAvailable = computed(() => {
     return '';
   }
 });
+const generateButton = ref(null);
+const blockedQuota = computed(
+  () =>
+    showQuotaLimit.value ||
+    state.preview?.quota?.available === false ||
+    ['AI_DAILY_QUOTA_EXCEEDED', 'AI_SHARING_LIMIT_EXCEEDED'].includes(
+      state.error,
+    ),
+);
+const actionable = computed(
+  () =>
+    props.role === 'owner' &&
+    state.fresh &&
+    canPrepare.value &&
+    !state.recovery &&
+    !blockedQuota.value &&
+    (!routing.value || !!selectedRoute.value),
+);
+const canRetryConsent = computed(
+  () =>
+    actionable.value && !state.previewBusy && (expired.value || !state.preview),
+);
+const consentNotice = computed(() => {
+  if (
+    state.error &&
+    !(showQuotaLimit.value && state.error === 'AI_DAILY_QUOTA_EXCEEDED')
+  ) {
+    if (!state.fresh) return m('failedRead');
+    if (!expired.value || state.error !== 'AI_CONFIRMATION_CHANGED')
+      return aiErrorMessage(state.error, t);
+  }
+  if (expired.value && actionable.value) return m('previewExpired');
+  if (
+    routing.value &&
+    !selectedRoute.value &&
+    !showQuotaLimit.value &&
+    hasAvailableRoute.value
+  )
+    return m('chooseProfile');
+  return '';
+});
 async function prepare(startNew = false) {
   if (!consenting.value) {
     selectionId.value =
@@ -670,6 +711,7 @@ async function prepare(startNew = false) {
   else if (!routing.value || selectedRoute.value)
     await props.resource.prepare(selectedRoute.value?.selection);
   if (viewerDisposed || own !== previewAttempt || !consenting.value) return;
+  now.value = boardTime();
   if (
     routing.value &&
     [
@@ -715,14 +757,41 @@ function selectRoute(id) {
   selectionId.value = id;
   prepare();
 }
-function back() {
+async function back() {
   ++previewAttempt;
   consenting.value = false;
   props.resource.clearPreview();
+  await nextTick();
+  if (!viewerDisposed)
+    (generateButton.value || viewerContent.value)?.focus({
+      preventScroll: true,
+    });
 }
 async function confirm() {
+  // Check again on activation, even between two ticks of the visible clock.
+  now.value = boardTime();
+  if (
+    !actionable.value ||
+    !state.preview ||
+    expired.value ||
+    state.busy ||
+    state.previewBusy
+  )
+    return;
+  const routeId = selectedRoute.value?.value;
   const grantId = state.preview?.selection?.grantId;
   await props.resource.confirm();
+  if (
+    state.error === 'AI_CONFIRMATION_CHANGED' &&
+    !viewerDisposed &&
+    consenting.value &&
+    props.resource.isCurrent() &&
+    actionable.value &&
+    !state.data?.activeJob &&
+    routeId === selectedRoute.value?.value
+  )
+    return;
+
   if (
     grantId &&
     state.error === 'AI_SHARING_LIMIT_EXCEEDED' &&
@@ -901,87 +970,123 @@ onBeforeUnmount(() => {
         </div>
       </div>
       <template v-if="consenting">
-        <div v-if="routing" class="profile-preference-field">
-          <span>{{ m('launchConnection') }}</span>
-          <ChoiceDropdown
-            :model-value="selectionId"
-            :label="m('launchConnection')"
-            :options="routeMenu"
-            :disabled="state.busy || !state.fresh"
-            @update:model-value="selectRoute"
-          />
-        </div>
         <p v-if="state.previewBusy && !showRouteDetails" role="status">
           {{ m('loading') }}
         </p>
-        <p v-if="routing && !hasAvailableRoute && !showQuotaLimit" class="hint">
-          {{ m('noGenerativeRoute') }}
-        </p>
-        <dl class="ai-route-meta" :aria-busy="state.previewBusy">
-          <template v-if="showRouteDetails">
-            <dt>{{ m('routeOwner') }}</dt>
-            <dd>{{ routeOwner }}</dd>
-            <template v-if="!routing && state.preview?.profileName">
-              <dt>{{ m('profileName') }}</dt>
-              <dd>{{ state.preview.profileName }}</dd>
+        <table
+          class="ai-consent-table ai-summary-table"
+          :aria-label="m('confirmTitle')"
+          :aria-busy="state.previewBusy"
+        >
+          <tbody>
+            <tr v-if="routing">
+              <th scope="row">{{ t('app.profile') }}</th>
+              <td>
+                <ChoiceDropdown
+                  :model-value="selectionId"
+                  :label="t('app.profile')"
+                  :options="routeMenu"
+                  :disabled="state.busy || !state.fresh"
+                  @update:model-value="selectRoute"
+                />
+                <p v-if="!hasAvailableRoute && !showQuotaLimit" class="hint">
+                  {{ m('noGenerativeRoute') }}
+                </p>
+              </td>
+            </tr>
+            <tr v-else-if="displayedRoute">
+              <th scope="row">{{ t('app.profile') }}</th>
+              <td>
+                {{
+                  state.preview?.profileName ||
+                  m(
+                    displayedRoute.source === 'user_override'
+                      ? 'personalChoice'
+                      : 'systemChoice',
+                  )
+                }}
+              </td>
+            </tr>
+            <template v-if="showRouteDetails">
+              <tr>
+                <th scope="row">{{ m('routeOwner') }}</th>
+                <td>{{ routeOwner }}</td>
+              </tr>
+              <tr>
+                <th scope="row">{{ m('provider') }}</th>
+                <td>{{ aiRouteProviderLabel(displayedRoute) }}</td>
+              </tr>
+              <tr>
+                <th scope="row">{{ m('recipient') }}</th>
+                <td>
+                  <span v-if="state.previewBusy" role="status">{{
+                    m('loading')
+                  }}</span>
+                  <template v-else>{{ previewRecipient }}</template>
+                  <span
+                    v-if="
+                      displayedRoute &&
+                      !displayedRoute.recipient.downstreamKnown
+                    "
+                    class="hint"
+                    >{{ m('downstreamRecipientHint') }}</span
+                  >
+                </td>
+              </tr>
+              <tr>
+                <th scope="row">{{ m('model') }}</th>
+                <td>
+                  {{ displayedRoute?.model || selectedRoute?.model || '—' }}
+                </td>
+              </tr>
+              <tr>
+                <th scope="row">{{ m('connection') }}</th>
+                <td>
+                  {{ displayedRoute ? m(displayedRoute.transportMode) : '—' }}
+                </td>
+              </tr>
+              <tr>
+                <th scope="row">{{ m('data') }}</th>
+                <td>{{ m('dataScope') }}</td>
+              </tr>
+              <tr>
+                <th scope="row">{{ m('quotaLabel') }}</th>
+                <td>
+                  {{ previewQuota }}
+                  <span v-if="showQuotaLimit && nextAvailable" class="hint">
+                    {{ nextAvailable }}
+                  </span>
+                </td>
+              </tr>
             </template>
-            <dt>{{ m('provider') }}</dt>
-            <dd>{{ aiRouteProviderLabel(displayedRoute) }}</dd>
-            <dt>{{ m('recipient') }}</dt>
-            <dd>
-              <span v-if="state.previewBusy" role="status">{{
-                m('loading')
-              }}</span>
-              <template v-else>{{ previewRecipient }}</template>
-              <span
-                v-if="
-                  displayedRoute && !displayedRoute.recipient.downstreamKnown
-                "
-                class="hint"
-                >{{ m('downstreamRecipientHint') }}</span
-              >
-            </dd>
-            <dt>{{ m('model') }}</dt>
-            <dd>{{ displayedRoute?.model || selectedRoute?.model || '—' }}</dd>
-            <dt>{{ m('connection') }}</dt>
-            <dd>
-              {{ displayedRoute ? m(displayedRoute.transportMode) : '—' }}
-            </dd>
-            <dt>{{ m('data') }}</dt>
-            <dd>{{ m('dataScope') }}</dd>
-            <dt>{{ m(sharedSelection ? 'grantQuotaLabel' : 'quotaLabel') }}</dt>
-            <dd>
-              {{ previewQuota }}
-              <span v-if="showQuotaLimit && nextAvailable" class="hint">
-                {{ nextAvailable }}
-              </span>
-            </dd>
-          </template>
-          <dt>{{ m('profilesTitle') }}</dt>
-          <dd>
-            <div class="ai-profile-setup-actions">
-              <RouterLink
-                class="text-button"
-                :to="{
-                  path: '/profile',
-                  query: { tab: 'ai' },
-                  hash: newAiProfileHash,
-                }"
-              >
-                {{ m('createAiProfileLink') }}
-              </RouterLink>
-              <button
-                v-if="canRequestConnection"
-                type="button"
-                class="text-button"
-                :disabled="state.busy || !state.fresh"
-                @click="sharingTrigger = $event.currentTarget"
-              >
-                {{ m('requestConnection') }}
-              </button>
-            </div>
-          </dd>
-        </dl>
+            <tr>
+              <th scope="row">{{ m('profilesTitle') }}</th>
+              <td>
+                <div class="ai-profile-setup-actions">
+                  <RouterLink
+                    class="text-button"
+                    :to="{
+                      path: '/profile',
+                      query: { tab: 'ai' },
+                      hash: newAiProfileHash,
+                    }"
+                  >
+                    {{ m('createAiProfileLink') }}
+                  </RouterLink>
+                  <button
+                    v-if="canRequestConnection"
+                    type="button"
+                    class="text-button"
+                    :disabled="state.busy || !state.fresh"
+                    @click="sharingTrigger = $event.currentTarget"
+                  >
+                    {{ m('requestConnection') }}
+                  </button>
+                </div>
+              </td>
+            </tr>
+          </tbody>
+        </table>
         <template v-if="showRouteDetails">
           <p class="ai-notice ai-disclosure">
             {{ m('disclosure') }} {{ m('privacy') }}
@@ -1002,45 +1107,21 @@ onBeforeUnmount(() => {
             }}
           </p>
           <p class="hint">{{ m('freezeHint') }}</p>
-          <p v-if="expired" class="ai-notice" role="status">
-            {{ m('previewExpired') }}
-          </p>
         </template>
-        <div class="ai-actions modal-actions">
-          <button
-            class="button secondary"
-            type="button"
-            :disabled="state.busy"
-            @click="back"
-          >
-            {{ m('back') }}</button
-          ><button
-            v-if="
-              showQuotaLimit || state.previewBusy || (state.preview && !expired)
-            "
-            class="button primary"
-            type="button"
-            data-ai-owner
-            :disabled="
-              showQuotaLimit ||
-              state.previewBusy ||
-              state.busy ||
-              !state.fresh ||
-              !canPrepare
-            "
-            @click="confirm"
-          >
-            {{ state.busy ? m('working') : m('confirm') }}</button
-          ><button
-            v-else-if="!state.previewBusy && (!routing || selectedRoute)"
-            class="button secondary"
-            type="button"
-            :disabled="state.busy || !state.fresh || !canPrepare"
-            @click="prepare"
-          >
-            {{ t('app.retry') }}
-          </button>
-        </div>
+        <AiConsentActions
+          :retry="!!canRetryConsent"
+          :disabled="
+            state.busy ||
+            state.previewBusy ||
+            !actionable ||
+            (!canRetryConsent && (!state.preview || expired))
+          "
+          :cancel-disabled="state.busy"
+          :notice="consentNotice"
+          @cancel="back"
+          @retry="prepare"
+          @confirm="confirm"
+        />
       </template>
       <section
         v-else-if="editing"
@@ -1360,63 +1441,15 @@ onBeforeUnmount(() => {
           >
             {{ m('deleteResult') }}
           </button>
-          <HintTooltip
+          <AiDisabledRequest
             v-if="showGenerate && requestHint"
-            :id="requestHintId"
             :label="m(state.data.savedResult ? 'regenerate' : 'create')"
             :text="requestHint"
-          >
-            <template
-              #trigger="{
-                setTrigger,
-                describedBy,
-                onPointerEnter,
-                onPointerLeave,
-                onFocus,
-                onBlur,
-              }"
-            >
-              <span
-                :ref="setTrigger"
-                class="ai-empty-request-hint"
-                role="button"
-                tabindex="0"
-                aria-disabled="true"
-                :aria-label="
-                  m(state.data.savedResult ? 'regenerate' : 'create')
-                "
-                :aria-describedby="describedBy"
-                @pointerenter="onPointerEnter"
-                @pointerleave="onPointerLeave"
-                @focus="onFocus"
-                @blur="onBlur"
-                @pointerdown="
-                  (event) => {
-                    if (event.pointerType === 'touch') {
-                      event.currentTarget.focus();
-                      onFocus();
-                    }
-                  }
-                "
-                @keydown.enter.prevent
-                @keydown.space.prevent
-                @click.prevent
-              >
-                <button
-                  class="button primary"
-                  type="button"
-                  data-ai-owner
-                  aria-hidden="true"
-                  tabindex="-1"
-                  disabled
-                >
-                  {{ m(state.data.savedResult ? 'regenerate' : 'create') }}
-                </button>
-              </span>
-            </template>
-          </HintTooltip>
+            data-ai-owner
+          />
           <button
             v-else-if="showGenerate"
+            ref="generateButton"
             class="button primary"
             type="button"
             data-ai-owner
@@ -1466,14 +1499,7 @@ onBeforeUnmount(() => {
         {{ freshnessNotice }}
       </p>
       <p
-        v-if="
-          state.error &&
-          !(
-            consenting &&
-            showQuotaLimit &&
-            state.error === 'AI_DAILY_QUOTA_EXCEEDED'
-          )
-        "
+        v-if="state.error && !consenting"
         class="ai-notice read-retry-notice"
         role="status"
       >
@@ -1520,11 +1546,6 @@ onBeforeUnmount(() => {
 <style scoped>
 .ai-summary-content .modal-actions {
   margin-top: 0;
-}
-.ai-profile-setup-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0 var(--space-4);
 }
 .ai-consent-cost {
   min-block-size: 1.6em;

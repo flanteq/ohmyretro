@@ -15,6 +15,7 @@ import {
 import cookieParser from 'cookie-parser';
 import { ScheduleModule } from '@nestjs/schedule';
 import { AiSummaryModule } from './ai-summary/module';
+import { AnalyticsController } from './ai-analytics/controller';
 
 @Module({
   imports: [
@@ -25,7 +26,7 @@ import { AiSummaryModule } from './ai-summary/module';
     AiSummaryModule,
     ScheduleModule.forRoot(),
   ],
-  controllers: [FrontendController],
+  controllers: [FrontendController, AnalyticsController],
   providers: [AppService],
 })
 export class AppModule implements NestModule {

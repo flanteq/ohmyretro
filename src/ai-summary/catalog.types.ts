@@ -1,3 +1,4 @@
+import type { AiSummaryConfig } from '../../scripts/ai-summary-config.cjs';
 import type { PersonalConnection } from './types';
 
 export const CATALOG_EXECUTOR = Symbol('CATALOG_EXECUTOR');
@@ -34,5 +35,6 @@ export interface CatalogExecutor {
     connection: PersonalConnection,
     credentials: { apiKey?: string; proxy?: unknown },
     signal: AbortSignal,
+    embeddingPolicy?: AiSummaryConfig,
   ): Promise<CatalogResult>;
 }

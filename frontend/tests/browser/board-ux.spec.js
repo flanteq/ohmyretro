@@ -1807,12 +1807,12 @@ test('template and color dropdowns work inside the creation dialog and profile l
   const dialog = page.getByRole('dialog');
   await expect(dialog.locator('select')).toHaveCount(0);
   const template = dialog.getByRole('button', {
-    name: 'Шаблон ретро',
-    exact: true,
+    name: /^Шаблон ретро: /,
   });
   await template.click();
   await expect(dialog.getByRole('menu')).toBeVisible();
   await dialog.getByRole('menuitemradio', { name: '4L', exact: true }).click();
+  await expect(template).toHaveAccessibleName('Шаблон ретро: 4L');
   await expect(
     dialog.getByRole('textbox', { name: 'Название колонки 4', exact: true }),
   ).toHaveValue('Хотелось бы');

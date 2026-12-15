@@ -9,6 +9,7 @@ import PrimeVue from 'primevue/config';
 import App from './App.vue';
 import Login from './pages/Login.vue';
 import MyBoards from './pages/MyBoards.vue';
+import MySeries from './pages/MySeries.vue';
 import MyActionItems from './pages/MyActionItems.vue';
 import Board from './pages/Board.vue';
 import Profile from './pages/Profile.vue';
@@ -25,6 +26,12 @@ export const router = createRouter({
     {
       path: '/my-action-items',
       component: MyActionItems,
+      meta: { auth: true },
+    },
+    {
+      path: '/my-series/:seriesId?',
+      name: 'my-series',
+      component: MySeries,
       meta: { auth: true },
     },
     { path: '/board/:id', component: Board, meta: { auth: true } },
@@ -45,6 +52,8 @@ router.beforeEach(async (to) => {
   if (session.suspended) return false;
   if (to.meta.auth && !session.user)
     return { path: '/', query: { redirect: to.fullPath } };
+  if (to.name === 'my-series' && session.user?.type === 'guest')
+    return '/myboards';
   if (to.path === '/' && session.user) {
     return safeRedirect(to.query.redirect);
   }

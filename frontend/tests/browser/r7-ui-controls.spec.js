@@ -5,43 +5,41 @@ import { installComponentHost } from './component-host-fixture';
 // refresh in flight and inspect DOM identity without depending on SQL timing.
 const boardId = '22222222-2222-2222-2222-222222222222';
 const itemId = '33333333-3333-3333-3333-333333333333';
-// Synthetic server-side section projection. Production must receive both
-// independent windows from the API, never split/filter one client page.
-function personalSections(records, url, todayUtc = '2026-11-18') {
+function personalDashboard(records, url, todayUtc = '2026-11-18') {
   const overdue = (item) =>
     ['open', 'in_progress'].includes(item.status) &&
     item.dueDate &&
     item.dueDate < todayUtc;
-  const filter = url.searchParams.get('tasksFilter') || 'unfinished';
-  const window = (items, param) => {
-    const pages = Math.max(1, Math.ceil(items.length / 20));
-    const page = Math.min(
-      pages,
-      Math.max(1, Number(url.searchParams.get(param)) || 1),
-    );
-    return {
-      items: items.slice((page - 1) * 20, page * 20),
-      pagination: { total: items.length, page, pages },
-    };
+  const filters = {
+    all: records,
+    overdue: records.filter(overdue),
+    ...Object.fromEntries(
+      ['open', 'in_progress', 'done', 'cancelled'].map((status) => [
+        status,
+        records.filter((item) => item.status === status),
+      ]),
+    ),
   };
+  const items = [...filters[url.searchParams.get('filter') || 'all']].sort(
+    (first, second) =>
+      (first.dueDate || '9999-12-31').localeCompare(
+        second.dueDate || '9999-12-31',
+      ),
+  );
+  const pages = Math.max(1, Math.ceil(items.length / 20));
+  const page = Math.min(
+    pages,
+    Math.max(1, Number(url.searchParams.get('page')) || 1),
+  );
   return {
     today: todayUtc,
     timeZone: 'UTC',
     todayUtc,
-    sections: {
-      overdue: window(records.filter(overdue), 'overduePage'),
-      tasks: window(
-        records.filter(
-          (item) =>
-            !overdue(item) &&
-            (filter === 'all' ||
-              (filter === 'unfinished'
-                ? ['open', 'in_progress'].includes(item.status)
-                : item.status === filter)),
-        ),
-        'tasksPage',
-      ),
-    },
+    items: items.slice((page - 1) * 20, page * 20),
+    pagination: { total: items.length, page, pages },
+    counts: Object.fromEntries(
+      Object.entries(filters).map(([key, rows]) => [key, rows.length]),
+    ),
   };
 }
 const taskEditor = (page) => page.locator('dialog.action-items-editor');
@@ -292,6 +290,14 @@ async function fixture(page) {
           code: 'ACTION_ITEM_NOT_FOUND',
           commandId: command.commandId,
         };
+      } else if (!item.capabilities.allowedStatuses.includes(command.status)) {
+        status = 403;
+        body = {
+          ok: false,
+          status: 'rejected',
+          code: 'ACTION_ITEM_STATUS_FORBIDDEN',
+          commandId: command.commandId,
+        };
       } else {
         item = {
           ...item,
@@ -312,7 +318,7 @@ async function fixture(page) {
     } else if (url.pathname.startsWith('/api/action-items/my')) {
       if (holding) await new Promise((resolve) => pending.push(resolve));
       if (url.pathname === '/api/action-items/my')
-        body = personalSections(assigned ? [item] : [], url, today);
+        body = personalDashboard(assigned ? [item] : [], url, today);
       else {
         status = assigned ? 200 : 404;
         body = assigned
@@ -403,54 +409,59 @@ async function fixture(page) {
   };
 }
 
-test('R7 status refresh retains expanded row, detail, control, focus and scroll until authoritative response', async ({
+test('R7 status refresh retains selected row, detail, control, focus and scroll until authoritative response', async ({
   page,
 }) => {
   const mock = await fixture(page);
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto('/my-action-items');
-  const row = page.locator('.action-item-row');
-  await row.click();
-  const detail = page.locator(`[data-action-item-id="${itemId}"]`);
+  const row = page.locator('.task-list .task-row');
+  const pane = page.locator('.task-details');
+  const detail = pane.locator(`[data-action-item-id="${itemId}"]`);
   const trigger = detail.getByRole('button', { name: /^Статус:/ });
+  const save = detail.getByRole('button', { name: 'Сохранить', exact: true });
   await expect(trigger).not.toHaveAttribute('aria-disabled', 'true');
-  await expect(page.locator('.action-item-expansion-enter-active')).toHaveCount(
-    0,
-  );
   await trigger.scrollIntoViewIfNeeded();
   const handles = [
     await row.elementHandle(),
     await detail.elementHandle(),
     await trigger.elementHandle(),
   ];
-  const before = await detail.boundingBox(),
-    scroll = await page.evaluate(() => scrollY);
+  const before = await pane.boundingBox(),
+    scroll = await pane.evaluate((node) => node.scrollTop);
   mock.hold();
   try {
     await trigger.click();
     await page
       .getByRole('menuitemradio', { name: 'В работе', exact: true })
       .click();
+    expect(mock.commands).toEqual([]);
+    await expect(pane.locator('.task-heading .action-item-status')).toHaveText(
+      'Открыта',
+    );
+    await save.press('Enter');
     await expect.poll(() => mock.pending.length).toBeGreaterThan(0);
     await expect(trigger).toHaveAttribute('aria-disabled', 'true');
+    await expect(save).toBeDisabled();
     for (const handle of handles)
       expect(await handle.evaluate((node) => node.isConnected)).toBe(true);
-    expect(
-      await trigger.evaluate((node) => node === document.activeElement),
-    ).toBe(true);
-    await expect(row).toHaveAttribute('aria-expanded', 'true');
-    expect(await detail.boundingBox()).toEqual(before);
-    expect(await page.evaluate(() => scrollY)).toBe(scroll);
+    await expect(row).toHaveAttribute('aria-pressed', 'true');
+    expect(await pane.boundingBox()).toEqual(before);
+    expect(await pane.evaluate((node) => node.scrollTop)).toBe(scroll);
     mock.resume();
     await expect(trigger).toHaveAccessibleName('Статус: В работе');
     await expect(trigger).not.toHaveAttribute('aria-disabled', 'true');
     for (const handle of handles)
       expect(await handle.evaluate((node) => node.isConnected)).toBe(true);
-    expect(
-      await trigger.evaluate((node) => node === document.activeElement),
-    ).toBe(true);
-    expect(await detail.boundingBox()).toEqual(before);
-    expect(await page.evaluate(() => scrollY)).toBe(scroll);
+    await expect
+      .poll(() =>
+        row
+          .or(save)
+          .evaluateAll((nodes) => nodes.includes(document.activeElement)),
+      )
+      .toBe(true);
+    expect(await pane.boundingBox()).toEqual(before);
+    expect(await pane.evaluate((node) => node.scrollTop)).toBe(scroll);
     expect(mock.commands).toHaveLength(1);
     expect(mock.commands[0].expectedVersion).toBe('1');
     mock.revoke();
@@ -464,6 +475,39 @@ test('R7 status refresh retains expanded row, detail, control, focus and scroll 
   } finally {
     mock.resume();
   }
+});
+
+test('R7 a forbidden status save refreshes capabilities without applying the draft or creating a retry', async ({
+  page,
+}) => {
+  const mock = await fixture(page);
+  await page.goto('/my-action-items');
+  const pane = page.locator('.task-details');
+  const control = pane.getByRole('button', { name: /^Статус:/ });
+  const save = pane.getByRole('button', { name: 'Сохранить', exact: true });
+  await control.click();
+  await page
+    .getByRole('menuitemradio', { name: 'В работе', exact: true })
+    .click();
+  expect(mock.commands).toEqual([]);
+  mock.setItem({
+    capabilities: { ...mock.item().capabilities, allowedStatuses: [] },
+  });
+  const denied = page.waitForResponse(
+    (response) =>
+      response.url().endsWith('/status') && response.status() === 403,
+  );
+  await save.click();
+  await denied;
+  await expect(control).toHaveCount(0);
+  await expect(save).toHaveCount(0);
+  await expect(pane.locator('.task-heading .action-item-status')).toHaveText(
+    'Открыта',
+  );
+  await expect(
+    page.getByRole('button', { name: 'Повторить сохранение' }),
+  ).toHaveCount(0);
+  expect(mock.commands).toHaveLength(1);
 });
 
 test('R7 uses one accessible dropdown pattern and compact board marker; desktop nav stays horizontal', async ({
@@ -686,7 +730,7 @@ test('R7 known strict denials fence an earlier list200 for all removed items and
         });
       }
       await route.fulfill({
-        json: personalSections(rows, url),
+        json: personalDashboard(rows, url),
       });
     } else {
       const item = records.find((record) =>
@@ -753,76 +797,38 @@ test('R7 known strict denials fence an earlier list200 for all removed items and
   }
 });
 
-test('R7 expanded assignment toggles closed with height motion and ignores a late collapsed detail read', async ({
+test('R7 mobile Back restores row focus and fences a late task details response', async ({
   page,
 }) => {
   const mock = await fixture(page);
+  await page.setViewportSize({ width: 390, height: 900 });
   await page.goto('/my-action-items');
-  const row = page.locator('.action-item-row');
-  const handle = await row.elementHandle();
-  await row.click();
-  await expect(page.locator('.action-item-detail')).toBeVisible();
-  await expect(page.locator('.action-item-expansion-enter-active')).toHaveCount(
-    0,
-  );
-  const fullHeight = (
-    await page.locator('.action-item-expansion').boundingBox()
-  ).height;
-  await page.evaluate(() => {
-    const panel = document.querySelector('.action-item-expansion');
-    window.collapseHeights = [];
-    const sample = () => {
-      if (!panel.isConnected) return;
-      window.collapseHeights.push(panel.getBoundingClientRect().height);
-      requestAnimationFrame(sample);
-    };
-    requestAnimationFrame(sample);
-  });
-  await row.click();
-  await expect(row).toHaveAttribute('aria-expanded', 'false');
-  await expect(page.locator('.action-item-expansion')).toHaveCount(0);
-  const samples = await page.evaluate(() => window.collapseHeights);
-  expect(
-    samples.some((height) => height > 0 && height < fullHeight - 1),
-    JSON.stringify({ fullHeight, samples }),
-  ).toBe(true);
-  expect(
-    await handle.evaluate(
-      (node) => node.isConnected && node === document.activeElement,
-    ),
-  ).toBe(true);
+  const row = page.getByRole('button', { name: /^Synthetic commitment/ });
+  const pane = page.locator('.task-details');
+  await expect(row).toBeVisible();
+  await expect(pane).toHaveCount(0);
   mock.hold();
   try {
-    await row.click();
+    await row.press('Enter');
     await expect.poll(() => mock.pending.length).toBeGreaterThan(0);
-    await row.click();
-    await expect(row).toHaveAttribute('aria-expanded', 'false');
+    await expect(pane).toBeFocused();
     const late = page.waitForResponse(
       (response) =>
         new URL(response.url()).pathname === `/api/action-items/my/${itemId}`,
     );
+    await pane.getByRole('button', { name: 'К списку задач' }).press('Enter');
+    await expect(row).toBeFocused();
+    await expect(row).toHaveAttribute('aria-pressed', 'true');
+    await expect(page).not.toHaveURL(/[?&]item=/);
     mock.resume();
     await late;
-    await page.evaluate(
-      () =>
-        new Promise((resolve) =>
-          requestAnimationFrame(() => requestAnimationFrame(resolve)),
-        ),
-    );
-    await expect(page.locator('.action-item-detail')).toHaveCount(0);
-    await row.click();
-    await expect(page.locator('.action-item-detail')).toBeVisible();
+    await expect(pane).toHaveCount(0);
+    await expect(row).toBeFocused();
+    await row.press('Enter');
     await expect(
-      page.locator('.action-item-expansion-enter-active'),
-    ).toHaveCount(0);
-    await page.emulateMedia({ reducedMotion: 'reduce' });
-    await row.click();
-    await expect(page.locator('.action-item-expansion')).toHaveCount(0);
-    expect(
-      await handle.evaluate(
-        (node) => node.isConnected && node === document.activeElement,
-      ),
-    ).toBe(true);
+      pane.getByRole('heading', { name: 'Synthetic commitment' }),
+    ).toBeVisible();
+    await expect(pane).toBeFocused();
   } finally {
     mock.resume();
   }
@@ -856,7 +862,7 @@ test('C7 MyBoards opens an HTTP metadata/status dialog without Create, joining o
     path: test.info().outputPath('http-dialog-preview.png'),
   });
   await expect(
-    dialog.getByRole('link', { name: 'Открыть доску' }),
+    dialog.getByRole('link', { name: /^(Открыть доску|Перейти к доске)$/ }),
   ).toHaveAttribute('href', `/board/${boardId}?item=${itemId}`);
   await dialog
     .getByRole('button', { name: 'Редактировать задачу', exact: true })
@@ -944,12 +950,12 @@ test('C7 MyBoards opens an HTTP metadata/status dialog without Create, joining o
   expect(socketRequests).toEqual([]);
 });
 
-test('C7 personal filter/sort use server queries and UTC day, keep returned order and plain source preview', async ({
+test('C7 personal filters request one deadline-sorted page and preserve the source text and overlapping overdue', async ({
   page,
 }) => {
   const mock = await fixture(page),
     queries = [];
-  const todayUtc = '2030-01-10'; // Deliberately different from the browser's current date.
+  const todayUtc = '2030-01-10';
   mock.setToday(todayUtc);
   const records = [
     { title: 'Overdue active', status: 'open', dueDate: '2030-01-09' },
@@ -964,19 +970,15 @@ test('C7 personal filter/sort use server queries and UTC day, keep returned orde
   await page.route('**/api/action-items/**', async (route) => {
     const url = new URL(route.request().url());
     if (url.pathname === '/api/action-items/my') {
-      const sort = url.searchParams.get('sort');
       queries.push(Object.fromEntries(url.searchParams));
-      const rows =
-        sort === 'deadline'
-          ? [records[0], records[2], records[1], records[3]]
-          : [records[0], records[3], records[1], records[2]];
-      await route.fulfill({ json: personalSections(rows, url, todayUtc) });
+      await route.fulfill({ json: personalDashboard(records, url, todayUtc) });
     } else {
       const item = records.find((record) =>
         url.pathname.endsWith(`/${record.id}`),
       );
       await route.fulfill({
         json: {
+          today: todayUtc,
           actionItem: {
             ...item,
             sourceCard: {
@@ -989,99 +991,57 @@ test('C7 personal filter/sort use server queries and UTC day, keep returned orde
     }
   });
   await page.goto('/my-action-items');
-  await expect(page.locator('.action-item-row strong')).toHaveText([
+  const list = page.getByRole('navigation', { name: 'Все задачи' });
+  const pane = page.locator('.task-details');
+  const rows = list.locator('.task-row strong');
+  const group = page.getByRole('radiogroup', { name: 'Фильтр задач' });
+  await expect(rows).toHaveText([
+    'Finished earlier',
     'Overdue active',
-    'No deadline',
     'Due today',
+    'No deadline',
   ]);
-  await expect(
-    page.locator('li.is-overdue .action-item-row strong'),
-  ).toHaveText(['Overdue active']);
-  await expect(page.locator('.personal-section-overdue h2')).toContainText(
-    'Просроченные',
-  );
-  await expect(page.locator('.personal-section-tasks h2')).toContainText(
-    'Задачи',
-  );
-  await expect(page.locator('.personal-section-count')).toHaveCount(0);
-  await page.getByRole('button', { name: /Overdue active/ }).click();
-  await expect(page.locator('.action-item-source-text')).toHaveText(
+  expect(queries[0]).toEqual({
+    view: 'dashboard',
+    filter: 'all',
+    sort: 'deadline',
+    page: '1',
+  });
+  await list.getByRole('button', { name: /^Overdue active/ }).click();
+  const source = pane.locator('.task-source');
+  await expect(source.locator('.analytics-card-text')).toHaveText(
     'Actual source with\nplain lines',
   );
-  await expect(page.locator('.action-item-source button')).toHaveCount(0);
-  // Overdue metadata lives in the expanded row; its former body duplicate is hidden.
-  const overdueDate = page.locator(
-    '.personal-action-item-list .action-item-row[aria-expanded="true"] time',
-  );
+  await expect(source.locator('a, button')).toHaveCount(0);
+  const overdueDate = pane.locator('.action-item-meta time');
   await expect(overdueDate).toHaveAttribute('datetime', '2030-01-09');
   await expect(overdueDate).toHaveClass(/action-item-due-overdue/);
-  await expect(overdueDate).toHaveCSS('font-weight', '700');
   await expect(
-    page.locator('.action-item-detail .action-item-meta time'),
-  ).toHaveCount(0);
+    list
+      .getByRole('button', { name: /^Overdue active/ })
+      .locator('.task-due time'),
+  ).toHaveAttribute('datetime', '2030-01-09');
   await page.screenshot({
     path: test.info().outputPath('personal-server-utc-overdue.png'),
     fullPage: true,
   });
-  const openPersonalChoice = async (name) => {
-    const trigger = page
-      .locator('.personal-action-item-tools')
-      .getByRole('button', { name });
-    await trigger.scrollIntoViewIfNeeded();
-    await page.evaluate(
-      () =>
-        new Promise((resolve) =>
-          requestAnimationFrame(() => requestAnimationFrame(resolve)),
-        ),
-    );
-    await trigger.click();
-    await expect(trigger).toHaveAttribute('aria-expanded', 'true');
-  };
-  await openPersonalChoice(/^Статус:/);
-  await page.getByRole('menuitemradio', { name: 'Любой', exact: true }).click();
-  await expect(page.locator('.action-item-row strong')).toHaveText([
-    'Overdue active',
-    'No deadline',
-    'Due today',
-    'Finished earlier',
-  ]);
-  await openPersonalChoice(/^Сортировка:/);
-  await page
-    .getByRole('menuitemradio', { name: 'По сроку', exact: true })
-    .click();
-  await expect(page.locator('.action-item-row strong')).toHaveText([
-    'Overdue active',
-    'Finished earlier',
-    'Due today',
-    'No deadline',
-  ]);
+  await group.getByRole('radio', { name: /Открытые$/ }).check();
+  await expect(rows).toHaveText(['Overdue active', 'No deadline']);
+  await expect(list.locator('.task-overdue')).toHaveText('Просрочена');
+  await group.getByRole('radio', { name: /Просроченные$/ }).check();
+  await expect(rows).toHaveText(['Overdue active']);
+  await group.getByRole('radio', { name: /Выполненные$/ }).check();
+  await expect(rows).toHaveText(['Finished earlier']);
+  await expect(list.locator('.task-overdue')).toHaveCount(0);
   expect(queries.at(-1)).toEqual({
-    view: 'sections',
-    tasksFilter: 'all',
+    view: 'dashboard',
+    filter: 'done',
     sort: 'deadline',
-    overduePage: '1',
-    tasksPage: '1',
-  });
-  await openPersonalChoice(/^Статус:/);
-  await page
-    .getByRole('menuitemradio', { name: 'Выполнена', exact: true })
-    .click();
-  await expect(
-    page.locator('.personal-section-overdue .action-item-row strong'),
-  ).toHaveText(['Overdue active']);
-  await expect(
-    page.locator('.personal-section-tasks .action-item-row strong'),
-  ).toHaveText(['Finished earlier']);
-  expect(queries.at(-1)).toEqual({
-    view: 'sections',
-    tasksFilter: 'done',
-    sort: 'deadline',
-    overduePage: '1',
-    tasksPage: '1',
+    page: '1',
   });
 });
 
-test('C7 unknown status A survives collapse, selection and strict404 B, then retries the original intent', async ({
+test('C7 unknown status A survives selecting a task with strict404 then retries the original intent', async ({
   page,
 }) => {
   const mock = await fixture(page),
@@ -1098,7 +1058,7 @@ test('C7 unknown status A survives collapse, selection and strict404 B, then ret
     const url = new URL(route.request().url());
     if (url.pathname === '/api/action-items/my')
       await route.fulfill({
-        json: personalSections(deniedB ? [a] : [a, b], url),
+        json: personalDashboard(deniedB ? [a] : [a, b], url),
       });
     else if (url.pathname.endsWith(`/${b.id}`))
       await route.fulfill({
@@ -1141,18 +1101,18 @@ test('C7 unknown status A survives collapse, selection and strict404 B, then ret
     },
   );
   await page.goto('/my-action-items');
-  const rowA = page.getByRole('button', { name: /Synthetic commitment/ });
+  const rowA = page.getByRole('button', { name: /^Synthetic commitment/ });
+  const rowB = page.getByRole('button', { name: /^Other item B/ });
+  const pane = page.locator('.task-details');
+  await rowB.click();
+  await expect(
+    pane.getByRole('heading', { name: 'Other item B' }),
+  ).toBeVisible();
   await rowA.click();
-  const expansion = page.locator(
-    `.action-item-expansion[data-leaving-item-id="${itemId}"]`,
-  );
-  await expect(expansion).toBeVisible();
-  // The detail control can be stable while the clipping ancestor still expands.
-  // Finish that transition before scrolling, which intentionally closes Dropdown.
-  await expect(expansion).not.toHaveClass(/action-item-expansion-enter-active/);
-  const statusControl = page
-    .locator('.action-item-detail')
-    .getByRole('button', { name: /^Статус:/ });
+  await expect(
+    pane.getByRole('heading', { name: 'Synthetic commitment' }),
+  ).toBeVisible();
+  const statusControl = pane.getByRole('button', { name: /^Статус:/ });
   await statusControl.scrollIntoViewIfNeeded();
   await page.evaluate(
     () =>
@@ -1165,18 +1125,18 @@ test('C7 unknown status A survives collapse, selection and strict404 B, then ret
   await page
     .getByRole('menuitemradio', { name: 'В работе', exact: true })
     .click();
+  expect(writes).toEqual([]);
+  await pane.getByRole('button', { name: 'Сохранить', exact: true }).click();
   const retry = page.getByRole('button', {
     name: 'Повторить сохранение',
     exact: true,
   });
   await expect(retry).toBeEnabled();
-  await rowA.click();
-  await expect(rowA).toHaveAttribute('aria-expanded', 'false');
+  await expect(statusControl).toHaveAttribute('aria-disabled', 'true');
   deniedB = true;
-  await page.getByRole('button', { name: /Other item B/ }).click();
-  await expect(page.getByRole('button', { name: /Other item B/ })).toHaveCount(
-    0,
-  );
+  await rowB.click();
+  await expect(rowA).toHaveAttribute('aria-pressed', 'false');
+  await expect(rowB).toHaveCount(0);
   await expect(retry).toBeEnabled();
   unknown = false;
   await retry.click();
@@ -1234,11 +1194,61 @@ async function openFollowupSurface(page, surface) {
       ? page.locator('.my-action-items-page')
       : taskList(page);
   await host.locator('.action-item-row').first().click();
-  await expect(host.locator('.action-item-source-text')).toBeVisible();
+  await expect(
+    host.locator(
+      surface === 'personal'
+        ? '.task-source .analytics-card-text'
+        : '.action-item-source-text',
+    ),
+  ).toBeVisible();
   return host;
 }
 const deletionConfirm = (page) =>
   page.getByRole('dialog', { name: 'Удалить задачу?', exact: true });
+const personalActions = (host) =>
+  host.getByRole('button', { name: 'Действия с задачей' });
+async function openPersonalDelete(page, host) {
+  await personalActions(host).click();
+  await page.getByRole('menuitem', { name: 'Удалить', exact: true }).click();
+}
+
+test('AF the personal menu confirms deletion and rechecks permission before writing', async ({
+  page,
+}) => {
+  const mock = await fixture(page);
+  const host = await openFollowupSurface(page, 'personal');
+  await expect(
+    host.getByRole('button', { name: 'Удалить', exact: true }),
+  ).toHaveCount(0);
+  await expect(host.getByRole('link', { name: 'Перейти к доске' })).toHaveCount(
+    0,
+  );
+  await openPersonalDelete(page, host);
+  const confirm = deletionConfirm(page);
+  await expect(
+    confirm.getByRole('button', { name: 'Не удалять' }),
+  ).toBeFocused();
+  await confirm.getByRole('button', { name: 'Не удалять' }).click();
+  expect(mock.writes).toEqual([]);
+  await openPersonalDelete(page, host);
+  mock.setItem({
+    capabilities: { ...mock.item().capabilities, canDelete: false },
+  });
+  await confirm.getByRole('button', { name: 'Удалить', exact: true }).click();
+  await expect(confirm).toHaveCount(0);
+  await expect(
+    page.getByText('Удаление задачи недоступно.', { exact: true }),
+  ).toBeVisible();
+  expect(mock.writes).toEqual([]);
+  await expect(host.locator('.task-row')).toHaveCount(1);
+  await personalActions(host).click();
+  await expect(
+    page.getByRole('menuitem', { name: 'Удалить', exact: true }),
+  ).toHaveCount(0);
+  await expect(
+    page.getByRole('menuitem', { name: 'Перейти к доске' }),
+  ).toHaveAttribute('href', '/board/' + boardId + '?item=' + itemId);
+});
 
 test('AF explicit Delete snapshots target/version, cancellation writes nothing and changed version reconfirms', async ({
   page,
@@ -1279,7 +1289,9 @@ for (const surface of ['personal', 'http'])
     const mock = await fixture(page);
     const host = await openFollowupSurface(page, surface);
     mock.unknown('delete');
-    await host.getByRole('button', { name: 'Удалить', exact: true }).click();
+    if (surface === 'personal') await openPersonalDelete(page, host);
+    else
+      await host.getByRole('button', { name: 'Удалить', exact: true }).click();
     await deletionConfirm(page)
       .getByRole('button', { name: 'Удалить', exact: true })
       .click();
@@ -1387,13 +1399,9 @@ test('AF unknown status retains original payload after the same assignment is de
 }) => {
   const mock = await fixture(page);
   const host = await openFollowupSurface(page, 'personal');
-  const expansion = host.locator(
-    `.action-item-expansion[data-leaving-item-id="${itemId}"]`,
-  );
-  await expect(expansion).toBeVisible();
-  // The detail text is visible before its clipping ancestor finishes expanding.
-  // Wait before scrolling and opening the status menu.
-  await expect(expansion).not.toHaveClass(/action-item-expansion-enter-active/);
+  await expect(
+    host.locator(`.task-details [data-action-item-id="${itemId}"]`),
+  ).toBeVisible();
   mock.unknown('status');
   mock.eraseOnWrite('status');
   const statusControl = host
@@ -1411,6 +1419,8 @@ test('AF unknown status retains original payload after the same assignment is de
   await page
     .getByRole('menuitemradio', { name: 'В работе', exact: true })
     .click();
+  expect(mock.writes).toEqual([]);
+  await host.getByRole('button', { name: 'Сохранить', exact: true }).click();
   const retry = page.getByRole('button', {
     name: 'Повторить сохранение',
     exact: true,
@@ -1543,92 +1553,77 @@ for (const width of [1440, 320])
       mock.setItem({ dueDate: '2000-01-01' });
       await page.setViewportSize({ width, height: 950 });
       const host = await openFollowupSurface(page, 'personal');
-      // Keep completed rows in scope to verify their neutral deadline after the
-      // status mutation; the production default is now unfinished.
-      const scope = page
-        .locator('.personal-action-item-tools')
-        .getByRole('button', { name: /^Статус:/ });
-      await scope.scrollIntoViewIfNeeded();
-      await page.evaluate(
-        () =>
-          new Promise((resolve) =>
-            requestAnimationFrame(() => requestAnimationFrame(resolve)),
-          ),
-      );
-      await scope.click();
-      await page
-        .getByRole('menuitemradio', { name: 'Любой', exact: true })
-        .click();
-      await expect(scope).toHaveAccessibleName('Статус: Любой');
-      await expect(
-        host.locator('.action-item-detail .choice-trigger'),
-      ).not.toHaveAttribute('aria-disabled', 'true');
+      const pane = host.locator('.task-details');
+      const statusControl = pane.getByRole('button', { name: /^Статус:/ });
+      const save = pane.getByRole('button', { name: 'Сохранить', exact: true });
+      const deadline = pane.locator('.action-item-meta time');
+      const source = pane.locator('.task-source');
+      await expect(statusControl).not.toHaveAttribute('aria-disabled', 'true');
+      await expect(deadline).toHaveClass(/action-item-due-overdue/);
       await page.evaluate(
         (theme) => (document.documentElement.dataset.theme = theme),
         theme,
       );
-      await expect(
-        page.locator('.action-item-expansion-enter-active'),
-      ).toHaveCount(0);
-      const metrics = await page.evaluate(() => {
-        const box = (s) => document.querySelector(s).getBoundingClientRect(),
-          date = document.querySelector(
-            '.personal-action-item-list .action-item-row .action-item-calendar-date',
-          );
-        const r = document.createRange();
-        r.selectNodeContents(date);
-        const t = box('.action-item-status-control .choice-trigger'),
-          l = box('.action-item-open-board'),
-          i = box('.action-item-source svg'),
-          sr = document.createRange();
-        sr.selectNodeContents(
-          document.querySelector('.action-item-source-heading strong'),
+      const metrics = await pane.evaluate((node) => {
+        const box = (selector) =>
+          node.querySelector(selector).getBoundingClientRect();
+        const date = document.createRange();
+        date.selectNodeContents(
+          node.querySelector('.action-item-calendar-date'),
         );
-        const line = sr.getClientRects()[0];
+        const statusRow = '.action-item-status-control';
+        const row = box(statusRow);
+        const [label, control, save] = [
+          statusRow + ' > span',
+          statusRow + ' .choice-trigger',
+          statusRow + ' .task-status-save',
+        ].map(box);
         return {
-          dateLines: r.getClientRects().length,
-          centers: Math.abs(t.y + t.height / 2 - l.y - l.height / 2),
-          below: l.y >= t.bottom,
-          left: Math.abs(l.x - t.x),
-          source: Math.abs(i.y + i.height / 2 - line.y - line.height / 2),
-          sourceTextLeft: Math.abs(box('.action-item-source-text').x - line.x),
+          dateLines: date.getClientRects().length,
+          actionsFit: [label, control, save].every(
+            ({ right }) => right <= row.right + 1,
+          ),
+          actionsOrdered:
+            control.left >= label.right &&
+            (save.left >= control.right || save.top >= control.bottom),
           sourceBelowHeading:
-            box('.action-item-source-text').y >=
-            box('.action-item-source-heading').bottom,
+            box('.analytics-source-card').y >= box('.task-source h3').bottom,
           overflow: document.documentElement.scrollWidth - innerWidth,
         };
       });
       expect(metrics.dateLines).toBe(1);
-      expect(metrics.source).toBeLessThanOrEqual(2);
-      expect(metrics.sourceTextLeft).toBeLessThanOrEqual(1);
       expect(metrics.sourceBelowHeading).toBe(true);
-      await expect(
-        host.locator(
-          '.action-item-detail .action-item-meta .action-item-status, .action-item-detail .action-item-meta time',
-        ),
-      ).toHaveCount(0);
-      await expect(host.locator('.action-item-meta')).toHaveCount(0);
+      expect(metrics.actionsFit).toBe(true);
+      expect(metrics.actionsOrdered).toBe(true);
       expect(metrics.overflow).toBeLessThanOrEqual(0);
-      if (width > 760) expect(metrics.centers).toBeLessThanOrEqual(1);
-      else {
-        expect(metrics.below).toBe(true);
-        expect(metrics.left).toBeLessThanOrEqual(1);
-      }
+      await expect(source.locator('a, button')).toHaveCount(0);
+      await expect(
+        pane.locator(
+          '.action-item-description + .task-source + .action-item-controls',
+        ),
+      ).toHaveCount(1);
+      await expect(pane.getByText('Example', { exact: true })).toHaveCount(0);
+      await expect(host.locator('.task-list')).toHaveCount(width > 760 ? 1 : 0);
       await page.screenshot({
         path: test.info().outputPath(`followups-${width}-${theme}.png`),
       });
-      const statusControl = host
-        .locator('.action-item-detail')
-        .getByRole('button', { name: /^Статус:/ });
       await statusControl.scrollIntoViewIfNeeded();
       await statusControl.click();
       await page
         .getByRole('menuitemradio', { name: 'Выполнена', exact: true })
         .click();
-      await expect(host.locator('.action-item-due-overdue')).toHaveCount(0);
+      expect(mock.commands).toEqual([]);
       await expect(
-        host.locator('.personal-section-tasks .action-item-row time'),
-      ).toHaveAttribute('datetime', '2000-01-01');
+        pane.locator('.task-heading .action-item-status'),
+      ).toHaveText('Открыта');
+      await save.click();
+      await expect(
+        pane.locator('.task-heading .action-item-status'),
+      ).toHaveText('Выполнена');
+      await expect(
+        host.locator('.action-item-due-overdue, .task-overdue'),
+      ).toHaveCount(0);
+      await expect(deadline).toHaveAttribute('datetime', '2000-01-01');
       await page.goto('/myboards');
       await expect(page.locator('.myboards-action-items-tools a')).toHaveCount(
         0,

@@ -453,4 +453,11 @@ describe('session lifecycle', () => {
     ])
       expect(auth.safeRedirect(path)).toBe('/myboards');
   });
+  it('preserves the series route and its UUID deep link', () => {
+    const path = '/my-series/11111111-1111-1111-1111-111111111111';
+    expect(auth.safeRedirect('/my-series')).toBe('/my-series');
+    expect(auth.safeRedirect(path)).toBe(path);
+    expect(auth.safeRedirect(path + '?redirect=//evil')).toBe('/myboards');
+    expect(auth.safeRedirect('/my-series/not-a-series')).toBe('/myboards');
+  });
 });

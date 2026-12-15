@@ -5,9 +5,13 @@ const { X509Certificate } = require('node:crypto');
 const { rootCertificates } = require('node:tls');
 const YAML = require('yaml');
 const { normalizeBasePath, appPath } = require('./app-path.cjs');
-const { normalizeAiSummaryConfig } = require('./ai-summary-config.cjs');
+const {
+  normalizeAiAnalyticsConfig,
+  normalizeAiSummaryConfig,
+} = require('./ai-summary-config.cjs');
 
 const DEFAULT_CONFIG_PATH = '/config/config.yml';
+let legacyProxyWarningLogged = false;
 function fail(key, code = 'INVALID') {
   throw new Error(`CONFIG_${code} ${key}`);
 }
@@ -132,7 +136,11 @@ function tlsSettings(input, key, active, configDirectory) {
   return { rejectUnauthorized, ca, ...(caFile ? { caFile } : {}) };
 }
 function validateConfig(raw, configDirectory = '.') {
-  object(raw, ['version', 'app', 'database', 'auth', 'boards', 'ai'], 'config');
+  object(
+    raw,
+    ['version', 'app', 'database', 'auth', 'boards', 'ai', 'integrations'],
+    'config',
+  );
   if (raw.version !== 1) fail('version');
   const app = object(
     raw.app,
@@ -360,12 +368,32 @@ function validateConfig(raw, configDirectory = '.') {
     enabled: sslEnabled,
     ...tlsSettings(ssl, 'database.ssl', sslEnabled, configDirectory),
   };
-  const ai = object(raw.ai === undefined ? {} : raw.ai, ['summary'], 'ai');
+  const ai = object(
+    raw.ai === undefined ? {} : raw.ai,
+    ['summary', 'analytics'],
+    'ai',
+  );
+  const integrations = object(
+    raw.integrations === undefined ? {} : raw.integrations,
+    ['proxy'],
+    'integrations',
+  );
+  const transportOptions = {
+    sharedProxy: integrations.proxy,
+    resolveCa: (caFile, key) =>
+      tlsSettings({ caFile }, key, true, configDirectory).ca,
+  };
+  const summary = normalizeAiSummaryConfig(ai.summary, transportOptions);
   resolved.ai = {
-    summary: normalizeAiSummaryConfig(ai.summary, {
-      resolveCa: (caFile, key) =>
-        tlsSettings({ caFile }, key, true, configDirectory).ca,
+    summary,
+    analytics: normalizeAiAnalyticsConfig(ai.analytics, {
+      ...transportOptions,
+      legacyProxy: ai.summary?.proxy,
+      trustProfiles: ai.summary?.trustProfiles,
     }),
+  };
+  resolved.integrations = {
+    proxy: integrations.proxy === undefined ? null : summary.proxy,
   };
   return freeze(resolved);
 }
@@ -403,7 +431,17 @@ function loadConfig(configPath = DEFAULT_CONFIG_PATH) {
   } catch {
     fail('file', 'YAML_INVALID');
   }
-  return validateConfig(raw, path.dirname(path.resolve(configPath)));
+  const config = validateConfig(raw, path.dirname(path.resolve(configPath)));
+  if (
+    !legacyProxyWarningLogged &&
+    Object.hasOwn(raw.ai?.summary ?? {}, 'proxy')
+  ) {
+    legacyProxyWarningLogged = true;
+    console.warn(
+      '[WARN] ai.summary.proxy is deprecated. Move the proxy configuration to integrations.proxy.',
+    );
+  }
+  return config;
 }
 function parseConfigArgs(values, allowOther = false) {
   let configPath = DEFAULT_CONFIG_PATH,

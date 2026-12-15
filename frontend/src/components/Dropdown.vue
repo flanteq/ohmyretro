@@ -5,6 +5,7 @@ const props = defineProps({
   label: String,
   triggerClass: { type: String, default: 'dropdown-trigger' },
   disabled: Boolean,
+  actionMenu: Boolean,
   preserveFocus: Boolean,
   align: { type: String, default: 'start' },
   beforeOpen: Function,
@@ -259,6 +260,7 @@ defineExpose({ close, focusFirst });
         :id="id"
         ref="menu"
         class="dropdown-menu"
+        :class="{ 'dropdown-actions': actionMenu }"
         role="menu"
         :aria-label="label"
         :style="position"

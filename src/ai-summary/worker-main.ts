@@ -15,6 +15,7 @@ import { AiSummaryService } from './service';
 import { AiSummaryWorker } from './worker-engine';
 import type { SummaryExecutor } from './types';
 import { NativeSummaryExecutor } from './executor';
+import { runAnalyticsWorker } from '../ai-analytics/worker-runtime';
 
 // This entry never migrates the database. AI OFF exits before any PG/network I/O.
 export async function workerMain(
@@ -23,9 +24,11 @@ export async function workerMain(
   signal?: AbortSignal,
 ) {
   const config = loadConfig(parseConfigArgs(argv).configPath);
-  if (!config.ai?.summary.enabled) return;
-  const selectedExecutor =
-    executor ?? new NativeSummaryExecutor(config.ai.summary);
+  const summaryConfig = config.ai?.summary;
+  if (!summaryConfig?.enabled && !config.ai?.analytics?.enabled) return;
+  const selectedExecutor = summaryConfig?.enabled
+    ? (executor ?? new NativeSummaryExecutor(summaryConfig))
+    : undefined;
   const pool = new Pool(
     databaseConfig(config.database, {
       max: 5,
@@ -59,8 +62,9 @@ export async function workerMain(
       sessions,
       config,
     );
-    await service.onApplicationBootstrap();
+    if (selectedExecutor) await service.onApplicationBootstrap();
     const loop = async () => {
+      if (!selectedExecutor) return;
       const worker = new AiSummaryWorker(service, selectedExecutor);
       while (!abort.signal.aborted && !signal?.aborted) {
         if (!(await worker.runOne(abort.signal)))
@@ -75,7 +79,17 @@ export async function workerMain(
           });
       }
     };
-    const loops = [loop(), loop()];
+    const loops = selectedExecutor ? [loop(), loop()] : [];
+    if (config.ai?.analytics?.enabled) {
+      loops.push(
+        runAnalyticsWorker(config, service, sessions, abort.signal).catch(
+          () => {
+            if (!abort.signal.aborted)
+              console.warn('AI_ANALYTICS_WORKER_UNAVAILABLE');
+          },
+        ),
+      );
+    }
     try {
       await Promise.all(loops);
     } catch (error) {

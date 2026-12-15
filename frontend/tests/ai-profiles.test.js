@@ -17,6 +17,18 @@ describe('provider names in the consent dialog', () => {
     expect(
       aiRouteProviderLabel({
         ...compatible,
+        recipient: 'https://api.openai.com/v1',
+      }),
+    ).toBe('OpenAI');
+    expect(
+      aiRouteProviderLabel({
+        ...compatible,
+        recipient: 'https://unrelated.invalid/v1',
+      }),
+    ).toBe('OpenAI-compatible');
+    expect(
+      aiRouteProviderLabel({
+        ...compatible,
         recipient: { ...compatible.recipient, basePath: '/' },
       }),
     ).toBe('OpenAI-compatible');
@@ -130,4 +142,35 @@ describe('per-run summary profile choice', () => {
     const unavailable = { ...options, system: { ...exhausted, route: null } };
     expect(initialRouteChoice(unavailable, choices(unavailable))).toBe('');
   });
+});
+
+it('a shared summary route accepts legacy grants and excludes both analytics operations', () => {
+  const legacy = { grantId: 'old', remaining: 1, available: true },
+    options = {
+      sharedProfiles: [
+        legacy,
+        {
+          ...legacy,
+          grantId: 'summary',
+          operation: 'summary',
+          profileType: 'generative',
+        },
+        {
+          ...legacy,
+          grantId: 'other',
+          operation: 'analytics_generative',
+          profileType: 'generative',
+        },
+        {
+          ...legacy,
+          grantId: 'vectors',
+          operation: 'analytics_embedding',
+          profileType: 'embedding',
+        },
+      ],
+    };
+  expect(choices(options).map((row) => row.selection.grantId)).toEqual([
+    'old',
+    'summary',
+  ]);
 });

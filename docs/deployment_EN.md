@@ -58,6 +58,21 @@ with the same directory:
 docker compose --profile ai up -d --build --force-recreate
 ```
 
+For [series analytics](configuration_EN.md#aianalytics), use a PostgreSQL
+installation with pgvector available. Apply the standard app migrations first.
+Have the database operator run `CREATE EXTENSION IF NOT EXISTS vector;` in the
+application database, then apply the optional analytics migrations with the
+same image and application configuration:
+
+```sh
+docker compose --profile ai run --rm --entrypoint node ai-worker \
+  scripts/migrate.cjs --analytics --config /config/config.yml
+```
+
+Set `ai.analytics.enabled: true` and recreate the API and AI worker. The
+analytics executor and the summary executor share the existing worker service
+and consume separate queues. There is one active analytics job per database.
+
 The API applies migrations; the worker only checks that the required schema
 version is ready. `--force-recreate` ensures both processes read the new
 configuration if the application was already running before AI was enabled.

@@ -20,6 +20,7 @@ export type AiDefaultRoute = Readonly<{
   accountId?: string;
   auth: Readonly<{ mode: AiAuthMode; apiKey?: string }>;
   transport: Readonly<{ mode: AiTransportMode; apiTrustProfile: string }>;
+  allowForAnalytics?: boolean;
 }>;
 export type AiProxy = Readonly<{
   type: 'http' | 'https' | 'socks5';
@@ -61,6 +62,21 @@ export type AiSummaryConfig = Readonly<{
   worker: Readonly<{ attemptTimeoutSeconds: number }>;
   quotas: Readonly<{ systemDailyLimit: number }>;
 }>;
+export type AiAnalyticsConfig = Readonly<{
+  enabled: boolean;
+  embedding: Readonly<{
+    default: AiDefaultRoute | null;
+    quotas: AiSummaryConfig['quotas'];
+  }>;
+  egress: AiSummaryConfig['egress'];
+  proxy: AiProxy | null;
+  trustProfiles: AiSummaryConfig['trustProfiles'];
+}>;
+type TransportNormalizationOptions = {
+  resolveCa?: (name: string, key: string) => readonly string[];
+  systemRoots?: readonly string[];
+  sharedProxy?: unknown;
+};
 export const DISABLED_AI_SUMMARY: AiSummaryConfig;
 export function validateProviderOverride(input: unknown): ProviderOverride;
 export function validateSavedProviderOverride(
@@ -68,8 +84,12 @@ export function validateSavedProviderOverride(
 ): SavedProviderOverride;
 export function normalizeAiSummaryConfig(
   input: unknown,
-  options?: {
-    resolveCa?: (name: string, key: string) => readonly string[];
-    systemRoots?: readonly string[];
-  },
+  options?: TransportNormalizationOptions,
 ): AiSummaryConfig;
+export function normalizeAiAnalyticsConfig(
+  input: unknown,
+  options?: TransportNormalizationOptions & {
+    legacyProxy?: unknown;
+    trustProfiles?: unknown;
+  },
+): AiAnalyticsConfig;

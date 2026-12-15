@@ -3,7 +3,6 @@ import {
   appPath,
   logicalPath,
 } from '../../scripts/app-path.cjs';
-import { validateConfig } from '../../scripts/app-config.cjs';
 import { testConfig } from '../../test/config-fixture';
 import { renderShell } from '../frontend/shell';
 import { avatarVersionUrl } from '../auth/avatar.util';
@@ -60,17 +59,13 @@ describe('Installation basePath configuration and projections', () => {
   it.each(['', '/google', '/tools/retro'])(
     'consumes a denied uppercase OAuth callback using the route provider under %p',
     async (basePath) => {
-      const config = testConfig({ app: { basePath } });
-      const enabled = validateConfig({
-        ...config,
-        auth: {
-          ...config.auth,
-          google: {
-            enabled: true,
-            clientId: 'synthetic',
-            clientSecret: 'synthetic',
-            callbackUrl: `http://localhost:3000${basePath}/api/auth/google/callback`,
-          },
+      const enabled = testConfig({
+        app: { basePath },
+        google: {
+          enabled: true,
+          clientId: 'synthetic',
+          clientSecret: 'synthetic',
+          callbackUrl: `http://localhost:3000${basePath}/api/auth/google/callback`,
         },
       });
       const consume = jest.fn().mockResolvedValue(false);
@@ -138,33 +133,27 @@ describe('Installation basePath configuration and projections', () => {
     );
   });
   it('keeps root callback compatibility and validates enabled mounted callbacks only', () => {
-    const config = testConfig();
     const google = {
       enabled: true,
       clientId: 'synthetic',
       clientSecret: 'synthetic',
       callbackUrl: 'http://localhost:3000/custom-callback',
     };
-    expect(
-      validateConfig({ ...config, auth: { ...config.auth, google } }).auth
-        .google.callbackUrl,
-    ).toBe(google.callbackUrl);
-    const mounted = {
-      ...config,
-      app: { ...config.app, basePath: '/retro' },
-      auth: { ...config.auth, google },
-    };
-    expect(() => validateConfig(mounted)).toThrow(
+    expect(testConfig({ google }).auth.google.callbackUrl).toBe(
+      google.callbackUrl,
+    );
+    const mounted = { app: { basePath: '/retro' }, google: { ...google } };
+    expect(() => testConfig(mounted)).toThrow(
       'CONFIG_INVALID auth.google.callbackUrl',
     );
-    mounted.auth.google.callbackUrl =
+    mounted.google.callbackUrl =
       'http://localhost:3000/retro/api/auth/google/callback';
-    expect(validateConfig(mounted).auth.google.callbackUrl).toBe(
-      mounted.auth.google.callbackUrl,
+    expect(testConfig(mounted).auth.google.callbackUrl).toBe(
+      mounted.google.callbackUrl,
     );
-    mounted.auth.google.enabled = false;
-    mounted.auth.google.callbackUrl = google.callbackUrl + '?unused=true';
-    expect(validateConfig(mounted).auth.google.enabled).toBe(false);
+    mounted.google.enabled = false;
+    mounted.google.callbackUrl = google.callbackUrl + '?unused=true';
+    expect(testConfig(mounted).auth.google.enabled).toBe(false);
   });
   it('strips only an exact prefix boundary and preserves query-independent classification', () => {
     expect(logicalPath('/retro', '/retro/api/auth/me?ignored=/api')).toBe(

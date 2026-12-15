@@ -1,7 +1,7 @@
 'use strict';
 const { validateConfig } = require('../app-config.cjs');
 // Harness-only conversion. Production accepts structured YAML, never this URL.
-function testConfigForDatabase(value, options = {}) {
+function rawTestConfigForDatabase(value, options = {}) {
   const url = new URL(value);
   if (
     !['postgres:', 'postgresql:'].includes(url.protocol) ||
@@ -12,7 +12,7 @@ function testConfigForDatabase(value, options = {}) {
     url.hash
   )
     throw Error('ISOLATED_APP_CONFIG_TARGET_REQUIRED');
-  return validateConfig({
+  return {
     version: 1,
     app: {
       basePath: options.basePath ?? '',
@@ -31,7 +31,10 @@ function testConfigForDatabase(value, options = {}) {
       password: decodeURIComponent(url.password),
     },
     auth: { jwtSecret: 'isolated-test-only' },
-  });
+  };
+}
+function testConfigForDatabase(value, options) {
+  return validateConfig(rawTestConfigForDatabase(value, options));
 }
 module.exports = { testConfigForDatabase };
 if (require.main === module) {
@@ -41,7 +44,8 @@ if (require.main === module) {
   if (!file || process.argv.length !== 3)
     throw Error('TEST_CONFIG_PATH_REQUIRED');
   // This is explicitly invoked CI setup, not application ENV fallback.
-  const config = testConfigForDatabase(process.env.CI_APP_DATABASE_URL);
+  const config = rawTestConfigForDatabase(process.env.CI_APP_DATABASE_URL);
+  validateConfig(config);
   const directory = path.dirname(file);
   fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
   fs.mkdirSync(path.join(directory, 'certs'), { recursive: true, mode: 0o700 });

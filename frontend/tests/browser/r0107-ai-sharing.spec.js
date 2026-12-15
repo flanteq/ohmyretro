@@ -1,5 +1,10 @@
 import { expect, test } from '@playwright/test';
-import { aiActor, aiBoard, openAiViewer } from './r16-ai-summary-fixture';
+import {
+  aiActor,
+  aiBoard,
+  consentTableValue,
+  openAiViewer,
+} from './r16-ai-summary-fixture';
 import {
   aiProfilesFixture,
   detailedProfileId,
@@ -166,10 +171,7 @@ test('request by exact ID without a local or server route, then select and confi
   });
   await expect(requestButton).toHaveCount(0);
   await viewer.getByRole('button', { name: 'Create again' }).click();
-  const setup = viewer
-    .locator('dt')
-    .filter({ hasText: /^AI profiles$/ })
-    .locator('xpath=following-sibling::dd[1]');
+  const setup = consentTableValue(viewer.getByRole('table'), 'AI profiles');
   await expect(
     setup.getByRole('link', { name: 'Create an AI profile' }),
   ).toBeVisible();
@@ -204,32 +206,26 @@ test('request by exact ID without a local or server route, then select and confi
   );
   await page.evaluate(() => window.dispatchEvent(new Event('focus')));
   await granted;
-  const choice = viewer.getByRole('button', { name: /^AI connection/ });
+  const choice = viewer.getByRole('button', { name: /^Profile/ });
   const sharedLabel = 'Delegated (Morgan) · Team summaries · Quota: 2';
   await choice.click();
   await viewer
     .getByRole('menuitemradio', { name: sharedLabel, exact: true })
     .click();
-  await expect(choice).toHaveAccessibleName('AI connection: ' + sharedLabel);
+  await expect(choice).toHaveAccessibleName('Profile: ' + sharedLabel);
   await expect(
     viewer.getByText('https://team.example/v1', { exact: false }),
   ).toBeVisible();
-  const meta = viewer.locator('dl.ai-route-meta');
-  const value = (label) =>
-    meta
-      .locator('dt')
-      .filter({ hasText: label })
-      .locator('xpath=following-sibling::dd[1]');
-  await expect(value(/^Owner$/)).toHaveText('Morgan');
+  const meta = viewer.getByRole('table');
+  const value = (label) => consentTableValue(meta, label);
+  await expect(value(/^Profile owner$/)).toHaveText('Morgan');
   await expect(value(/^Quota$/)).toHaveText('2');
   await expect(
-    meta.locator('dt').filter({ hasText: /^(Scope|Runs remaining)$/ }),
+    meta.getByRole('rowheader', { name: /^(Scope|Runs remaining)$/ }),
   ).toHaveCount(0);
-  expect((await meta.locator('dt').allTextContents()).slice(-3)).toEqual([
-    'Data',
-    'Quota',
-    'AI profiles',
-  ]);
+  expect(
+    (await meta.getByRole('rowheader').allTextContents()).slice(-3),
+  ).toEqual(['Data', 'Quota', 'AI profiles']);
   await expect(
     viewer.getByRole('button', { name: 'Send data and create' }),
   ).toBeEnabled();
@@ -253,7 +249,7 @@ test('request by exact ID without a local or server route, then select and confi
     await submit.click();
     await expect.poll(() => previews).toBe(2);
     await expect(choice).toHaveAccessibleName(
-      'AI connection: Delegated (Morgan) · Team summaries · Quota: 1',
+      'Profile: Delegated (Morgan) · Team summaries · Quota: 1',
     );
     await expect(submit).toBeDisabled();
     expect(jobAttempts).toEqual(['sample-preview-1']);
@@ -934,3 +930,100 @@ for (const width of [320, 390]) {
     });
   }
 }
+
+test('analytics-only grants filter by purpose and use analytics readiness, keeping the legacy approval body', async ({
+  page,
+}) => {
+  const fixtures = await aiProfilesFixture(page, {
+    analytics: true,
+    enabled: false,
+  });
+  const base = fixtures.profileState(fastProfileId);
+  const vectorId = '81000000-0000-4000-8000-000000000009';
+  const profiles = [
+    {
+      ...base,
+      id: vectorId,
+      type: 'embedding',
+      name: 'Vectors',
+      analyticsReadiness: { generationRouteReady: true },
+    },
+    {
+      ...base,
+      type: 'generative',
+      name: 'Report writer',
+      personalReadiness: { generationRouteReady: false },
+      analyticsReadiness: { generationRouteReady: true },
+    },
+  ];
+  await page.route('**' + profilesPath, (r) =>
+    r.fulfill({
+      json: {
+        profiles,
+        allowedTransportModes: ['direct'],
+        generativeEnabled: true,
+        generativeAllowedTransportModes: ['direct'],
+        embeddingEnabled: true,
+        embeddingAllowedTransportModes: ['global_proxy'],
+        cryptoAvailable: true,
+        globalEnabled: false,
+      },
+    }),
+  );
+  const pendingRows = ['embedding', 'generative'].map((type, i) => ({
+    ...pending,
+    id: i ? ownerId : grantId,
+    requester: profileOwner,
+    profileOwner: requester,
+    operation: 'analytics_' + type,
+    profileType: type,
+  }));
+  const approvals = [];
+  await page.route('**' + sharingPath, (r) =>
+    r.fulfill({
+      json: {
+        incoming: pendingRows.filter((row) => row.status === 'pending'),
+        outgoing: [],
+        pendingIncomingCount: pendingRows.filter(
+          (row) => row.status === 'pending',
+        ).length,
+      },
+    }),
+  );
+  await page.route('**' + sharingPath + '/*/accept', (r) => {
+    const row = pendingRows.find((item) => r.request().url().includes(item.id));
+    row.status = 'accepted';
+    approvals.push([row.operation, r.request().postDataJSON()]);
+    return r.fulfill({ json: { sharing: row } });
+  });
+  await page.goto('/profile?tab=ai');
+  await page.getByRole('button', { name: 'Requests: 2' }).click();
+  for (const [operation, label, profile] of [
+    ['embedding', 'card embeddings', profiles[0]],
+    ['generative', 'report generation', profiles[1]],
+  ]) {
+    const row = page
+      .locator('.sharing-list li')
+      .filter({ hasText: 'Series analytics · ' + label });
+    await row
+      .getByRole('button', { name: 'Share a connection', exact: true })
+      .click();
+    const dialog = page.getByRole('dialog', { name: 'Share a connection' });
+    await expect(dialog.getByText('Series analytics · ' + label)).toBeVisible();
+    await dialog
+      .getByRole('button', { name: /Your (embedding|generative) profile:/ })
+      .click();
+    await expect(
+      dialog.getByRole('menuitemradio', { name: /Report writer|Vectors/ }),
+    ).toHaveCount(1);
+    await dialog
+      .getByRole('menuitemradio', { name: new RegExp(profile.name) })
+      .click();
+    await dialog.getByRole('button', { name: 'Allow runs' }).click();
+    await expect(dialog).toHaveCount(0);
+    expect(approvals.at(-1)).toEqual([
+      'analytics_' + operation,
+      { profileId: profile.id, expectedProfileRevision: '1', limit: 1 },
+    ]);
+  }
+});

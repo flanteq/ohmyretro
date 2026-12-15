@@ -185,9 +185,25 @@ background cleanup permanently removes the data. The trash does not replace a
 database backup. Guest boards are deleted without using the trash under the
 existing rules.
 
+## integrations.proxy
+
+Optional outgoing proxy shared by integrations. Set `type` (`http`, `https`,
+or `socks5`), `host`, and `port`. `auth` takes `username` and `password`.
+`allowPublicAddresses` defaults to `false` and `allowedCidrs` to `[]` for the
+proxy itself. Supply either explicit proxy addresses or allow public addresses.
+Authentication over HTTP or SOCKS5 requires `allowInsecureAuth: true` and
+explicit proxy CIDRs. Each integration sets its own `egress.requireProxy` and
+list of allowed service endpoints.
+
+Existing `ai.summary.proxy` settings still work if `integrations.proxy` is
+omitted. A configured `integrations.proxy` takes precedence in full. An explicit
+`null` selects no proxy and also takes precedence. Loading the legacy key logs
+`[WARN] ai.summary.proxy is deprecated. Move the proxy configuration to integrations.proxy.`
+once per process.
+
 ## ai.summary
 
-This section is optional: AI features are disabled without it. Normal installation,
+This section is optional: AI summaries are disabled without it. Normal installation,
 sign-in, boards and export settings do not require AI provider keys. Viewing a
 saved result and cancelling a pending job do not require available encryption keys.
 
@@ -204,10 +220,6 @@ server configuration; user actions are covered in the [AI summary guide](ai-summ
 | `encryption.keys` | Up to 8 keys in the form `k1: BASE64`; each contains 32 random bytes |
 | `encryption.identityKey` | Separate 32 random bytes in Base64, a stable key for confirmations and internal route identifiers |
 | `default` | Optional shared provider: `provider`, `model`, `baseUrl`, `auth`, `transport`; also `accountId` for Cloudflare |
-| `proxy` | One shared proxy: `type` (`http`, `https`, `socks5`), `host`, `port`, optional `auth` with `username`/`password`, `trustProfile` and its own address policy |
-| `proxy.allowPublicAddresses` | Default `false`; allows public addresses of the proxy itself |
-| `proxy.allowedCidrs` | Default `[]`; explicit IPs/CIDRs of the proxy itself, separate from model addresses |
-| `proxy.allowInsecureAuth` | Default `false`; permits authentication over insecure HTTP/SOCKS5 only together with explicit proxy CIDRs |
 | `trustProfiles` | Named sets of trusted CAs; default `public: {systemRoots: true}`. Profile fields: `systemRoots`, `caFile` from `/config/certs` |
 | `egress.requireProxy` | Default `false`; prohibits selecting a direct connection when `true` |
 | `egress.rules` | Allowed API endpoints: `id`, exact `endpointOrigin`, path prefix `basePath`, `allowPublicAddresses` and `allowedCidrs`. Default `[]` prohibits new routes |
@@ -299,24 +311,28 @@ egress:
 ```
 
 Replace the hostname and IP with your own model's addresses. A shared HTTPS
-proxy with a separate corporate CA can be configured as follows:
+proxy with a separate corporate CA can be configured at the root of the file:
 
 ```yaml
-proxy:
-  type: https
-  host: proxy.example.invalid
-  port: 8443
-  auth: {username: USERNAME, password: REPLACE_ME}
-  trustProfile: corporate
-  allowedCidrs: ["10.20.0.5/32"]
-trustProfiles:
-  public: {systemRoots: true}
-  corporate: {caFile: corporate-ca.pem}
+integrations:
+  proxy:
+    type: https
+    host: proxy.example.invalid
+    port: 8443
+    auth: {username: USERNAME, password: REPLACE_ME}
+    trustProfile: corporate
+    allowedCidrs: ["10.20.0.5/32"]
+ai:
+  summary:
+    trustProfiles:
+      public: {systemRoots: true}
+      corporate: {caFile: corporate-ca.pem}
 ```
 
-Both snippets belong inside `ai.summary`; they do not replace the other settings
-or enable AI features automatically. To require the proxy, add
-`egress.requireProxy: true` and `default.transport.mode: global_proxy`.
+Add the first snippet to `ai.summary` for the direct route example. Merge the
+second snippet into the root configuration for the proxy example. To require the
+proxy for summaries, set `ai.summary.egress.requireProxy: true` and, for the
+shared summary provider, select `ai.summary.default.transport.mode: global_proxy`.
 
 ### Model protocols and limitations
 
@@ -358,6 +374,27 @@ boards, in `app.displayTimeZone`. Set `ai.summary.quotas.systemDailyLimit` in YA
 to an integer from 1 to 1000. Using a personal provider/endpoint removes this
 quota while preserving the other limits. The
 debugging exception is described in the [development guide](development_EN.md).
+
+## ai.analytics
+
+Series analytics is optional and disabled by default. It requires the
+`vector` extension and the analytics schema in the application database.
+If these are unavailable, startup reports analytics as unavailable. The same
+AI worker container runs the separate analytics and summary queues. Prepare the
+database as described in [Deployment](deployment_EN.md#optional-ai-worker).
+
+| Field | Purpose |
+| --- | --- |
+| `enabled` | Enables series analytics after the database is ready |
+| `embedding.default` | Optional system OpenAI-compatible embedding route with `provider`, `model`, `baseUrl`, `auth` and `transport` |
+| `embedding.quotas.systemDailyLimit` | Default 1. Integer 1–1000 embedding stage runs per owner per calendar day |
+| `egress.requireProxy`, `egress.rules` | Analytics connection policy for both stages. Uses `integrations.proxy` and the trust profiles configured under `ai.summary` |
+
+Set `ai.summary.default.allowForAnalytics: true` to offer the system
+generation route in series analytics. Its daily quota is shared with summaries.
+Personal routes use the configured AI keyring. A confirmed stage can use several
+bounded requests and counts once toward its applicable quota when its first
+request is authorised. A fully cached embedding stage makes no external request.
 
 ## Migrating from the previous ENV configuration
 

@@ -53,6 +53,7 @@ onBeforeUnmount(() => {
     trigger-class="icon-button"
     :label="t('app.actions')"
     align="end"
+    action-menu
     :disabled="disabled || !current()"
     :before-open="prepare"
     @close="cancelPreparation"

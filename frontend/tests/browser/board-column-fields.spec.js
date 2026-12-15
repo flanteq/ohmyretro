@@ -44,8 +44,8 @@ for (const [index, width] of [1440, 430, 390, 360, 320].entries()) {
         );
         async function verifyColors(dialog, surface) {
           const selector = dialog.locator('.column-color-select').first();
-          const trigger = selector.locator('.dropdown-trigger');
-          const label = trigger.locator('.dropdown-value');
+          const trigger = selector.locator('.choice-trigger');
+          const label = trigger.locator('.choice-label');
           const swatch = trigger.locator('.color-swatch');
           const compact = width <= 600;
           if (compact) {
@@ -86,6 +86,9 @@ for (const [index, width] of [1440, 430, 390, 360, 320].entries()) {
               .getByRole('menuitemradio')
               .filter({ has: page.locator(`[data-color="${color}"]`) });
             const expected = (await option.innerText()).trim();
+            expect((await option.boundingBox()).height).toBeGreaterThanOrEqual(
+              40,
+            );
             await expect(
               option.getByText(expected, { exact: true }),
             ).toBeVisible();
@@ -135,7 +138,7 @@ for (const [index, width] of [1440, 430, 390, 360, 320].entries()) {
           names.evaluateAll((inputs) => inputs.map((input) => input.value));
         const swatches = () =>
           rows
-            .locator('.dropdown-trigger .color-swatch')
+            .locator('.choice-trigger .color-swatch')
             .evaluateAll((nodes) => nodes.map((node) => node.dataset.color));
         const boardName = dialog.locator('input[autofocus]');
         await expect(rows).toHaveCount(3);
@@ -144,7 +147,7 @@ for (const [index, width] of [1440, 430, 390, 360, 320].entries()) {
         await expect(rows.getByRole('checkbox')).toHaveCount(0);
         await verifyColors(dialog, 'create');
         const selector = dialog.getByRole('button', {
-          name: ru ? /Шаблон ретро/ : /Retro template/,
+          name: ru ? /^Шаблон ретро: / : /^Retro template: /,
         });
         await selector.click();
         await page

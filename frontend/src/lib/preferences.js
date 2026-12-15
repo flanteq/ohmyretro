@@ -6,6 +6,7 @@ export const DEFAULT_VISUAL_STYLE = 'classic';
 const palettesByStyle = new Map([
   [DEFAULT_VISUAL_STYLE, PALETTE_PRESETS.map(({ value }) => value)],
   ['folio', []],
+  ['alloy', []],
 ]);
 export const VISUAL_STYLES = Object.freeze([...palettesByStyle.keys()]);
 

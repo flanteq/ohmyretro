@@ -2,6 +2,7 @@
 import {
   ref,
   reactive,
+  inject,
   computed,
   onMounted,
   onBeforeUnmount,
@@ -10,12 +11,14 @@ import {
   useId,
   shallowRef,
 } from 'vue';
+import { mySeriesKey } from '../lib/my-series';
 import { api, createBoardApiScope, cancelledRequest } from '../lib/api';
 import { boardGeneration, sameLifecycle } from '../lib/board-lifecycle';
 import { boardCommandApplied, boardCommandError } from '../lib/board-command';
 import {
   session,
   report,
+  reportMessage,
   notify,
   captureSession,
   isSessionCurrent,
@@ -30,8 +33,10 @@ import {
 } from '../lib/display-time';
 import { preferences } from '../lib/preferences';
 import Icon from '../components/Icon.vue';
+import Pagination from '../components/Pagination.vue';
 import HintTooltip from '../components/HintTooltip.vue';
 import CreateBoard from '../components/CreateBoard.vue';
+import RenameDialog from '../components/RenameDialog.vue';
 import BoardCapacity from '../components/BoardCapacity.vue';
 import DateRangePicker from '../components/DateRangePicker.vue';
 import { createBoardCapacity } from '../lib/board-capacity';
@@ -73,8 +78,12 @@ const groups = ref([]),
   failed = ref(false),
   creating = ref(false),
   actionId = ref(null);
+const boardPagination = computed(
+  () => groups.value.find((group) => group.id === 'all')?.pagination,
+);
 const actionItemsBoard = ref(null),
   actionItemsSeries = ref(null),
+  renamingBoard = shallowRef(null),
   continuingBoard = ref(null),
   historyBoard = ref(null);
 const trashOpen = ref(false),
@@ -285,9 +294,9 @@ function filtersEscape(event) {
   filtersOpen.value = false;
   filtersButton.value?.focus({ preventScroll: true });
 }
-function jumpToPage(group) {
+function jumpToPage() {
   const page = Number(pageTarget.value);
-  if (Number.isSafeInteger(page) && page > 0) load(group.id, page);
+  if (Number.isSafeInteger(page) && page > 0) load('all', page);
 }
 function removeFilter(key) {
   if (key === 'actionItems') actionItemsFilter.value = 'all';
@@ -305,6 +314,36 @@ function actionItemsChanged() {
   load();
 }
 const actorId = session.user.id;
+watch(groups, () => {
+  const target = renamingBoard.value;
+  if (!target) return;
+  const current = groups.value.some((group) =>
+    group.boards.some(
+      (board) =>
+        board.id === target.id &&
+        board.role === 'owner' &&
+        sameLifecycle(boardGeneration(board), boardGeneration(target)),
+    ),
+  );
+  if (!current) renamingBoard.value = null;
+});
+async function finishRename(saved) {
+  renamingBoard.value = null;
+  if (saved) {
+    for (const group of groups.value) {
+      const board = group.boards.find((row) => row.id === saved.id);
+      if (board) board.name = saved.name;
+    }
+    nextTick(measureTitles);
+  }
+  // A rename can remove the tile from the current search. Do not reuse a read
+  // that started before the change, even if its query was identical.
+  capacity.invalidateReads();
+  await load(undefined, undefined, true);
+  await nextTick();
+  if (isCurrent() && document.activeElement === document.body)
+    filtersButton.value?.focus({ preventScroll: true });
+}
 const boardNoticeText = computed(() => {
   const notice = boardNotice.value;
   if (notice?.actorId !== actorId) return '';
@@ -597,7 +636,9 @@ watch(
   },
   { flush: 'post' },
 );
+const mySeries = inject(mySeriesKey);
 function trashChanged() {
+  mySeries.refresh();
   trashAvailability(null);
   actionItemsChanged();
 }
@@ -698,8 +739,10 @@ watch(
 );
 onBeforeUnmount(() => capacity.dispose());
 onBeforeUnmount(() => mutate.dispose());
+let dismissRefreshError;
 onBeforeUnmount(() => {
   disposed = true;
+  dismissRefreshError?.();
   closeAi();
   clearTimeout(aiPoll);
 });
@@ -761,6 +804,8 @@ async function load(group, page, quiet = false) {
       seriesOptions.value = result.seriesOptions || [];
       resultsFiltered.value = filtered;
       loaded.value = true;
+      dismissRefreshError?.();
+      dismissRefreshError = undefined;
       for (const column of result.columns)
         pages[column.id] = column.pagination.page;
       pageTarget.value = String(pages.all);
@@ -770,7 +815,9 @@ async function load(group, page, quiet = false) {
       return;
     if (blocking) {
       failed.value = !groups.value.length;
-      report(error);
+      dismissRefreshError?.();
+      const message = !failed.value && reportMessage(error);
+      dismissRefreshError = message ? notify(message, true) : undefined;
     }
   } finally {
     if (isCurrent() && sequence === loadSequence) {
@@ -791,6 +838,7 @@ async function action(board, kind) {
         report(boardCommandError(outcome));
       if (outcome && isCurrent()) {
         refreshTrashAvailability();
+        if (board.series) mySeries.refresh();
         await load();
       }
     } catch (error) {
@@ -1132,12 +1180,9 @@ onBeforeUnmount(() => {
     <div v-if="loading && !loaded" class="loading-state" role="status">
       {{ t('app.loading') }}
     </div>
-    <div v-else-if="failed" class="empty-state">
-      <h2>{{ t('app.unavailable') }}</h2>
-      <button class="button secondary" @click="load()">
-        {{ t('app.retry') }}
-      </button>
-    </div>
+    <p v-else-if="failed" class="empty-state" role="alert">
+      {{ t('app.unavailable') }}
+    </p>
     <template v-else
       ><section
         v-for="group in groups"
@@ -1394,6 +1439,18 @@ onBeforeUnmount(() => {
                       v-if="board.role === 'owner'"
                       type="button"
                       role="menuitem"
+                      :disabled="actionId === board.id"
+                      @click="
+                        close(true);
+                        renamingBoard = board;
+                      "
+                    >
+                      <Icon name="edit" :size="16" />{{ t('app.rename') }}
+                    </button>
+                    <button
+                      v-if="board.role === 'owner'"
+                      type="button"
+                      role="menuitem"
                       :disabled="
                         actionId === board.id ||
                         (board.phase === 'closed' && aiActive(board.aiSummary))
@@ -1447,58 +1504,32 @@ onBeforeUnmount(() => {
             </p>
           </article>
         </div>
-        <nav
-          v-if="group.pagination.pages > 1"
-          class="pagination myboards-pagination"
-          :aria-label="t('app.series.pagination')"
-        >
-          <button
-            type="button"
-            class="icon-button"
-            :disabled="loading || group.pagination.page <= 1"
-            :aria-label="t('app.back')"
-            @click="load(group.id, group.pagination.page - 1)"
-          >
-            <Icon name="back" />
-          </button>
-          <span class="myboards-page-position"
-            >{{ group.pagination.page }} / {{ group.pagination.pages }}</span
-          >
-          <button
-            type="button"
-            class="icon-button"
-            :disabled="
-              loading || group.pagination.page >= group.pagination.pages
-            "
-            :aria-label="t('app.continue')"
-            @click="load(group.id, group.pagination.page + 1)"
-          >
-            <Icon name="next" />
-          </button>
-          <form class="myboards-page-jump" @submit.prevent="jumpToPage(group)">
-            <label
-              >{{ t('app.series.pageNumber')
-              }}<input
-                v-model="pageTarget"
-                type="number"
-                min="1"
-                step="1"
-                inputmode="numeric"
-                required
-                :disabled="loading"
-            /></label>
-            <button type="submit" class="button secondary" :disabled="loading">
-              {{ t('app.series.goToPage') }}
-            </button>
-          </form>
-        </nav>
-      </section></template
+      </section>
+    </template>
+    <footer
+      v-if="trashAvailable || boardPagination?.pages > 1"
+      class="myboards-list-footer"
     >
-    <div v-if="trashAvailable" class="board-trash-entry-footer">
-      <button class="text-button board-trash-entry" @click="openTrash">
+      <button
+        v-if="trashAvailable"
+        type="button"
+        class="text-button board-trash-entry"
+        @click="openTrash"
+      >
         <Icon name="delete" :size="16" />{{ t('app.trash.title') }}
       </button>
-    </div>
+      <Pagination
+        v-if="boardPagination?.pages > 1"
+        v-model:target="pageTarget"
+        class="myboards-pagination"
+        :label="t('app.series.pagination')"
+        :page="boardPagination.page"
+        :pages="boardPagination.pages"
+        :disabled="loading"
+        @change="load('all', $event)"
+        @jump="jumpToPage"
+      />
+    </footer>
     <BoardTrashDialog
       v-if="trashOpen && session.user?.type !== 'guest'"
       @close="closeTrash"
@@ -1510,6 +1541,14 @@ onBeforeUnmount(() => {
       :capacity="capacity.state"
       @refresh-capacity="refreshCapacity"
       @close="creating = false"
+    />
+    <RenameDialog
+      v-if="renamingBoard"
+      :key="renamingBoard.id"
+      :entity="renamingBoard"
+      @close="renamingBoard = null"
+      @saved="finishRename"
+      @denied="finishRename()"
     />
     <BoardActionItemsDialog
       v-if="actionItemsBoard"

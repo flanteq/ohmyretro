@@ -233,10 +233,12 @@ if (typeof window !== 'undefined') {
 export function notify(message, error = false) {
   const id = Date.now() + Math.random();
   toasts.push({ id, message, error });
-  setTimeout(() => {
+  function dismiss() {
     const index = toasts.findIndex((item) => item.id === id);
     if (index >= 0) toasts.splice(index, 1);
-  }, 6000);
+  }
+  setTimeout(dismiss, 6000);
+  return dismiss;
 }
 export function reportMessage(error) {
   if (error?.cancelled || session.suspended) return '';
@@ -252,9 +254,12 @@ export function report(error) {
 }
 export function safeRedirect(value) {
   return typeof value === 'string' &&
-    /^\/(?:myboards|profile|my-action-items(?:\?item=[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})?|board\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(?:\?item=[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})?)$/i.test(
+    (/^\/my-series(?:\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})?$/i.test(
       value,
-    )
+    ) ||
+      /^\/(?:myboards|profile|my-action-items(?:\?item=[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})?|board\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(?:\?item=[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})?)$/i.test(
+        value,
+      ))
     ? value
     : '/myboards';
 }

@@ -15,6 +15,7 @@ export interface MigrationLedgerRow {
 }
 
 export const LOCK: number[];
+export const ANALYTICS_VECTOR_SUPPORTED_SQL: string;
 export function validateSql(sql: string): void;
 export function loadManifest(directory: string): Promise<MigrationFile[]>;
 export function verifyLedger(
@@ -23,6 +24,7 @@ export function verifyLedger(
 ): void;
 export function runMigrations(options: {
   config: AppConfig;
+  analytics?: boolean;
   directory?: string;
   log?: (message: string) => void;
 }): Promise<void>;

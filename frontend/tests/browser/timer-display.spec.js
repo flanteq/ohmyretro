@@ -13,7 +13,7 @@ const running = (now, duration = 2) => ({
 async function assertInformation(page) {
   const indicator = pill(page);
   await expect(indicator).toBeVisible();
-  await expect(indicator.locator('.lucide-clock')).toBeVisible();
+  await expect(indicator.locator('[data-icon="clock"]')).toBeVisible();
   expect(
     await indicator.evaluate((node) => ({
       tag: node.tagName,
@@ -57,6 +57,14 @@ for (const sample of [
     role: 'observer',
     offset: -300_000,
   },
+  {
+    language: 'ru',
+    theme: 'light',
+    visualStyle: 'alloy',
+    width: 390,
+    role: 'owner',
+    offset: 0,
+  },
 ]) {
   test(`persistent timer information normal/presentation ${sample.language}/${sample.theme}/${sample.width}`, async ({
     page,
@@ -91,6 +99,22 @@ for (const sample of [
     );
     fixture.setTimer(running(base));
     await expect(pill(page)).toHaveText('2:00');
+    if (sample.visualStyle === 'alloy') {
+      await expect(pill(page)).toHaveAccessibleName(/2:00/);
+      await expect(pill(page).locator('.timer-value')).toHaveCSS(
+        'font-family',
+        /Alloy Segment/,
+      );
+      expect(
+        await page.evaluate(async () => {
+          await document.fonts.ready;
+          return [...document.fonts].some(
+            (face) =>
+              face.family === 'Alloy Segment' && face.status === 'loaded',
+          );
+        }),
+      ).toBe(true);
+    }
     await expect(pill(page).locator('.lucide-play')).toBeVisible();
     await expect(pill(page)).not.toHaveClass(/is-warning/);
     fixture.setTimer({ ...running(base), is_running: false, started_at: null });

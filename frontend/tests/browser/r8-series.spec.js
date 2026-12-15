@@ -26,6 +26,7 @@ async function fixture(page, options = {}) {
     errors = [],
     held = [];
   let version = '0',
+    boardTitle = 'Latest meeting',
     attached = options.attached !== false,
     continuationMode = 'next',
     canContinue = true,
@@ -72,7 +73,7 @@ async function fixture(page, options = {}) {
     phase: 'closed',
     createdAt: '2026-01-01T00:00:00Z',
   };
-  const tile = (name = 'Latest meeting') => ({
+  const tile = (name = boardTitle) => ({
     id: parentId,
     name,
     phase: 'closed',
@@ -111,6 +112,8 @@ async function fixture(page, options = {}) {
     const request = route.request(),
       url = new URL(request.url()),
       path = url.pathname;
+    if (path === '/api/boards/series/mine' && request.method() === 'GET')
+      return route.fulfill({ json: { series: [] } });
     requests.push({
       path,
       query: Object.fromEntries(url.searchParams),
@@ -127,10 +130,16 @@ async function fixture(page, options = {}) {
       body = { items: [], pagination: { total: 0, page: 1, pages: 1 } };
     else if (path === `/api/boards/${parentId}/view`)
       body = {
-        board: { id: parentId, name: 'Latest meeting' },
+        board: { id: parentId, name: boardTitle },
         needsAccess: false,
       };
-    else if (path === '/api/ui')
+    else if (
+      path === `/api/boards/${parentId}/name` &&
+      request.method() === 'PATCH'
+    ) {
+      boardTitle = request.postDataJSON().name;
+      body = { id: parentId, name: boardTitle };
+    } else if (path === '/api/ui')
       body = {
         providers: {},
         policies: {},
@@ -168,7 +177,7 @@ async function fixture(page, options = {}) {
                   },
                 ]
               : [
-                  tile(q || 'Latest meeting'),
+                  tile(q || boardTitle),
                   ...(options.sourceTile && sourceReadable
                     ? [
                         {
@@ -405,7 +414,7 @@ async function fixture(page, options = {}) {
         items: [
           {
             id: parentId,
-            name: 'Latest meeting',
+            name: boardTitle,
             phase: 'closed',
             createdAt: '2026-11-18T23:00:00Z',
           },
@@ -996,10 +1005,14 @@ test('stale task summary can open a now-empty current block; inherited page20 an
   await expect(
     page.locator('.current-action-items .action-item-row'),
   ).toHaveCount(0);
-  await block.getByRole('button', { name: 'Продолжить', exact: true }).click();
+  await block
+    .getByRole('button', { name: 'Следующая страница', exact: true })
+    .click();
   await expect.poll(mock.inheritedPage).toBe(2);
   await expect(block).toContainText('Very early obligation');
-  await block.getByRole('button', { name: 'Назад', exact: true }).click();
+  await block
+    .getByRole('button', { name: 'Предыдущая страница', exact: true })
+    .click();
   await expect.poll(mock.inheritedPage).toBe(1);
   await block.locator('.inherited-item-list .action-item-row').click();
   const detail = block.locator('.inherited-selected');
@@ -1082,9 +1095,8 @@ test('search combines all filters on unified page; late title response cannot ov
   const mock = await fixture(page);
   await page.goto('/myboards');
   await page
-    .locator('.board-section')
-    .first()
-    .getByRole('button', { name: 'Продолжить', exact: true })
+    .locator('.myboards-pagination')
+    .getByRole('button', { name: 'Следующая страница', exact: true })
     .click();
   await page.getByLabel('Название доски', { exact: true }).fill('50%_');
   await openFilters(page);
@@ -1889,6 +1901,28 @@ test('Continue optional password validates72UTF8 bytes and empty explicitly crea
   expect(mock.errors).toEqual([]);
 });
 
+test('the first MyBoards read failure announces one error and retries from the header', async ({
+  page,
+}) => {
+  await fixture(page);
+  const errorRoute = /\/api\/boards\/my(?:\?|$)/;
+  await page.route(errorRoute, (route) =>
+    route.fulfill({ status: 503, json: { code: 'SERVER_ERROR' } }),
+  );
+  await page.goto('/myboards');
+  const alert = page
+    .getByRole('alert')
+    .filter({ hasText: 'Не удалось загрузить данные' });
+  await expect(alert).toBeVisible();
+  await expect(
+    page.getByRole('button', { name: 'Повторить', exact: true }),
+  ).toHaveCount(0);
+  await page.unroute(errorRoute);
+  await page.locator('.myboards-refresh').click();
+  await expect(alert).toHaveCount(0);
+  await expect(page.locator('.board-tile').first()).toBeVisible();
+});
+
 test('one MyBoards header refresh preserves the unified page and updates capacity and lists', async ({
   page,
 }) => {
@@ -1900,8 +1934,12 @@ test('one MyBoards header refresh preserves the unified page and updates capacit
   await expect(group.locator('.board-tile-title').first()).toHaveText(
     'Meeting 1',
   );
-  await group.getByRole('button', { name: 'Продолжить', exact: true }).click();
-  await expect(group.locator('.pagination')).toContainText('2 / 2');
+  const pager = page.locator('.myboards-pagination');
+  await pager
+    .getByRole('button', { name: 'Следующая страница', exact: true })
+    .click();
+  await expect(pager.getByRole('spinbutton')).toHaveValue('2');
+  await expect(pager.locator('.pagination-position')).toHaveText('/ 2');
   await expect(group.locator('.board-tile')).toHaveCount(4);
   await expect(group.locator('.board-tile-title').first()).toHaveText(
     'Meeting 13',
@@ -1927,7 +1965,7 @@ test('one MyBoards header refresh preserves the unified page and updates capacit
   expect(latest).toEqual({ view: 'all', page: '2', actionItems: 'all' });
   expect(latest).not.toHaveProperty('ownerPage');
   expect(latest).not.toHaveProperty('participantPage');
-  await expect(group.locator('.pagination')).toContainText('2 / 2');
+  await expect(pager.getByRole('spinbutton')).toHaveValue('2');
   await expect(group.locator('.board-tile-title').first()).toHaveText(
     'Meeting 13',
   );
@@ -1935,6 +1973,59 @@ test('one MyBoards header refresh preserves the unified page and updates capacit
     /Слоты: 7 свободно.*Активных ретро: 1/,
   );
   expect(mock.errors).toEqual([]);
+});
+
+test.describe('board list footer on touch', () => {
+  test.use({ viewport: { width: 320, height: 900 }, hasTouch: true });
+
+  test('trash and page input share a row even at 320px', async ({ page }) => {
+    await fixture(page, { paged: true });
+    await page.route('**/api/boards/trash?*', (route) =>
+      route.fulfill({
+        json: { items: [], pagination: { total: 1, page: 1, pages: 1 } },
+      }),
+    );
+    await page.goto('/myboards');
+    const footer = page.locator('.myboards-list-footer');
+    const trash = footer.getByRole('button', { name: 'Корзина' });
+    const pager = footer.getByRole('navigation');
+    const jump = pager.getByRole('spinbutton', { name: 'Страница' });
+    await expect(trash).toBeVisible();
+    await expect(jump).toHaveValue('1');
+    const [trashBox, pagerBox, inputBox] = await Promise.all([
+      trash.boundingBox(),
+      pager.boundingBox(),
+      jump.boundingBox(),
+    ]);
+    expect(trashBox.x + trashBox.width).toBeLessThan(pagerBox.x);
+    expect(trashBox.y + trashBox.height / 2).toBeCloseTo(
+      pagerBox.y + pagerBox.height / 2,
+      0,
+    );
+    expect(inputBox.height).toBeCloseTo(40, 0);
+    expect(inputBox.width).toBeCloseTo(inputBox.height, 0);
+    await jump.fill('999');
+    const digitsFit = await jump.evaluate((input) => {
+      const style = getComputedStyle(input);
+      const ruler = document.createElement('canvas').getContext('2d');
+      ruler.font = `${style.fontSize} ${style.fontFamily}`;
+      const usableWidth =
+        input.getBoundingClientRect().width -
+        parseFloat(style.paddingLeft) -
+        parseFloat(style.paddingRight) -
+        parseFloat(style.borderLeftWidth) -
+        parseFloat(style.borderRightWidth);
+      return ruler.measureText(input.value).width <= usableWidth;
+    });
+    expect(digitsFit).toBe(true);
+    expect(pagerBox.x + pagerBox.width).toBeLessThanOrEqual(320);
+    await jump.fill('2');
+    await jump.press('Enter');
+    await expect(page.locator('.board-tile-title').first()).toHaveText(
+      'Meeting 13',
+    );
+    await expect(trash).toBeVisible();
+  });
 });
 
 for (const width of [320, 390, 1440])
@@ -2073,7 +2164,7 @@ test('compact capacity with no snapshot remains unknown instead of zero', async 
 });
 
 for (const width of [320, 390, 1440])
-  test(`approved historyA timeline retains server order page8 and UTC dates ${width}`, async ({
+  test(`series meeting list retains server order page8 and UTC dates ${width}`, async ({
     page,
   }) => {
     const mock = await fixture(page, { historyPaged: true });
@@ -2086,33 +2177,35 @@ for (const width of [320, 390, 1440])
     });
     await expect(history.locator('.series-history-list > li')).toHaveCount(8);
     await expect(history.locator('.history-current')).toHaveCount(1);
-    const links = history.locator('.history-meeting-title');
-    await expect(links.nth(0)).toHaveAttribute('href', `/board/${parentId}`);
+    const titles = history.locator('.history-meeting-title');
+    await expect(
+      history.locator('.history-open-board').first(),
+    ).toHaveAttribute('href', `/board/${parentId}`);
     for (let index = 0; index < 8; index++)
-      await expect(links.nth(index)).toContainText(`Meeting ${index + 1} `);
+      await expect(titles.nth(index)).toContainText(`Meeting ${index + 1} `);
     const row = history.locator('.series-history-list > li').first();
     await expect(row.locator('.history-date')).toContainText('18 нояб. 2026');
     const geometry = await row.evaluate((node) => {
       const date = node.querySelector('time').getBoundingClientRect(),
-        title = node.querySelector('a').getBoundingClientRect(),
+        title = node
+          .querySelector('.history-meeting-title')
+          .getBoundingClientRect(),
         state = node
           .querySelector('.history-meeting-state')
           .getBoundingClientRect();
       return {
-        dateBottom: date.bottom,
-        titleTop: title.top,
         titleBottom: title.bottom,
+        dateTop: date.top,
+        dateBottom: date.bottom,
         stateTop: state.top,
-        marker: getComputedStyle(node, '::before').content,
       };
     });
-    expect(geometry.dateBottom).toBeLessThanOrEqual(geometry.titleTop);
-    expect(geometry.titleBottom).toBeLessThanOrEqual(geometry.stateTop);
-    expect(geometry.marker).toBe('""');
+    expect(geometry.titleBottom).toBeLessThanOrEqual(geometry.dateTop);
+    expect(geometry.dateBottom).toBeLessThanOrEqual(geometry.stateTop);
     await history
-      .getByRole('button', { name: 'Продолжить', exact: true })
+      .getByRole('button', { name: 'Следующая страница', exact: true })
       .click();
-    await expect(links.first()).toContainText('Meeting 9 ');
+    await expect(titles.first()).toContainText('Meeting 9 ');
     await expect(history.locator('.history-current')).toHaveCount(0);
     expect(
       mock.requests.filter((r) => r.path.endsWith('/series/history')).at(-1)
@@ -2130,7 +2223,7 @@ for (const width of [320, 390, 1440])
   });
 
 for (const width of [1440, 390, 320])
-  test(`MyBoards slots strip and shared task filters; exact timeline geometry ${width}`, async ({
+  test(`MyBoards slots strip and shared task filters; aligned meeting rows ${width}`, async ({
     page,
   }) => {
     const mock = await fixture(page, { historyPaged: true });
@@ -2198,75 +2291,28 @@ for (const width of [1440, 390, 320])
       exact: true,
     });
     await expect(history.locator('.series-history-list > li')).toHaveCount(8);
-    const rows = await history
-      .locator('.series-history-list > li')
-      .evaluateAll((nodes) => {
-        const number = (value) => parseFloat(value) || 0;
-        const outerSize = (style, axis) => {
-          const value = number(style[axis]);
-          if (style.boxSizing === 'border-box') return value;
-          const sides =
-            axis === 'width' ? ['Left', 'Right'] : ['Top', 'Bottom'];
-          return (
-            value +
-            sides.reduce(
-              (sum, side) =>
-                sum +
-                number(style[`padding${side}`]) +
-                number(style[`border${side}Width`]),
-              0,
-            )
-          );
-        };
-        return nodes.map((node) => {
-          const box = node.getBoundingClientRect(),
-            date = node.querySelector('time').getBoundingClientRect(),
-            parent = getComputedStyle(node),
-            dot = getComputedStyle(node, '::before'),
-            line = getComputedStyle(node, '::after');
-          const left = box.left + number(parent.borderLeftWidth),
-            top = box.top + number(parent.borderTopWidth),
-            dotWidth = outerSize(dot, 'width'),
-            dotHeight = outerSize(dot, 'height'),
-            lineTop = top + number(line.top) + number(line.marginTop);
-          return {
-            dotWidth,
-            dotHeight,
-            dotX:
-              left + number(dot.left) + number(dot.marginLeft) + dotWidth / 2,
-            dotY: top + number(dot.top) + number(dot.marginTop) + dotHeight / 2,
-            dateY: date.top + date.height / 2,
-            lineX:
-              left +
-              number(line.left) +
-              number(line.marginLeft) +
-              outerSize(line, 'width') / 2,
-            lineTop,
-            lineBottom: lineTop + outerSize(line, 'height'),
-            lineDisplay: line.display,
-          };
-        });
-      });
-    for (let index = 0; index < rows.length; index++) {
-      expect(rows[index].dotWidth).toBeGreaterThan(0);
-      expect(rows[index].dotHeight).toBe(rows[index].dotWidth);
-      expect(
-        Math.abs(rows[index].dotY - rows[index].dateY),
-      ).toBeLessThanOrEqual(0.5);
-      if (index + 1 < rows.length) {
-        expect(
-          Math.abs(rows[index].lineX - rows[index].dotX),
-        ).toBeLessThanOrEqual(0.5);
-        expect(
-          Math.abs(rows[index].lineTop - rows[index].dotY),
-        ).toBeLessThanOrEqual(0.5);
-        expect(
-          Math.abs(rows[index].lineBottom - rows[index + 1].dotY),
-        ).toBeLessThanOrEqual(0.5);
-      } else expect(rows[index].lineDisplay).toBe('none');
-    }
+    const list = history.locator('.series-history-list');
+    const selected = list.locator('[aria-current="true"]');
+    await expect(selected).toHaveCount(1);
+    await expect(selected).toHaveCSS('border-radius', '6px');
+    await expect(list).toHaveCSS('border-radius', '0px');
+    const geometry = await list.evaluate((element) => {
+      const row = element.querySelector('li[aria-current="true"]');
+      const plain = element.querySelector('li:not([aria-current])');
+      const textLeft = (item) =>
+        item.querySelector('strong').getBoundingClientRect().left;
+      return {
+        selectedText: textLeft(row),
+        plainText: textLeft(plain),
+        lineHeight: getComputedStyle(plain, '::after').height,
+        overflow: element.scrollWidth - element.clientWidth,
+      };
+    });
+    expect(geometry.selectedText).toBeCloseTo(geometry.plainText, 0);
+    expect(geometry.lineHeight).toBe('1px');
+    expect(geometry.overflow).toBe(0);
     await page.screenshot({
-      path: test.info().outputPath(`timeline-axis-${width}.png`),
+      path: test.info().outputPath(`meeting-rows-${width}.png`),
     });
     expect(mock.errors).toEqual([]);
   });
@@ -2325,7 +2371,7 @@ for (const width of [1440, 320])
       'Встречи серии',
     );
     await expect(history.locator('.series-history-name')).toHaveText(
-      'Серия: ' + 'S'.repeat(150),
+      'S'.repeat(150),
     );
     await expect(history.locator('.series-history-list > li')).toHaveCount(8);
     const geometry = await history.evaluate((node) => {
@@ -2487,7 +2533,7 @@ test('history constant title and separate series name avoid cached metadata whil
     'Встречи серии',
   );
   await expect(history.locator('.series-history-name')).toHaveText(
-    'Серия: ' + 'S'.repeat(150),
+    'S'.repeat(150),
   );
   mock.historyNoSeries();
   await history
@@ -2500,6 +2546,67 @@ test('history constant title and separate series name avoid cached metadata whil
   await expect(history.locator('.series-history-name')).toHaveCount(0);
   expect(mock.errors).toEqual([]);
 });
+
+for (const role of ['owner', 'moderator']) {
+  test(`closed board rename in My Boards respects ${role} role`, async ({
+    page,
+  }) => {
+    const mock = await fixture(page, { role });
+    await page.setViewportSize({
+      width: role === 'owner' ? 390 : 1440,
+      height: 900,
+    });
+    await page.goto('/myboards');
+    const board = page.locator('.board-tile').first();
+    const actions = board.getByRole('button', {
+      name: 'Действия',
+      exact: true,
+    });
+    await actions.click();
+    const rename = page.getByRole('menuitem', {
+      name: 'Переименовать',
+      exact: true,
+    });
+    if (role === 'moderator') {
+      await expect(
+        page.getByRole('menuitem', { name: 'Продолжить серию' }),
+      ).toBeVisible();
+      await expect(rename).toHaveCount(0);
+      return;
+    }
+    await rename.click();
+    const dialog = page.getByRole('dialog', {
+      name: 'Переименовать ретроспективу',
+    });
+    const name = dialog.getByRole('textbox', { name: 'Название', exact: true });
+    const save = dialog.getByRole('button', { name: 'Сохранить', exact: true });
+    await expect(name).toHaveValue('Latest meeting');
+    await expect(save).toBeDisabled();
+    await name.fill('   ');
+    await expect(save).toBeDisabled();
+    const title = 'Ретроспектива команды';
+    await name.fill(title);
+    const patch = page.waitForRequest(
+      (request) =>
+        request.method() === 'PATCH' &&
+        request.url().endsWith(`/api/boards/${parentId}/name`),
+    );
+    await save.click();
+    expect((await patch).postDataJSON()).toEqual({ name: title });
+    await expect(dialog).toHaveCount(0);
+    await expect(board.getByRole('link', { name: title })).toHaveAttribute(
+      'href',
+      `/board/${parentId}`,
+    );
+    await board.locator('.series-link').click();
+    const history = page.getByRole('dialog', { name: 'Встречи серии' });
+    await expect(history.locator('.series-history-name')).toHaveText(
+      'Platform',
+    );
+    await expect(history.getByText(title, { exact: true })).toBeVisible();
+    expect(mock.errors).toEqual([]);
+  });
+}
 
 for (const width of [320, 390, 1440])
   test(`unified list current roles, server page size12 and role AND filter ${width}`, async ({
@@ -2523,10 +2630,12 @@ for (const width of [320, 390, 1440])
         'Наблюдатель',
       ]).flat(),
     );
-    await group
-      .getByRole('button', { name: 'Продолжить', exact: true })
+    const pager = page.locator('.myboards-pagination');
+    await pager
+      .getByRole('button', { name: 'Следующая страница', exact: true })
       .click();
-    await expect(group.locator('.pagination')).toContainText('2 / 2');
+    await expect(pager.getByRole('spinbutton')).toHaveValue('2');
+    await expect(pager.locator('.pagination-position')).toHaveText('/ 2');
     await page.getByLabel('Название доски', { exact: true }).fill('Meeting');
     await expect
       .poll(
@@ -2636,7 +2745,7 @@ test.describe('narrow touch sorting', () => {
 });
 
 for (const width of [320, 1440])
-  test(`MyBoards phase, oldest sort and direct Go/Enter preserve AND filters and server clamp ${width}`, async ({
+  test(`MyBoards phase, oldest sort and Enter navigation preserve AND filters and server clamp ${width}`, async ({
     page,
   }) => {
     const mock = await fixture(page, {
@@ -2723,16 +2832,31 @@ for (const width of [320, 1440])
     await expect(group.locator('.board-tile-title').first()).toHaveText(
       'Meeting 619',
     );
-    const jump = page.locator('.myboards-page-jump');
-    await jump.getByLabel('Страница', { exact: true }).fill('2');
-    await jump.getByRole('button', { name: 'Перейти', exact: true }).click();
+    const pager = page.locator('.myboards-pagination');
+    const jump = pager.getByRole('spinbutton', {
+      name: 'Страница',
+      exact: true,
+    });
+    const [previousBox, pageBox, nextBox] = await Promise.all([
+      pager.getByRole('button', { name: 'Предыдущая страница' }).boundingBox(),
+      jump.boundingBox(),
+      pager.getByRole('button', { name: 'Следующая страница' }).boundingBox(),
+    ]);
+    for (const arrow of [previousBox, nextBox]) {
+      expect(arrow.height).toBeCloseTo(pageBox.height, 1);
+      expect(arrow.y).toBeCloseTo(pageBox.y, 1);
+    }
+    expect(pageBox.x).toBeGreaterThan(previousBox.x + previousBox.width);
+    expect(nextBox.x).toBeGreaterThan(pageBox.x + pageBox.width);
+    await jump.fill('2');
+    await jump.press('Enter');
     await expect.poll(query).toEqual({ ...expected, page: '2' });
-    await expect(page.locator('.myboards-page-position')).toHaveText('2 / 3');
-    await jump.getByLabel('Страница', { exact: true }).fill('999');
-    await jump.getByLabel('Страница', { exact: true }).press('Enter');
+    await expect(pager.locator('.pagination-position')).toHaveText('/ 3');
+    await expect(jump).toHaveValue('2');
+    await jump.fill('999');
+    await jump.press('Enter');
     await expect.poll(query).toEqual({ ...expected, page: '999' });
-    await expect(page.locator('.myboards-page-position')).toHaveText('3 / 3');
-    await expect(jump.getByLabel('Страница', { exact: true })).toHaveValue('3');
+    await expect(jump).toHaveValue('3');
     await expect(group.locator('.board-tile')).toHaveCount(7);
     await page.locator('.myboards-refresh').click();
     await expect.poll(query).toEqual({ ...expected, page: '3' });
@@ -2742,7 +2866,8 @@ for (const width of [320, 1440])
     await expect
       .poll(query)
       .toEqual({ view: 'all', page: '1', actionItems: 'all', sort: 'oldest' });
-    await expect(page.locator('.myboards-page-position')).toHaveText('1 / 54');
+    await expect(pager.locator('.pagination-position')).toHaveText('/ 54');
+    await expect(jump).toHaveValue('1');
     await expect(group.locator('.board-tile-title').first()).toHaveText(
       'Meeting 637',
     );
@@ -3294,7 +3419,10 @@ test('verified source rows survive stale and failed aggregate reads through coll
     await page
       .getByRole('menuitemradio', { name: 'В работе', exact: true })
       .click();
-    await expect(row.locator('.action-item-status')).toHaveText('В работе');
+    const status = row.locator('.action-item-status');
+    await expect(status).toHaveText('В работе');
+    await expect(status).toHaveAttribute('data-tone', 'in_progress');
+    await expect(status).toHaveCSS('color', 'rgb(118, 88, 24)');
     await expect.poll(mock.heldInherited).toBeGreaterThan(0);
     await past
       .getByRole('button', { name: 'Редактировать задачу', exact: true })

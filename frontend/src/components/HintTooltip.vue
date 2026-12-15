@@ -5,6 +5,7 @@ const props = defineProps({
   id: { type: String, required: true },
   label: { type: String, required: true },
   text: { type: String, required: true },
+  triggerClass: { type: String, default: 'hint-tooltip-trigger' },
   disabled: Boolean,
 });
 const trigger = ref(null),
@@ -152,7 +153,7 @@ onBeforeUnmount(stopHide);
     v-else
     ref="trigger"
     type="button"
-    class="hint-tooltip-trigger"
+    :class="triggerClass"
     :aria-label="label"
     :aria-describedby="disabled ? undefined : id"
     :aria-expanded="open"
@@ -164,7 +165,7 @@ onBeforeUnmount(stopHide);
     @blur="blur"
     @click="toggle"
   >
-    <Icon name="info" :size="15" />
+    <slot><Icon name="info" :size="15" /></slot>
   </button>
   <Teleport :to="overlayTarget">
     <span

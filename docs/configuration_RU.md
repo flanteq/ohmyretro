@@ -179,9 +179,25 @@ StartTLS и клиентские сертификаты не добавляют�
 удаляет данные окончательно. Корзина не заменяет резервную копию базы.
 Гостевые доски удаляются без корзины по прежним правилам.
 
+## integrations.proxy
+
+Необязательный общий исходящий прокси для интеграций. Укажите `type` (`http`,
+`https` или `socks5`), `host` и `port`. В `auth` задаются `username` и `password`.
+Для самого прокси `allowPublicAddresses` по умолчанию `false`, а `allowedCidrs` —
+`[]`. Укажите явные адреса прокси или разрешите публичные адреса. Для авторизации
+через HTTP или SOCKS5 нужны `allowInsecureAuth: true` и явные CIDR прокси.
+Каждая интеграция задаёт свой `egress.requireProxy` и список допустимых адресов
+сервисов.
+
+Прежний `ai.summary.proxy` действует, пока `integrations.proxy` отсутствует.
+При наличии `integrations.proxy` используется только новый блок. Явное значение
+`null` задаёт отсутствие прокси и тоже имеет приоритет. При загрузке старого
+ключа процесс один раз пишет
+`[WARN] ai.summary.proxy is deprecated. Move the proxy configuration to integrations.proxy.`
+
 ## ai.summary
 
-Необязательный раздел: без него ИИ-функции выключены. Настройки обычной установки,
+Необязательный раздел: без него ИИ-сводки выключены. Настройки обычной установки,
 входа, досок и экспорта не требуют ключей ИИ-провайдеров. Сохранённый результат и отмена
 ожидающего задания не требуют доступности ключей шифрования.
 
@@ -198,10 +214,6 @@ StartTLS и клиентские сертификаты не добавляют�
 | `encryption.keys` | До 8 ключей вида `k1: BASE64`; каждый — 32 случайных байта |
 | `encryption.identityKey` | Отдельные 32 случайных байта в Base64, стабильный ключ подтверждений и внутренних идентификаторов маршрута |
 | `default` | Необязательный общий провайдер: `provider`, `model`, `baseUrl`, `auth`, `transport`; для Cloudflare также `accountId` |
-| `proxy` | Один общий proxy: `type` (`http`, `https`, `socks5`), `host`, `port`, необязательный `auth` с `username`/`password`, `trustProfile` и собственная адресная политика |
-| `proxy.allowPublicAddresses` | Default `false`; разрешает публичные адреса самого proxy |
-| `proxy.allowedCidrs` | Default `[]`; явные IP/CIDR самого proxy, отдельно от адресов моделей |
-| `proxy.allowInsecureAuth` | Default `false`; разрешает авторизацию через незащищённый HTTP/SOCKS5 только вместе с явными CIDR proxy |
 | `trustProfiles` | Именованные наборы доверенных CA; default `public: {systemRoots: true}`. Поля профиля: `systemRoots`, `caFile` из `/config/certs` |
 | `egress.requireProxy` | Default `false`; запрещает выбор прямого подключения при `true` |
 | `egress.rules` | Разрешённые API endpoints: `id`, точный `endpointOrigin`, префикс пути `basePath`, `allowPublicAddresses` и `allowedCidrs`. Default `[]` — новые маршруты запрещены |
@@ -293,24 +305,28 @@ egress:
 ```
 
 Замените имя и IP на адреса собственной модели. Общий HTTPS proxy с отдельным
-корпоративным CA можно описать так:
+корпоративным CA можно описать в корне файла так:
 
 ```yaml
-proxy:
-  type: https
-  host: proxy.example.invalid
-  port: 8443
-  auth: {username: USERNAME, password: REPLACE_ME}
-  trustProfile: corporate
-  allowedCidrs: ["10.20.0.5/32"]
-trustProfiles:
-  public: {systemRoots: true}
-  corporate: {caFile: corporate-ca.pem}
+integrations:
+  proxy:
+    type: https
+    host: proxy.example.invalid
+    port: 8443
+    auth: {username: USERNAME, password: REPLACE_ME}
+    trustProfile: corporate
+    allowedCidrs: ["10.20.0.5/32"]
+ai:
+  summary:
+    trustProfiles:
+      public: {systemRoots: true}
+      corporate: {caFile: corporate-ca.pem}
 ```
 
-Оба фрагмента находятся внутри `ai.summary`, не заменяют остальные настройки и
-не включают ИИ-функции автоматически. Для обязательного proxy добавьте
-`egress.requireProxy: true` и `default.transport.mode: global_proxy`.
+Для прямого подключения добавьте первый фрагмент в `ai.summary`. Для прокси
+объедините второй фрагмент с корнем конфигурации. Чтобы сделать прокси
+обязательным для сводок, задайте `ai.summary.egress.requireProxy: true` и
+выберите `ai.summary.default.transport.mode: global_proxy` для общего провайдера.
 
 ### Протоколы и ограничения моделей
 
@@ -351,6 +367,27 @@ Cloudflare не возвращает достоверного признака �
 в YAML целым числом от 1 до 1000. Собственные
 провайдер/endpoint освобождают от этой квоты, сохраняя остальные ограничения.
 Отладочное исключение описано в [руководстве разработчика](development_RU.md).
+
+## ai.analytics
+
+Аналитика серий по умолчанию выключена. Она использует расширение `vector`
+и отдельную схему аналитики в БД приложения. При их недоступности приложение
+пишет об этом при запуске. Очереди аналитики и сводок обрабатывает один
+контейнер AI-worker. Подготовка базы описана в [руководстве по развёртыванию](deployment_RU.md#необязательный-worker-ии).
+
+| Поле | Назначение |
+| --- | --- |
+| `enabled` | Включает аналитику серий после подготовки БД |
+| `embedding.default` | Необязательный системный OpenAI-compatible маршрут векторизации с полями `provider`, `model`, `baseUrl`, `auth` и `transport` |
+| `embedding.quotas.systemDailyLimit` | По умолчанию 1. Целое число 1–1000 запусков этапа векторизации на владельца за календарные сутки |
+| `egress.requireProxy`, `egress.rules` | Политика подключений для обоих этапов аналитики. Использует `integrations.proxy` и профили доверия из `ai.summary` |
+
+Чтобы предложить в аналитике системное генеративное подключение, установите
+`ai.summary.default.allowForAnalytics: true`. Суточная квота генерации общая
+со сводками. Личные подключения используют настроенные ключи шифрования ИИ.
+Один подтверждённый этап может выполнять несколько порций запросов.
+Единица квоты списывается при разрешении первой отправки этапа.
+При полном попадании в кеш внешняя векторизация не требуется.
 
 ## Переход с прежней ENV-конфигурации
 

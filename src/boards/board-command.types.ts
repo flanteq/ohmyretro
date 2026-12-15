@@ -1,5 +1,6 @@
 import { InputError } from '../common/runtime-validation';
 import { AI_ERROR_STATUS, AiSummaryError } from '../ai-summary/errors';
+import { ANALYTICS_HTTP_STATUS } from '../ai-analytics/http-errors';
 import { randomUUID } from 'node:crypto';
 import { parseLifecycleGeneration } from './trash/board-lifecycle';
 import { createHmac } from 'node:crypto';
@@ -122,6 +123,7 @@ const SAFE_CODES = new Set([
   'PRESENTATION_HAND_FORBIDDEN',
   'PRESENTATION_HAND_STALE',
   'SERIES_GUEST_FORBIDDEN',
+  'SERIES_NOT_FOUND',
   'SERIES_CONTINUE_FORBIDDEN',
   'SERIES_PARENT_NOT_CLOSED',
   'SERIES_CONTINUATION_STALE',
@@ -213,7 +215,11 @@ const SAFE_CODES = new Set([
   'SERVER_ERROR',
 ]);
 export function isPublicErrorCode(code: string) {
-  return SAFE_CODES.has(code) || Object.hasOwn(AI_ERROR_STATUS, code);
+  return (
+    SAFE_CODES.has(code) ||
+    Object.hasOwn(AI_ERROR_STATUS, code) ||
+    Object.hasOwn(ANALYTICS_HTTP_STATUS, code)
+  );
 }
 export function commandError(error: unknown, commandId?: string) {
   const failure = error as
@@ -223,7 +229,7 @@ export function commandError(error: unknown, commandId?: string) {
   const raw = typeof failure?.message === 'string' ? failure.message : '';
   const code = failure?.commitUnknown
     ? 'COMMIT_UNKNOWN'
-    : SAFE_CODES.has(raw) || Object.hasOwn(AI_ERROR_STATUS, raw)
+    : isPublicErrorCode(raw)
       ? raw
       : 'SERVER_ERROR';
   const correlationId = randomUUID();
@@ -276,6 +282,8 @@ export function errorStatus(code: string): number {
   if (code === 'BOARD_TRASH_EXPIRED') return 410;
   if (code === 'BOARD_TRASH_CONFIRMATION_REQUIRED') return 400;
   if (Object.hasOwn(AI_ERROR_STATUS, code)) return AI_ERROR_STATUS[code];
+  if (Object.hasOwn(ANALYTICS_HTTP_STATUS, code))
+    return ANALYTICS_HTTP_STATUS[code];
   if (code === 'PREFERENCES_VERSION_CONFLICT') return 409;
   if (code === 'ACTION_ITEM_NOT_FOUND') return 404;
   if (
@@ -312,7 +320,14 @@ export function errorStatus(code: string): number {
   )
     return 429;
   if (['AUTH_UNAUTHORIZED', 'AUTH_IDENTITY_INVALID'].includes(code)) return 401;
-  if (['BOARD_NOT_FOUND', 'CARD_NOT_FOUND', 'COMMENT_NOT_FOUND'].includes(code))
+  if (
+    [
+      'BOARD_NOT_FOUND',
+      'CARD_NOT_FOUND',
+      'COMMENT_NOT_FOUND',
+      'SERIES_NOT_FOUND',
+    ].includes(code)
+  )
     return 404;
   if (['AVATAR_TOO_LARGE', 'EXPORT_TOO_LARGE'].includes(code)) return 413;
   if (

@@ -2,6 +2,7 @@ import { assertLifecycleGeneration } from './trash/board-lifecycle';
 import { myBoardsQuery } from './my-boards-query';
 import { clientTimeZone } from '../auth/preferences.validation';
 import { pick, projectBoard, projectRefs } from './board-projections';
+import { renameName } from './board-name';
 import type { DurableSuccess } from './boards.gateway';
 import {
   object,
@@ -19,6 +20,7 @@ import {
   Get,
   Delete,
   Param,
+  Patch,
   Post,
   Req,
   Query,
@@ -249,6 +251,31 @@ export class BoardsController {
       ),
     );
     return { ...result, capacity: this.boardsGateway.capacitySnapshot() };
+  }
+
+  @Patch(':id/name')
+  async renameBoard(
+    @Param('id') id: string,
+    @Req() req: Request,
+    @Body() body: unknown,
+  ) {
+    let release: (() => void) | undefined;
+    try {
+      const { auth } = req;
+      if (!auth?.isAuthenticated || !auth.user)
+        throw new Error('AUTH_UNAUTHORIZED');
+      uuid(id, 'boardId');
+      const boardId = id.toLowerCase();
+      const name = renameName(body);
+      this.rates.take('actor', auth.user.sub);
+      this.rates.take('board', boardId);
+      release = this.rates.admit(auth.user.sub, boardId);
+      return await this.boardsService.renameBoard(auth.user, boardId, name);
+    } catch (error) {
+      this.fail(error);
+    } finally {
+      release?.();
+    }
   }
 
   @Delete(':id')

@@ -148,6 +148,8 @@ async function fixture(page, role, initialPhase = 'closed') {
   await page.route('**/api/**', async (route) => {
     const request = route.request(),
       path = new URL(request.url()).pathname;
+    if (path === '/api/boards/series/mine' && request.method() === 'GET')
+      return route.fulfill({ json: { series: [] } });
     if (request.method() === 'POST' && /\/(close|reopen)$/.test(path)) {
       const body = request.postDataJSON();
       writes.push({ path, body });

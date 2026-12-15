@@ -24,6 +24,7 @@ import { AuthUser } from '../auth/auth.context';
 import { RetroPhase } from './boards.policy';
 import { BoardTransaction } from './board-transaction';
 import { AiSummaryService } from '../ai-summary/service';
+import type { SeriesSummary } from './series/types';
 
 export const MY_BOARDS_PAGE_SIZE = 8;
 const MY_BOARDS_UNIFIED_PAGE_SIZE = 12;
@@ -113,14 +114,45 @@ export class BoardsRepository {
     operation: (context: BoardTransaction) => Promise<T>,
   ): Promise<T> {
     return this.transaction(async (client) => {
-      const { rows } = await client.query<BoardRow>(
-        'SELECT * FROM boards WHERE id = $1 FOR UPDATE',
-        [boardId],
-      );
-      assertActiveBoard(rows[0]);
-      await assertGuestBoardUnexpired(client, rows[0]);
-      return operation({ client, board: rows[0] });
+      const board = await this.lockActiveBoard(client, boardId);
+      return operation({ client, board });
     });
+  }
+
+  async lockActiveBoard(
+    client: PoolClient,
+    boardId: string,
+  ): Promise<BoardRow> {
+    const {
+      rows: [board],
+    } = await client.query<BoardRow>(
+      'SELECT * FROM boards WHERE id = $1 FOR UPDATE',
+      [boardId],
+    );
+    assertActiveBoard(board);
+    await assertGuestBoardUnexpired(client, board);
+    return board;
+  }
+
+  async lockBoardOwner(client: PoolClient, boardId: string, userId: string) {
+    const { rowCount } = await client.query(
+      `SELECT 1 FROM board_members
+       WHERE board_id=$1 AND user_id=$2 AND role='owner' FOR SHARE`,
+      [boardId, userId],
+    );
+    if (rowCount !== 1) throw new Error('ACCESS_DENIED');
+  }
+
+  async renameBoard(client: PoolClient, boardId: string, name: string) {
+    const {
+      rows: [board],
+    } = await client.query<Pick<BoardRow, 'id' | 'name'>>(
+      `UPDATE boards b SET name=$2
+       WHERE b.id=$1 AND ${activeBoardSql()} RETURNING b.id,b.name`,
+      [boardId, name],
+    );
+    if (!board) throw new Error('BOARD_NOT_FOUND');
+    return board;
   }
 
   guestBoardRemainingMs(boardId: string) {
@@ -439,6 +471,15 @@ export class BoardsRepository {
     };
     delete result.timer;
     return result;
+  }
+
+  async getSeries(client: PoolClient, seriesId?: string | null) {
+    if (!seriesId) return null;
+    const { rows } = await client.query<SeriesSummary>(
+      'SELECT id,name FROM retro_series WHERE id=$1',
+      [seriesId],
+    );
+    return rows[0] ?? null;
   }
 
   async getBoardPassword(boardId: string, client?: PoolClient) {

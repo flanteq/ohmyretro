@@ -7,11 +7,16 @@ import { validateSavedProviderOverride } from '../../scripts/ai-summary-config.c
 import { AiSummaryError } from './errors';
 import type { AiSummaryRepository } from './repository';
 import { profileAad, type RouteResolver } from './route';
-import type { AiProfileType, AiRouteSelection, ProfileRow } from './types';
+import { transportPolicy } from './transport-policy';
+import {
+  OPENAI_ENDPOINT,
+  type AiProfileType,
+  type AiRouteSelection,
+  type ProfileRow,
+} from './types';
 
 const MAX_PROFILES = 30;
 const DEFAULT_NAME = 'Personal AI';
-const OPENAI_ENDPOINT = 'https://api.openai.com/v1';
 const ANTHROPIC_ENDPOINT = 'https://api.anthropic.com/v1';
 
 function uiProvider(route: NonNullable<ProfileRow['provider_override']>) {
@@ -117,11 +122,22 @@ export class NamedProfiles {
     private readonly repo: AiSummaryRepository,
     private readonly sessions: SessionService,
     private readonly routes: RouteResolver,
+    private readonly analyticsRoutes: (
+      type: AiProfileType,
+    ) => RouteResolver | null = () => null,
   ) {}
 
   private dto(profile: NamedProfile) {
     const route = profile.provider_override;
     const { model, baseUrl, accountId, authMode } = route;
+    const analytics = this.analyticsRoutes(profile.type)?.personalReadiness(
+      profile.user_id,
+      profile,
+    );
+    const analyticsReadiness =
+      analytics && profile.type === 'generative'
+        ? { ...analytics, canDiscoverModels: false }
+        : (analytics ?? null);
     return {
       id: profile.id,
       name: profile.name,
@@ -138,10 +154,11 @@ export class NamedProfiles {
       },
       transportMode: profile.transport_mode,
       keyConfigured: !!profile.secret_envelope,
-      personalReadiness: this.routes.personalReadiness(
-        profile.user_id,
-        profile,
-      ),
+      personalReadiness:
+        profile.type === 'embedding'
+          ? analyticsReadiness
+          : this.routes.personalReadiness(profile.user_id, profile),
+      analyticsReadiness,
     };
   }
 
@@ -155,19 +172,75 @@ export class NamedProfiles {
 
   read(user: AuthUser) {
     requirePersonalProfileUser(user);
-    return this.sessions.read(user, async (db) => ({
-      profiles: await this.list(db, user.sub, 'generative'),
-      allowedTransportModes: this.routes.modes(),
-      cryptoAvailable: this.routes.crypto.available,
-      globalEnabled: this.routes.settings.enabled,
-    }));
+    return this.sessions.read(user, async (db) => {
+      const embedding = this.analyticsRoutes('embedding');
+      const generative = this.analyticsRoutes('generative');
+      const summaryModes = this.routes.modes();
+      return {
+        profiles: await this.list(
+          db,
+          user.sub,
+          embedding ? undefined : 'generative',
+        ),
+        allowedTransportModes: summaryModes,
+        cryptoAvailable: this.routes.crypto.available,
+        globalEnabled: this.routes.settings.enabled,
+        embeddingEnabled: !!embedding,
+        embeddingAllowedTransportModes: embedding?.modes() ?? [],
+        generativeEnabled: this.routes.settings.enabled || !!generative,
+        generativeAllowedTransportModes: [
+          ...new Set([
+            ...(this.routes.settings.enabled ? summaryModes : []),
+            ...(generative?.modes() ?? []),
+          ]),
+        ],
+      };
+    });
+  }
+
+  private assertProfileEgress(
+    type: AiProfileType,
+    route: NonNullable<ProfileRow['provider_override']>,
+    transportMode: ProfileRow['transport_mode'],
+    analytics: RouteResolver | null,
+  ) {
+    const assertEgress = (resolver: RouteResolver) => {
+      if (!resolver.modes().includes(transportMode))
+        throw new AiSummaryError('AI_TRANSPORT_FORBIDDEN');
+      resolver.assertEndpoint(route.baseUrl);
+      if (resolver === analytics)
+        transportPolicy(
+          resolver.settings,
+          { ...route, transportMode, apiTrustProfile: 'public' },
+          new URL(route.baseUrl),
+        );
+    };
+    if (type === 'embedding' || (analytics && !this.routes.settings.enabled)) {
+      if (!analytics) throw new AiSummaryError('AI_DISABLED');
+      return assertEgress(analytics);
+    }
+    try {
+      assertEgress(this.routes);
+    } catch (summaryError) {
+      if (!analytics || !(summaryError instanceof AiSummaryError))
+        throw summaryError;
+      try {
+        assertEgress(analytics);
+      } catch (analyticsError) {
+        if (!(analyticsError instanceof AiSummaryError)) throw analyticsError;
+        throw summaryError;
+      }
+    }
   }
 
   private decodeRoute(
     value: unknown,
     mode: unknown,
     previous: ProfileRow['provider_override'],
-  ) {
+  ): {
+    route: NonNullable<ProfileRow['provider_override']>;
+    mode: ProfileRow['transport_mode'];
+  } {
     fields(value, ['provider', 'model', 'baseUrl', 'accountId', 'authMode']);
     let input = value;
     if (value.provider === 'openai' || value.provider === 'anthropic') {
@@ -195,9 +268,6 @@ export class NamedProfiles {
       throw new InputError();
     }
     if (mode !== 'direct' && mode !== 'global_proxy') throw new InputError();
-    if (!this.routes.modes().includes(mode))
-      throw new AiSummaryError('AI_TRANSPORT_FORBIDDEN');
-    this.routes.assertEndpoint(route.baseUrl);
     return { route, mode };
   }
 
@@ -318,14 +388,18 @@ export class NamedProfiles {
       if (old && old.profile_revision !== raw.expectedRevision)
         throw new AiSummaryError('AI_PROFILE_VERSION_CONFLICT');
       const type = old?.type ?? raw.type;
-      if (type === 'embedding')
+      if (type !== 'generative' && type !== 'embedding') throw new InputError();
+      const analytics = this.analyticsRoutes(type);
+      if (type === 'embedding' && !analytics)
         throw new AiSummaryError('AI_PROFILE_TYPE_MISMATCH');
-      if (type !== 'generative') throw new InputError();
       const { route, mode } = this.decodeRoute(
         raw.route,
         raw.transportMode,
         old?.provider_override ?? null,
       );
+      if (type === 'embedding' && route.provider !== 'openai-compatible')
+        throw new AiSummaryError('AI_PROFILE_TYPE_MISMATCH');
+      this.assertProfileEgress(type, route, mode, analytics);
       const profileId = id ?? randomUUID();
       const { generation, envelope, changed } = this.credentials(
         old,
@@ -336,6 +410,19 @@ export class NamedProfiles {
       );
       if (route.authMode !== 'none' && !envelope)
         throw new AiSummaryError('AI_PROFILE_KEY_REQUIRED');
+      if (type === 'embedding' && analytics) {
+        const readiness = analytics.personalReadiness(user.sub, {
+          user_id: user.sub,
+          profile_id: profileId,
+          revision: old?.revision ?? '1',
+          provider_override: route,
+          transport_mode: mode,
+          secret_envelope: envelope,
+          credential_generation: generation,
+        });
+        if (!readiness?.canDiscoverModels)
+          throw new AiSummaryError(readiness?.reason ?? 'AI_ROUTE_UNAVAILABLE');
+      }
       const routeChanged =
         !old ||
         mode !== old.transport_mode ||
@@ -412,8 +499,8 @@ export class NamedProfiles {
     return this.sessions.read(user, async (db) => {
       await this.repo.profile(db, user.sub);
       const old = await savedNamedProfile(db, user.sub, id);
-      if (old.type !== 'generative')
-        throw new AiSummaryError('AI_PROFILE_TYPE_MISMATCH');
+      if (old.type === 'embedding' && !this.analyticsRoutes('embedding'))
+        throw new AiSummaryError('AI_DISABLED');
       if (old.profile_revision !== raw.expectedRevision)
         throw new AiSummaryError('AI_PROFILE_VERSION_CONFLICT');
       if (remove) {

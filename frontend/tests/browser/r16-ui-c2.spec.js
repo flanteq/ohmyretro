@@ -92,9 +92,20 @@ test('MyBoards keeps AI entry and gives every context action a decorative icon',
   await page.goto('/myboards');
   await page.locator('.tile-actions button[aria-label="Действия"]').click();
   const actions = page.getByRole('menu', { name: 'Действия', exact: true });
-  await expect(actions.getByRole('menuitem')).toHaveCount(4);
-  for (const item of await actions.getByRole('menuitem').all())
+  const names = [
+    'ИИ-сводка',
+    'Продолжить серию',
+    'Переименовать',
+    'Открыть снова',
+    'Удалить',
+  ];
+  const items = actions.getByRole('menuitem');
+  await expect(items).toHaveCount(names.length);
+  for (const [index, name] of names.entries()) {
+    const item = items.nth(index);
+    await expect(item).toHaveAccessibleName(name);
     await expect(item.locator('svg[aria-hidden="true"]')).toHaveCount(1);
+  }
   await page.keyboard.press('Escape');
   await expect(
     page.locator('.tile-actions button[aria-label="Действия"]'),

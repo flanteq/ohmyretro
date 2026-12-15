@@ -49,7 +49,10 @@ async function fixture(page, { delayedUi = false, theme = 'light' } = {}) {
   };
   await page.route('**/api/**', async (route) => {
     const request = route.request(),
-      path = new URL(request.url()).pathname;
+      url = new URL(request.url()),
+      path = url.pathname;
+    if (path === '/api/boards/series/mine' && request.method() === 'GET')
+      return route.fulfill({ json: { series: [] } });
     if (request.method() !== 'GET') writes.push(path);
     const now = await page.evaluate(() => Date.now());
     const calendar = {
@@ -57,10 +60,6 @@ async function fixture(page, { delayedUi = false, theme = 'light' } = {}) {
       timeZone: zone,
       todayUtc: '2026-11-19',
     };
-    const section = (items) => ({
-      items,
-      pagination: { total: items.length, page: 1, pages: 1 },
-    });
     let body;
     if (path === '/api/boards/trash')
       body = { items: [], pagination: { total: 0, page: 1, pages: 1 } };
@@ -120,11 +119,20 @@ async function fixture(page, { delayedUi = false, theme = 'light' } = {}) {
       };
     else if (path === '/api/action-items/my') {
       reads.personal++;
+      const overdue = Number(item.dueDate < calendar.today);
+      const filter = url.searchParams.get('filter');
+      const items = filter === 'overdue' && !overdue ? [] : [item];
       body = {
         ...calendar,
-        sections: {
-          overdue: section(now < boundary ? [] : [item]),
-          tasks: section(now < boundary ? [item] : []),
+        items,
+        pagination: { total: items.length, page: 1, pages: 1 },
+        counts: {
+          all: 1,
+          open: 1,
+          in_progress: 0,
+          done: 0,
+          overdue,
+          cancelled: 0,
         },
       };
     } else if (
@@ -205,33 +213,35 @@ for (const [width, theme] of [
   });
 }
 
-test('global midnight refreshes authoritative personal sections without changing DATE', async ({
+test('global midnight refreshes authoritative dashboard overdue without changing DATE', async ({
   page,
 }) => {
   const mock = await fixture(page);
   await page.goto('/my-action-items');
+  const row = page.locator('.task-list .task-row');
+  const date = page.locator('.task-details .action-item-meta time');
+  await expect(row).toHaveCount(1);
+  await expect(row.locator('.task-overdue')).toHaveCount(0);
   await expect(
-    page.locator('.personal-section-tasks .action-item-row'),
-  ).toHaveCount(1);
-  await expect(page.locator('.personal-section-overdue')).toHaveCount(0);
-  // The time element also contains the responsive "Due date:" label. Assert
-  // the calendar value itself, independently of desktop/mobile label visibility.
-  await expect(page.locator('time .action-item-calendar-date')).toHaveText(
+    page.getByRole('radio', { name: /^0\s*Overdue$/ }),
+  ).toBeVisible();
+  await expect(date.locator('.action-item-calendar-date')).toHaveText(
     'Nov 18, 2026',
   );
-  await expect(page.locator('time')).toHaveAttribute('datetime', '2026-11-18');
+  await expect(date).toHaveAttribute('datetime', '2026-11-18');
   const previous = mock.reads.personal;
   await page.clock.fastForward(
     await page.evaluate((end) => end - Date.now() + 10, boundary),
   );
   await expect.poll(() => mock.reads.personal).toBeGreaterThan(previous);
-  await expect(
-    page.locator('.personal-section-overdue .action-item-row'),
-  ).toHaveCount(1);
-  await expect(
-    page.locator('.personal-section-tasks .action-item-row'),
-  ).toHaveCount(0);
-  await expect(page.locator('time')).toHaveAttribute('datetime', '2026-11-18');
+  await expect(row).toHaveCount(1);
+  await expect(row.locator('.task-overdue')).toHaveText('Overdue');
+  const overdue = page.getByRole('radio', { name: /^1\s*Overdue$/ });
+  await expect(overdue).toBeVisible();
+  await expect(date).toHaveClass(/action-item-due-overdue/);
+  await overdue.check();
+  await expect(row).toHaveCount(1);
+  await expect(date).toHaveAttribute('datetime', '2026-11-18');
   expect(mock.errors).toEqual([]);
   expect(mock.writes).toEqual([]);
 });

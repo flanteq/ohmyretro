@@ -5,6 +5,7 @@ import { api } from '../lib/api';
 import { aiErrorMessage } from '../lib/ai-summary-i18n';
 import {
   isRevocableGrant,
+  sharingPurpose,
   sharingKey,
   sharingPath,
 } from '../lib/ai-profile-sharing';
@@ -46,19 +47,25 @@ const list = ref(null),
   limit = ref(1),
   busy = ref(false),
   error = ref('');
+const purpose = computed(() => sharingPurpose(dialog.value?.row));
 const selected = computed(() =>
   props.profiles.find((p) => p.id === profileId.value),
 );
+const readyForRequest = (profile) =>
+  (purpose.value?.operation === 'summary'
+    ? profile?.personalReadiness
+    : profile?.analyticsReadiness
+  )?.generationRouteReady === true;
 const profileOptions = computed(() => [
   ...(!profileId.value
     ? [{ value: '', label: m('chooseProfile'), disabled: true }]
     : []),
   ...props.profiles
-    .filter((p) => p.type === 'generative')
+    .filter((p) => p.type === purpose.value?.profileType)
     .map((p) => ({
       value: p.id,
       label: p.name + (p.route?.model ? ' · ' + p.route.model : ''),
-      disabled: p.personalReadiness?.generationRouteReady !== true,
+      disabled: !readyForRequest(p),
     })),
 ]);
 const ready = computed(() =>
@@ -66,7 +73,8 @@ const ready = computed(() =>
 );
 const validApproval = computed(
   () =>
-    selected.value?.personalReadiness?.generationRouteReady === true &&
+    selected.value?.type === purpose.value?.profileType &&
+    readyForRequest(selected.value) &&
     Number.isSafeInteger(limit.value) &&
     limit.value >= 1 &&
     limit.value <= 2147483647,
@@ -79,7 +87,7 @@ function open(row, action) {
   nextTick(() => form.value?.focus({ preventScroll: true }));
 }
 function rowKey(row) {
-  return props.profile ? row.requester.id : row.id;
+  return row.id;
 }
 function closeAction() {
   const { row, action } = dialog.value;
@@ -156,7 +164,9 @@ const stillActionable = computed(
     openRow.value &&
     (dialog.value?.action === 'revoke'
       ? isRevocableGrant(openRow.value)
-      : openRow.value.status === 'pending'),
+      : openRow.value.status === 'pending' &&
+        !!purpose.value &&
+        purpose.value.operation === sharingPurpose(openRow.value)?.operation),
 );
 watch(
   () => [selected.value?.id, selected.value?.revision],
@@ -213,7 +223,12 @@ onBeforeUnmount(() => {
         :class="{ 'sharing-grants-list': profile }"
       >
         <li v-for="row in rows" :key="rowKey(row)" :data-entry="rowKey(row)">
-          <strong class="sharing-requester">{{ row.requester.name }}</strong>
+          <div class="sharing-requester">
+            <strong>{{ row.requester.name }}</strong>
+            <div v-if="sharingPurpose(row)" class="hint">
+              {{ m(sharingPurpose(row).label) }}
+            </div>
+          </div>
           <span v-if="profile" class="hint sharing-quota">
             {{
               m('grantUsage')
@@ -269,6 +284,10 @@ onBeforeUnmount(() => {
       @submit.prevent="submit"
     >
       <dl class="ai-route-meta">
+        <template v-if="purpose"
+          ><dt>{{ m('purpose') }}</dt>
+          <dd>{{ m(purpose.label) }}</dd></template
+        >
         <dt>{{ m('accessRecipient') }}</dt>
         <dd>
           {{ dialog.row.requester.name }}
@@ -281,16 +300,34 @@ onBeforeUnmount(() => {
       </dl>
       <template v-if="dialog.action === 'accept'">
         <div class="form-field">
-          <span>{{ m('yourProfile') }}</span>
+          <span>{{
+            m(
+              purpose?.profileType === 'embedding'
+                ? 'yourEmbeddingProfile'
+                : 'yourProfile',
+            )
+          }}</span>
           <ChoiceDropdown
             v-model="profileId"
-            :label="m('yourProfile')"
+            :label="
+              m(
+                purpose?.profileType === 'embedding'
+                  ? 'yourEmbeddingProfile'
+                  : 'yourProfile',
+              )
+            "
             :options="profileOptions"
             :disabled="busy || !ready"
           />
         </div>
         <div v-if="!ready" class="hint">
-          {{ m('configureBeforeSharing') }}
+          {{
+            m(
+              purpose?.profileType === 'embedding'
+                ? 'configureEmbeddingBeforeSharing'
+                : 'configureBeforeSharing',
+            )
+          }}
           <button type="button" class="text-button" @click="emit('close')">
             {{ m('ownProfilesTitle') }}
           </button>
@@ -307,7 +344,15 @@ onBeforeUnmount(() => {
             required
             :disabled="busy"
         /></label>
-        <p class="ai-notice ai-disclosure">{{ m('allowConditions') }}</p>
+        <p class="ai-notice ai-disclosure">
+          {{
+            m(
+              purpose?.operation === 'summary'
+                ? 'allowConditions'
+                : 'allowAnalyticsConditions',
+            )
+          }}
+        </p>
       </template>
       <p v-else-if="dialog.action === 'revoke'" class="hint">
         {{ m('revokeConditions') }}

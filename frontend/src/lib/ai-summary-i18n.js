@@ -1,5 +1,19 @@
 export const aiSummaryMessages = {
   ru: {
+    embedding: 'Эмбеддинги',
+    emptyProfiles: 'У вас пока нет личных ИИ-профилей.',
+    purpose: 'Назначение',
+    operationSummary: 'ИИ-сводки',
+    operationEmbedding: 'Аналитика серии · векторизация карточек',
+    operationGenerative: 'Аналитика серии · подготовка отчёта',
+    requestAnalyticsScope:
+      'Владелец подключения может разрешить вам этот этап анализа ваших серий и задать число запусков.',
+    yourEmbeddingProfile: 'Ваш профиль для векторизации',
+    configureEmbeddingBeforeSharing:
+      'Для этого запроса нужен профиль для векторизации с выбранной моделью.',
+    allowAnalyticsConditions:
+      'Получатель сможет использовать это подключение для указанного этапа в своих сериях. Расходы провайдера относятся к вашему счёту. Доступ можно отозвать. Расширение лимита или смена подключения требуют нового запроса.',
+
     requestConnection: 'Запросить подключение',
     requestScope:
       'Владелец подключения сможет разрешить вам запускать ИИ-сводки на ваших завершённых досках и выбрать число запусков.',
@@ -85,7 +99,7 @@ export const aiSummaryMessages = {
     emptyGenerative: 'У вас пока нет личных профилей для генерации.',
     chooseProfile: 'Выберите подключение',
     systemChoice: 'Системный профиль',
-    launchConnection: 'Подключение к ИИ',
+    personalChoice: 'Личный профиль',
     noGenerativeRoute: 'Нет доступного подключения для генерации.',
     profileModelMissing: 'Для профиля не задана модель',
     profileMissing: 'Профиль больше недоступен. Проверьте список подключений.',
@@ -218,7 +232,6 @@ export const aiSummaryMessages = {
     regenerate: 'Создать заново',
     confirmTitle: 'Создать ИИ-сводку?',
     confirm: 'Передать данные и создать',
-    back: 'Назад',
     refresh: 'Обновить состояние',
     noResult: 'Сохранённой ИИ-сводки пока нет.',
     queued: 'В очереди',
@@ -259,11 +272,10 @@ export const aiSummaryMessages = {
       'Авторство, список участников, тексты комментариев и созданные задачи не передаются. Имена и другие персональные данные могут быть в самих текстах карточек.',
     disclosure:
       'После подтверждения запроса указанные выше данные ретроспективы будут переданы указанному сервису.',
-    routeOwner: 'Владелец',
+    routeOwner: 'Владелец профиля',
     ownerSystem: 'Система',
     ownerYou: 'Вы',
-    grantQuotaLabel: 'Квота',
-    quotaLabel: 'Суточная квота',
+    quotaLabel: 'Квота',
     quotaExhausted: 'Исчерпана',
     quotaRemaining: 'Осталось сегодня: {remaining}',
     quotaNotApplicable: 'Не применяется',
@@ -279,7 +291,9 @@ export const aiSummaryMessages = {
     retrySame: 'Повторить тот же запрос',
     newRequest: 'Новый запрос с новым подтверждением',
     previewExpired:
-      'Время ожидания истекло. Повторите запрос и подтвердите передачу данных.',
+      'Срок подтверждения истёк. Нажмите «Повторить», затем подтвердите передачу данных.',
+    confirmationChanged:
+      'Условия запроса изменились. Проверьте подключение и подтвердите передачу данных заново.',
     exportIncluded: 'В отчёт будет включена сохранённая актуальная ИИ-сводка.',
     exportStale: 'Устаревшая ИИ-сводка не включена в отчёт.',
     openOnlyClosed: 'Новая генерация будет доступна после завершения ретро.',
@@ -294,6 +308,20 @@ export const aiSummaryMessages = {
     checkSettings: 'Проверьте настройки провайдера и разрешённый маршрут.',
   },
   en: {
+    embedding: 'Embedding',
+    emptyProfiles: 'You do not have any personal AI profiles yet.',
+    purpose: 'Purpose',
+    operationSummary: 'AI summaries',
+    operationEmbedding: 'Series analytics · card embeddings',
+    operationGenerative: 'Series analytics · report generation',
+    requestAnalyticsScope:
+      'The connection owner can allow this stage of analysis for your own series and choose how many runs to grant.',
+    yourEmbeddingProfile: 'Your embedding profile',
+    configureEmbeddingBeforeSharing:
+      'This request needs an embedding profile with a model selected.',
+    allowAnalyticsConditions:
+      'The requester can use this connection for the indicated stage on their own series. Your provider may charge your account. You can revoke access. A higher limit or a different connection requires a new request.',
+
     requestConnection: 'Request a connection',
     requestScope:
       'The connection owner can let you generate AI summaries on your completed boards and choose how many runs to allow.',
@@ -377,7 +405,7 @@ export const aiSummaryMessages = {
     emptyGenerative: 'You have no personal generation profiles yet.',
     chooseProfile: 'Choose a connection',
     systemChoice: 'System profile',
-    launchConnection: 'AI connection',
+    personalChoice: 'Personal profile',
     noGenerativeRoute: 'No connection is available for generation.',
     profileModelMissing: 'No model is set for this profile',
     profileMissing:
@@ -509,7 +537,6 @@ export const aiSummaryMessages = {
     regenerate: 'Create again',
     confirmTitle: 'Create AI Summary?',
     confirm: 'Send data and create',
-    back: 'Back',
     refresh: 'Refresh status',
     noResult: 'There is no saved AI summary yet.',
     queued: 'Queued',
@@ -550,11 +577,10 @@ export const aiSummaryMessages = {
       'Authorship, the participant list, comment text and created tasks are not sent. Card text itself may contain names or other personal data.',
     disclosure:
       'After you confirm the request, the retrospective data listed above will be sent to the specified service.',
-    routeOwner: 'Owner',
+    routeOwner: 'Profile owner',
     ownerSystem: 'System',
     ownerYou: 'You',
-    grantQuotaLabel: 'Quota',
-    quotaLabel: 'Daily quota',
+    quotaLabel: 'Quota',
     quotaExhausted: 'Exhausted',
     quotaRemaining: '{remaining} remaining today',
     quotaNotApplicable: 'Not applicable',
@@ -570,7 +596,9 @@ export const aiSummaryMessages = {
     retrySame: 'Retry the same request',
     newRequest: 'New request with fresh confirmation',
     previewExpired:
-      'The waiting time expired. Retry the request and confirm sending the data.',
+      'Confirmation expired. Select “Try again”, then confirm sending the data.',
+    confirmationChanged:
+      'The request details changed. Review the connection and confirm sending the data again.',
     exportIncluded: 'The report will include the current saved AI summary.',
     exportStale: 'The outdated AI summary is excluded from the report.',
     openOnlyClosed:
@@ -621,7 +649,7 @@ export function aiErrorMessage(code, t) {
       : code === 'AI_ALREADY_STARTED'
         ? 'cancelTooLate'
         : code === 'AI_CONFIRMATION_CHANGED'
-          ? 'previewExpired'
+          ? 'confirmationChanged'
           : code === 'AI_DISABLED'
             ? 'disabled'
             : code === 'AI_CRYPTO_UNAVAILABLE'

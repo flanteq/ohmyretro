@@ -276,7 +276,7 @@ r3Describe('R15 self preferences, real HTTP and PostgreSQL concurrency', () => {
     expect(await preferences.get(a.user)).toEqual(final);
   });
 
-  it('persists Folio, preserves sparse fields, and returns to Classic at the current revision', async () => {
+  it.each(['folio', 'alloy'])('stores and resets %s', async (visualStyle) => {
     const a = await actor();
     const url = base + '/api/preferences';
     const update = (expectedRevision: string, patch: unknown) =>
@@ -291,21 +291,21 @@ r3Describe('R15 self preferences, real HTTP and PostgreSQL concurrency', () => {
       timeZone: 'Europe/Berlin',
     });
     expect(initial.status).toBe(200);
-    const folio = await update('1', { visualStyle: 'folio' });
-    expect(folio.status).toBe(200);
-    const saved: unknown = await folio.json();
+    const styled = await update('1', { visualStyle });
+    expect(styled.status).toBe(200);
+    const saved: unknown = await styled.json();
     expect(saved).toMatchObject({
       revision: '2',
       palette: 'sage',
       timeZone: 'Europe/Berlin',
-      visualStyle: 'folio',
+      visualStyle,
     });
     expect(await row(a.user)).toEqual([
       {
         revision: '2',
         palette: 'sage',
         display_time_zone: 'Europe/Berlin',
-        visual_style: 'folio',
+        visual_style: visualStyle,
       },
     ]);
     const read = await fetch(url, { headers: a.headers });
@@ -318,7 +318,7 @@ r3Describe('R15 self preferences, real HTTP and PostgreSQL concurrency', () => {
       revision: '3',
       palette: 'saffron',
       timeZone: 'Europe/Berlin',
-      visualStyle: 'folio',
+      visualStyle,
     });
     expect((await update('2', { visualStyle: 'classic' })).status).toBe(409);
     expect(await row(a.user)).toEqual([
@@ -326,7 +326,7 @@ r3Describe('R15 self preferences, real HTTP and PostgreSQL concurrency', () => {
         revision: '3',
         palette: 'saffron',
         display_time_zone: 'Europe/Berlin',
-        visual_style: 'folio',
+        visual_style: visualStyle,
       },
     ]);
 

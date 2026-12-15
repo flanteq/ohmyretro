@@ -5,6 +5,7 @@ export const preferencesMessages = {
     visualStyle: 'Визуальный стиль',
     classic: 'Классический',
     folio: 'Фолио',
+    alloy: 'Сплав',
     palette: 'Палитра',
     paletteFromStyle: 'Задана стилем',
     paletteDefault: 'Тёплый лён',
@@ -17,7 +18,7 @@ export const preferencesMessages = {
     device: 'Авто',
     application: 'Зона приложения',
     searchZone: 'Найти часовой пояс',
-    searchZonePlaceholder: 'Например, Europe/Moscow',
+    searchZonePlaceholder: 'Например, UTC',
     noZones: 'Часовой пояс не найден',
     saved: 'Личные настройки сохранены',
     conflict:
@@ -31,6 +32,7 @@ export const preferencesMessages = {
     visualStyle: 'Visual style',
     classic: 'Classic',
     folio: 'Folio',
+    alloy: 'Alloy',
     palette: 'Palette',
     paletteFromStyle: 'Set by style',
     paletteDefault: 'Warm linen',
@@ -43,7 +45,7 @@ export const preferencesMessages = {
     device: 'Auto',
     application: 'Application time zone',
     searchZone: 'Find a time zone',
-    searchZonePlaceholder: 'For example, Europe/London',
+    searchZonePlaceholder: 'For example, UTC',
     noZones: 'No matching time zones',
     saved: 'Personal settings saved',
     conflict:

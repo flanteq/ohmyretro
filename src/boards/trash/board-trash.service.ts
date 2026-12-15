@@ -65,6 +65,78 @@ export class BoardTrashService {
     const p = page(requested, 'page');
     return this.sessions.read(user, (db) => this.repo.list(db, user.sub, p));
   }
+  async clear(user: AuthUserExtended, raw: unknown): Promise<number> {
+    if (user.type === 'guest') throw new Error('BOARD_TRASH_FORBIDDEN');
+    object(raw);
+    const { confirmed, snapshot } = raw;
+    if (
+      Object.keys(raw).some(
+        (key) => key !== 'confirmed' && key !== 'snapshot',
+      ) ||
+      typeof snapshot !== 'string' ||
+      snapshot.length !== 64 ||
+      /[^0-9a-f]/.test(snapshot)
+    )
+      throw new Error('VALIDATION_ERROR');
+    if (confirmed !== true)
+      throw new Error('BOARD_TRASH_CONFIRMATION_REQUIRED');
+    this.rates?.take('actor', user.sub);
+    const release = this.rates?.admit(user.sub, `trash:${user.sub}`);
+    try {
+      const current = await this.sessions.read(user, (db) =>
+        this.repo.snapshot(db, user.sub),
+      );
+      if (current.snapshot !== snapshot)
+        throw new Error('BOARD_DELETE_CONFIRMATION_CHANGED');
+
+      const purge = async () => {
+        try {
+          const deleted = await this.boards.transaction(async (db) => {
+            await db.query("SET LOCAL lock_timeout='2s'");
+            await this.sessions.lock(db, user);
+            // Serialize additions to this owner's trash through COMMIT.
+            await this.repo.lockTrashOwner(db, user.sub);
+            const boards = await this.repo.lockOwnedTrash(
+              db,
+              user.sub,
+              current.ids,
+            );
+            // Recheck the whole set after waiting for the confirmed board rows.
+            if ((await this.repo.snapshot(db, user.sub)).snapshot !== snapshot)
+              throw new Error('BOARD_DELETE_CONFIRMATION_CHANGED');
+            if (
+              boards.some(
+                ({ id }) => this.coordinator.presentation.read(id).sessionId,
+              )
+            )
+              throw new Error('PRESENTATION_TARGET_LOCKED');
+            await this.repo.lockTrashSeries(db, boards);
+            for (const board of boards) {
+              await this.ai?.beforeDelete(db, board);
+              if (!(await this.repo.purge(db, board)))
+                throw new Error('BOARD_DELETE_CONFIRMATION_CHANGED');
+            }
+            await this.sessions.final(db, user);
+            return boards.length;
+          });
+          for (const id of current.ids) this.coordinator.dirty(id);
+          return deleted;
+        } catch (error) {
+          if ((error as { commitUnknown?: boolean })?.commitUnknown)
+            for (const id of current.ids) this.coordinator.dirty(id);
+          throw error;
+        }
+      };
+      // Acquire every per-board queue in the same UUID order as the SQL locks.
+      const run = current.ids.reduceRight(
+        (next, id) => () => this.coordinator.run(id, next),
+        purge,
+      );
+      return await run();
+    } finally {
+      release?.();
+    }
+  }
   trash(user: AuthUserExtended, id: string, input: LifecycleMutation) {
     return this.mutate('trash', user, id, input);
   }
@@ -120,6 +192,8 @@ export class BoardTrashService {
         const outcome = await this.boards.transaction(async (db) => {
           await db.query("SET LOCAL lock_timeout='2s'");
           await this.sessions.lock(db, user);
+          if (operation === 'trash' && user.type !== 'guest')
+            await this.repo.lockTrashOwner(db, user.sub);
           const board = await this.repo.lock(db, id);
           if (board) await assertGuestBoardUnexpired(db, board);
           const old = (

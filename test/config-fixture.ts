@@ -28,6 +28,7 @@ export function testConfig(
     app?: Partial<AppConfig['app']>;
     boards?: Partial<AppConfig['boards']>;
     jwtSecret?: string;
+    google?: AppConfig['auth']['google'];
     database?: DatabaseConfig;
     ai?: { summary: unknown };
   } = {},
@@ -45,7 +46,10 @@ export function testConfig(
       user: 'postgres',
       password: '',
     },
-    auth: { jwtSecret: overrides.jwtSecret ?? FIXTURE_SECRET },
+    auth: {
+      jwtSecret: overrides.jwtSecret ?? FIXTURE_SECRET,
+      google: overrides.google,
+    },
     boards: overrides.boards,
     ai: overrides.ai,
   });

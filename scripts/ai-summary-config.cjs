@@ -166,6 +166,289 @@ function validateSavedProviderOverride(input) {
     authMode: authMode(raw.authMode, fields.provider, `${key}.authMode`),
   });
 }
+function normalizeTrustProfiles(input, key, enabled, options) {
+  const profiles =
+    input === undefined ? { public: { systemRoots: true } } : input;
+  if (
+    !profiles ||
+    typeof profiles !== 'object' ||
+    Array.isArray(profiles) ||
+    Object.keys(profiles).length > 16
+  )
+    fail(`${key}`);
+  const trustProfiles = {};
+  for (const [name, value] of Object.entries(profiles)) {
+    identifier(name, `${key}`);
+    const profileKey = `${key}.${name}`;
+    const source = object(value, ['systemRoots', 'caFile'], profileKey);
+    const systemRoots = boolean(
+      source.systemRoots,
+      source.caFile === undefined,
+      `${profileKey}.systemRoots`,
+    );
+    let caFile;
+    if (source.caFile !== undefined) {
+      caFile = text(source.caFile, `${profileKey}.caFile`, 128);
+      if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(caFile))
+        fail(`${profileKey}.caFile`);
+    }
+    if (!systemRoots && !caFile) fail(profileKey);
+    let ca;
+    if (enabled) {
+      ca = systemRoots ? [...(options.systemRoots ?? rootCertificates)] : [];
+      if (caFile) {
+        if (!options.resolveCa) fail(`${profileKey}.caFile`);
+        ca.push(...options.resolveCa(caFile, profileKey));
+      }
+    }
+    trustProfiles[name] = {
+      systemRoots,
+      ...(caFile ? { caFile } : {}),
+      ...(ca ? { ca } : {}),
+    };
+  }
+  return trustProfiles;
+}
+function normalizeProxy(input, key, enabled, trustProfiles) {
+  if (input === undefined || input === null) return null;
+  const source = object(
+    input,
+    [
+      'type',
+      'host',
+      'port',
+      'auth',
+      'trustProfile',
+      'allowPublicAddresses',
+      'allowedCidrs',
+      'allowInsecureAuth',
+    ],
+    `${key}`,
+  );
+  const type = choice(source.type, ['http', 'https', 'socks5'], `${key}.type`);
+  const host = text(source.host, `${key}.host`, 253);
+  if (
+    !isIP(host) &&
+    !/^[A-Za-z0-9_](?:[A-Za-z0-9_.-]*[A-Za-z0-9_])?$/.test(host)
+  )
+    fail(`${key}.host`);
+  const port = source.port;
+  if (!Number.isInteger(port) || port < 1 || port > 65535) fail(`${key}.port`);
+  const trustProfile = identifier(
+    source.trustProfile ?? 'public',
+    `${key}.trustProfile`,
+  );
+  if (!Object.hasOwn(trustProfiles, trustProfile)) fail(`${key}.trustProfile`);
+  const allowPublicAddresses = boolean(
+    source.allowPublicAddresses,
+    false,
+    `${key}.allowPublicAddresses`,
+  );
+  const allowedCidrs = cidrList(source.allowedCidrs, `${key}.allowedCidrs`);
+  const allowInsecureAuth = boolean(
+    source.allowInsecureAuth,
+    false,
+    `${key}.allowInsecureAuth`,
+  );
+  if (enabled && !allowPublicAddresses && !allowedCidrs.length)
+    fail(`${key}.allowedCidrs`);
+  let auth;
+  if (source.auth !== undefined) {
+    const credentials = object(
+      source.auth,
+      ['username', 'password'],
+      `${key}.auth`,
+    );
+    auth = {
+      username: text(
+        credentials.username,
+        `${key}.auth.username`,
+        type === 'socks5' ? 255 : 1024,
+      ),
+      password: text(
+        credentials.password,
+        `${key}.auth.password`,
+        type === 'socks5' ? 255 : 4096,
+        true,
+      ),
+    };
+    if (type !== 'socks5' && auth.username.includes(':'))
+      fail(`${key}.auth.username`);
+    if (type === 'socks5' && !auth.password.length)
+      fail(`${key}.auth.password`);
+    if (
+      enabled &&
+      type !== 'https' &&
+      (!allowInsecureAuth || !allowedCidrs.length)
+    )
+      fail(`${key}.allowInsecureAuth`);
+  }
+  return {
+    type,
+    host,
+    port,
+    ...(auth ? { auth } : {}),
+    trustProfile,
+    allowPublicAddresses,
+    allowedCidrs,
+    allowInsecureAuth,
+  };
+}
+function normalizeEgress(input, key) {
+  const egressRaw = object(
+    input === undefined ? {} : input,
+    ['requireProxy', 'rules'],
+    `${key}`,
+  );
+  const requireProxy = boolean(
+    egressRaw.requireProxy,
+    false,
+    `${key}.requireProxy`,
+  );
+  const rulesRaw = egressRaw.rules === undefined ? [] : egressRaw.rules;
+  if (!Array.isArray(rulesRaw) || rulesRaw.length > 64) fail(`${key}.rules`);
+  const ids = new Set();
+  const rules = rulesRaw.map((value) => {
+    const rule = object(
+      value,
+      [
+        'id',
+        'endpointOrigin',
+        'basePath',
+        'allowPublicAddresses',
+        'allowedCidrs',
+        'chatTokenParameter',
+      ],
+      `${key}.rules`,
+    );
+    const id = identifier(rule.id, `${key}.rules.id`);
+    if (ids.has(id)) fail(`${key}.rules.id`);
+    ids.add(id);
+    const origin = endpoint(rule.endpointOrigin, `${key}.rules.endpointOrigin`);
+    if (origin.origin !== rule.endpointOrigin)
+      fail(`${key}.rules.endpointOrigin`);
+    const basePath = text(
+      rule.basePath === undefined ? '/' : rule.basePath,
+      `${key}.rules.basePath`,
+      1024,
+    );
+    if (
+      !basePath.startsWith('/') ||
+      /[\\%?#\s]/.test(basePath) ||
+      basePath.includes('//') ||
+      /(?:^|\/)\.{1,2}(?:\/|$)/.test(basePath)
+    )
+      fail(`${key}.rules.basePath`);
+    const allowPublicAddresses = boolean(
+      rule.allowPublicAddresses,
+      false,
+      `${key}.rules.allowPublicAddresses`,
+    );
+    const allowedCidrs = cidrList(
+      rule.allowedCidrs,
+      `${key}.rules.allowedCidrs`,
+    );
+    const chatTokenParameter = choice(
+      rule.chatTokenParameter === undefined
+        ? 'max_tokens'
+        : rule.chatTokenParameter,
+      ['max_tokens', 'max_completion_tokens'],
+      `${key}.rules.chatTokenParameter`,
+    );
+    if (!allowPublicAddresses && !allowedCidrs.length) fail(`${key}.rules`);
+    return {
+      id,
+      endpointOrigin: origin.origin,
+      basePath: basePath === '/' ? '/' : basePath.replace(/\/$/, ''),
+      allowPublicAddresses,
+      allowedCidrs,
+      chatTokenParameter,
+    };
+  });
+  return { requireProxy, rules };
+}
+function normalizeDefaultRoute(
+  input,
+  key,
+  { enabled, egress, proxy, trustProfiles, embedding },
+) {
+  const { requireProxy } = egress;
+  if (input === undefined || input === null) return null;
+  const source = object(
+    input,
+    [
+      'provider',
+      'model',
+      'baseUrl',
+      'accountId',
+      'auth',
+      'transport',
+      ...(embedding ? [] : ['allowForAnalytics']),
+    ],
+    `${key}`,
+  );
+  const fields = providerFields(source, key);
+  if (embedding && fields.provider !== 'openai-compatible')
+    fail(`${key}.provider`);
+  const authRaw = object(source.auth, ['mode', 'apiKey'], `${key}.auth`);
+  const mode = authMode(authRaw.mode, fields.provider, `${key}.auth.mode`);
+  let apiKey;
+  if (mode === 'none') {
+    if (authRaw.apiKey !== undefined) fail(`${key}.auth.apiKey`);
+  } else apiKey = text(authRaw.apiKey, `${key}.auth.apiKey`, 8192);
+  const transportRaw = object(
+    source.transport === undefined ? {} : source.transport,
+    ['mode', 'apiTrustProfile'],
+    `${key}.transport`,
+  );
+  const transportMode = choice(
+    transportRaw.mode ?? (requireProxy ? 'global_proxy' : 'direct'),
+    ['direct', 'global_proxy'],
+    `${key}.transport.mode`,
+  );
+  const apiTrustProfile = identifier(
+    transportRaw.apiTrustProfile ?? 'public',
+    `${key}.transport.apiTrustProfile`,
+  );
+  if (!Object.hasOwn(trustProfiles, apiTrustProfile))
+    fail(`${key}.transport.apiTrustProfile`);
+  if (
+    enabled &&
+    ((transportMode === 'global_proxy' && !proxy) ||
+      (transportMode === 'direct' && requireProxy))
+  )
+    fail(`${key}.transport.mode`);
+  return {
+    ...fields,
+    auth: { mode, ...(apiKey !== undefined ? { apiKey } : {}) },
+    transport: { mode: transportMode, apiTrustProfile },
+    ...(embedding || source.allowForAnalytics === undefined
+      ? {}
+      : {
+          allowForAnalytics: boolean(
+            source.allowForAnalytics,
+            false,
+            `${key}.allowForAnalytics`,
+          ),
+        }),
+  };
+}
+function normalizeQuota(input, key) {
+  const quotasRaw = object(
+    input === undefined ? {} : input,
+    ['systemDailyLimit'],
+    `${key}`,
+  );
+  const systemDailyLimit =
+    quotasRaw.systemDailyLimit === undefined ? 1 : quotasRaw.systemDailyLimit;
+  if (
+    !Number.isInteger(systemDailyLimit) ||
+    systemDailyLimit < 1 ||
+    systemDailyLimit > 1000
+  )
+    fail(`${key}.systemDailyLimit`);
+  return { systemDailyLimit };
+}
 function normalizeAiSummaryConfig(input, options = {}) {
   const key = 'ai.summary';
   const raw = object(
@@ -219,268 +502,28 @@ function normalizeAiSummaryConfig(input, options = {}) {
     };
   }
   if (enabled && !encryption) fail(`${key}.encryption`);
-  const profiles =
-    raw.trustProfiles === undefined
-      ? { public: { systemRoots: true } }
-      : raw.trustProfiles;
-  if (
-    !profiles ||
-    typeof profiles !== 'object' ||
-    Array.isArray(profiles) ||
-    Object.keys(profiles).length > 16
-  )
-    fail(`${key}.trustProfiles`);
-  const trustProfiles = {};
-  for (const [name, value] of Object.entries(profiles)) {
-    identifier(name, `${key}.trustProfiles`);
-    const profileKey = `${key}.trustProfiles.${name}`;
-    const source = object(value, ['systemRoots', 'caFile'], profileKey);
-    const systemRoots = boolean(
-      source.systemRoots,
-      source.caFile === undefined,
-      `${profileKey}.systemRoots`,
-    );
-    let caFile;
-    if (source.caFile !== undefined) {
-      caFile = text(source.caFile, `${profileKey}.caFile`, 128);
-      if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(caFile))
-        fail(`${profileKey}.caFile`);
-    }
-    if (!systemRoots && !caFile) fail(profileKey);
-    let ca;
-    if (enabled) {
-      ca = systemRoots ? [...(options.systemRoots ?? rootCertificates)] : [];
-      if (caFile) {
-        if (!options.resolveCa) fail(`${profileKey}.caFile`);
-        ca.push(...options.resolveCa(caFile, profileKey));
-      }
-    }
-    trustProfiles[name] = {
-      systemRoots,
-      ...(caFile ? { caFile } : {}),
-      ...(ca ? { ca } : {}),
-    };
-  }
-  let proxy = null;
-  if (raw.proxy !== undefined && raw.proxy !== null) {
-    const source = object(
-      raw.proxy,
-      [
-        'type',
-        'host',
-        'port',
-        'auth',
-        'trustProfile',
-        'allowPublicAddresses',
-        'allowedCidrs',
-        'allowInsecureAuth',
-      ],
-      `${key}.proxy`,
-    );
-    const type = choice(
-      source.type,
-      ['http', 'https', 'socks5'],
-      `${key}.proxy.type`,
-    );
-    const host = text(source.host, `${key}.proxy.host`, 253);
-    if (
-      !isIP(host) &&
-      !/^[A-Za-z0-9_](?:[A-Za-z0-9_.-]*[A-Za-z0-9_])?$/.test(host)
-    )
-      fail(`${key}.proxy.host`);
-    const port = source.port;
-    if (!Number.isInteger(port) || port < 1 || port > 65535)
-      fail(`${key}.proxy.port`);
-    const trustProfile = identifier(
-      source.trustProfile ?? 'public',
-      `${key}.proxy.trustProfile`,
-    );
-    if (!Object.hasOwn(trustProfiles, trustProfile))
-      fail(`${key}.proxy.trustProfile`);
-    const allowPublicAddresses = boolean(
-      source.allowPublicAddresses,
-      false,
-      `${key}.proxy.allowPublicAddresses`,
-    );
-    const allowedCidrs = cidrList(
-      source.allowedCidrs,
-      `${key}.proxy.allowedCidrs`,
-    );
-    const allowInsecureAuth = boolean(
-      source.allowInsecureAuth,
-      false,
-      `${key}.proxy.allowInsecureAuth`,
-    );
-    if (enabled && !allowPublicAddresses && !allowedCidrs.length)
-      fail(`${key}.proxy.allowedCidrs`);
-    let auth;
-    if (source.auth !== undefined) {
-      const credentials = object(
-        source.auth,
-        ['username', 'password'],
-        `${key}.proxy.auth`,
-      );
-      auth = {
-        username: text(
-          credentials.username,
-          `${key}.proxy.auth.username`,
-          type === 'socks5' ? 255 : 1024,
-        ),
-        password: text(
-          credentials.password,
-          `${key}.proxy.auth.password`,
-          type === 'socks5' ? 255 : 4096,
-          true,
-        ),
-      };
-      if (type !== 'socks5' && auth.username.includes(':'))
-        fail(`${key}.proxy.auth.username`);
-      if (type === 'socks5' && !auth.password.length)
-        fail(`${key}.proxy.auth.password`);
-      if (
-        enabled &&
-        type !== 'https' &&
-        (!allowInsecureAuth || !allowedCidrs.length)
-      )
-        fail(`${key}.proxy.allowInsecureAuth`);
-    }
-    proxy = {
-      type,
-      host,
-      port,
-      ...(auth ? { auth } : {}),
-      trustProfile,
-      allowPublicAddresses,
-      allowedCidrs,
-      allowInsecureAuth,
-    };
-  }
-  const egressRaw = object(
-    raw.egress === undefined ? {} : raw.egress,
-    ['requireProxy', 'rules'],
-    `${key}.egress`,
+  const trustProfiles = normalizeTrustProfiles(
+    raw.trustProfiles,
+    `${key}.trustProfiles`,
+    enabled,
+    options,
   );
-  const requireProxy = boolean(
-    egressRaw.requireProxy,
-    false,
-    `${key}.egress.requireProxy`,
+  const hasSharedProxy = options.sharedProxy !== undefined;
+  const proxyKey = hasSharedProxy ? 'integrations.proxy' : `${key}.proxy`;
+  const proxy = normalizeProxy(
+    hasSharedProxy ? options.sharedProxy : raw.proxy,
+    proxyKey,
+    enabled || hasSharedProxy,
+    trustProfiles,
   );
-  if (enabled && requireProxy && !proxy) fail(`${key}.proxy`);
-  const rulesRaw = egressRaw.rules === undefined ? [] : egressRaw.rules;
-  if (!Array.isArray(rulesRaw) || rulesRaw.length > 64)
-    fail(`${key}.egress.rules`);
-  const ids = new Set();
-  const rules = rulesRaw.map((value) => {
-    const rule = object(
-      value,
-      [
-        'id',
-        'endpointOrigin',
-        'basePath',
-        'allowPublicAddresses',
-        'allowedCidrs',
-        'chatTokenParameter',
-      ],
-      `${key}.egress.rules`,
-    );
-    const id = identifier(rule.id, `${key}.egress.rules.id`);
-    if (ids.has(id)) fail(`${key}.egress.rules.id`);
-    ids.add(id);
-    const origin = endpoint(
-      rule.endpointOrigin,
-      `${key}.egress.rules.endpointOrigin`,
-    );
-    if (origin.origin !== rule.endpointOrigin)
-      fail(`${key}.egress.rules.endpointOrigin`);
-    const basePath = text(
-      rule.basePath === undefined ? '/' : rule.basePath,
-      `${key}.egress.rules.basePath`,
-      1024,
-    );
-    if (
-      !basePath.startsWith('/') ||
-      /[\\%?#\s]/.test(basePath) ||
-      basePath.includes('//') ||
-      /(?:^|\/)\.{1,2}(?:\/|$)/.test(basePath)
-    )
-      fail(`${key}.egress.rules.basePath`);
-    const allowPublicAddresses = boolean(
-      rule.allowPublicAddresses,
-      false,
-      `${key}.egress.rules.allowPublicAddresses`,
-    );
-    const allowedCidrs = cidrList(
-      rule.allowedCidrs,
-      `${key}.egress.rules.allowedCidrs`,
-    );
-    const chatTokenParameter = choice(
-      rule.chatTokenParameter === undefined
-        ? 'max_tokens'
-        : rule.chatTokenParameter,
-      ['max_tokens', 'max_completion_tokens'],
-      `${key}.egress.rules.chatTokenParameter`,
-    );
-    if (!allowPublicAddresses && !allowedCidrs.length)
-      fail(`${key}.egress.rules`);
-    return {
-      id,
-      endpointOrigin: origin.origin,
-      basePath: basePath === '/' ? '/' : basePath.replace(/\/$/, ''),
-      allowPublicAddresses,
-      allowedCidrs,
-      chatTokenParameter,
-    };
+  const egress = normalizeEgress(raw.egress, `${key}.egress`);
+  if (enabled && egress.requireProxy && !proxy) fail(proxyKey);
+  const defaultRoute = normalizeDefaultRoute(raw.default, `${key}.default`, {
+    enabled,
+    egress,
+    proxy,
+    trustProfiles,
   });
-  let defaultRoute = null;
-  if (raw.default !== undefined && raw.default !== null) {
-    const source = object(
-      raw.default,
-      ['provider', 'model', 'baseUrl', 'accountId', 'auth', 'transport'],
-      `${key}.default`,
-    );
-    const fields = providerFields(source, `${key}.default`);
-    const authRaw = object(
-      source.auth,
-      ['mode', 'apiKey'],
-      `${key}.default.auth`,
-    );
-    const mode = authMode(
-      authRaw.mode,
-      fields.provider,
-      `${key}.default.auth.mode`,
-    );
-    let apiKey;
-    if (mode === 'none') {
-      if (authRaw.apiKey !== undefined) fail(`${key}.default.auth.apiKey`);
-    } else apiKey = text(authRaw.apiKey, `${key}.default.auth.apiKey`, 8192);
-    const transportRaw = object(
-      source.transport === undefined ? {} : source.transport,
-      ['mode', 'apiTrustProfile'],
-      `${key}.default.transport`,
-    );
-    const transportMode = choice(
-      transportRaw.mode ?? (requireProxy ? 'global_proxy' : 'direct'),
-      ['direct', 'global_proxy'],
-      `${key}.default.transport.mode`,
-    );
-    const apiTrustProfile = identifier(
-      transportRaw.apiTrustProfile ?? 'public',
-      `${key}.default.transport.apiTrustProfile`,
-    );
-    if (!Object.hasOwn(trustProfiles, apiTrustProfile))
-      fail(`${key}.default.transport.apiTrustProfile`);
-    if (
-      enabled &&
-      ((transportMode === 'global_proxy' && !proxy) ||
-        (transportMode === 'direct' && requireProxy))
-    )
-      fail(`${key}.default.transport.mode`);
-    defaultRoute = {
-      ...fields,
-      auth: { mode, ...(apiKey !== undefined ? { apiKey } : {}) },
-      transport: { mode: transportMode, apiTrustProfile },
-    };
-  }
   const workerRaw = object(
     raw.worker === undefined ? {} : raw.worker,
     ['attemptTimeoutSeconds'],
@@ -493,34 +536,78 @@ function normalizeAiSummaryConfig(input, options = {}) {
     attemptTimeoutSeconds > 600
   )
     fail(`${key}.worker.attemptTimeoutSeconds`);
-  const quotasRaw = object(
-    raw.quotas === undefined ? {} : raw.quotas,
-    ['systemDailyLimit'],
-    `${key}.quotas`,
-  );
-  const systemDailyLimit =
-    quotasRaw.systemDailyLimit === undefined ? 1 : quotasRaw.systemDailyLimit;
-  if (
-    !Number.isInteger(systemDailyLimit) ||
-    systemDailyLimit < 1 ||
-    systemDailyLimit > 1000
-  )
-    fail(`${key}.quotas.systemDailyLimit`);
+  const quotas = normalizeQuota(raw.quotas, `${key}.quotas`);
   return freeze({
     enabled,
     encryption,
     default: defaultRoute,
     proxy,
     trustProfiles,
-    egress: { requireProxy, rules },
+    egress,
     worker: { attemptTimeoutSeconds },
-    quotas: { systemDailyLimit },
+    quotas,
+  });
+}
+
+function normalizeAiAnalyticsConfig(input, options = {}) {
+  const key = 'ai.analytics';
+  const raw = object(
+    input === undefined ? {} : input,
+    ['enabled', 'embedding', 'egress'],
+    key,
+  );
+  const enabled = boolean(raw.enabled, false, `${key}.enabled`);
+  const embedding = object(
+    raw.embedding === undefined ? {} : raw.embedding,
+    ['default', 'quotas'],
+    `${key}.embedding`,
+  );
+  const trustProfiles = normalizeTrustProfiles(
+    options.trustProfiles,
+    'ai.summary.trustProfiles',
+    enabled,
+    options,
+  );
+  const proxyKey =
+    options.sharedProxy === undefined
+      ? 'ai.summary.proxy'
+      : 'integrations.proxy';
+  const proxy = normalizeProxy(
+    options.sharedProxy === undefined
+      ? options.legacyProxy
+      : options.sharedProxy,
+    proxyKey,
+    enabled,
+    trustProfiles,
+  );
+  const egress = normalizeEgress(raw.egress, `${key}.egress`);
+  if (enabled && egress.requireProxy && !proxy) fail(proxyKey);
+  return freeze({
+    enabled,
+    embedding: {
+      default: normalizeDefaultRoute(
+        embedding.default,
+        `${key}.embedding.default`,
+        {
+          enabled,
+          egress,
+          proxy,
+          trustProfiles,
+          embedding: true,
+        },
+      ),
+      quotas: normalizeQuota(embedding.quotas, `${key}.embedding.quotas`),
+    },
+    egress,
+    proxy,
+    trustProfiles,
   });
 }
 
 const DISABLED_AI_SUMMARY = normalizeAiSummaryConfig();
 module.exports = {
   normalizeAiSummaryConfig,
+  normalizeAiAnalyticsConfig,
   validateProviderOverride,
   validateSavedProviderOverride,
   DISABLED_AI_SUMMARY,

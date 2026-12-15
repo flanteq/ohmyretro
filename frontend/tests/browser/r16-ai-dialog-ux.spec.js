@@ -1,10 +1,16 @@
 import { test, expect } from '@playwright/test';
-import { aiFixture, aiBoard, openAiViewer } from './r16-ai-summary-fixture';
+import {
+  aiFixture,
+  aiBoard,
+  consentTableValue,
+  openAiViewer,
+} from './r16-ai-summary-fixture';
 
 test.use({ trace: 'off' });
 for (const [language, width, theme] of [
   ['ru', 390, 'dark'],
   ['en', 1440, 'light'],
+  ['ru', 320, 'dark'],
 ])
   test(`AI dialog UX keeps error recovery and concise consent in ${language} at ${width}/${theme}`, async ({
     page,
@@ -28,7 +34,12 @@ for (const [language, width, theme] of [
           ...body,
           previewToken: `synthetic-dialog-preview-${previewCount}`,
           expiresAt: new Date(
-            Date.now() + (previewCount === 1 ? -10000 : 300000),
+            Date.now() +
+              (previewCount === 1
+                ? width === 320
+                  ? 60_000
+                  : -10_000
+                : 300000),
           ).toISOString(),
           route: {
             source: 'server_default',
@@ -82,28 +93,26 @@ for (const [language, width, theme] of [
         exact: true,
       })
       .click();
-    const details = dialog.locator('.ai-route-meta');
+    const details = dialog.getByRole('table');
     await expect(details).toBeVisible();
-    await expect(details.locator('dt')).toContainText(
+    await expect(details.getByRole('rowheader')).toContainText(
       ru
         ? [
             /^Провайдер$/,
             /^Адрес сервиса$/,
             /^Данные$/,
-            /^Суточная квота$/,
+            /^Квота$/,
             /^ИИ-профили$/,
           ]
         : [
             /^Provider$/,
             /^Service address$/,
             /^Data$/,
-            /^Daily quota$/,
+            /^Quota$/,
             /^AI profiles$/,
           ],
     );
-    const quota = details
-      .getByText(ru ? 'Суточная квота' : 'Daily quota', { exact: true })
-      .locator('xpath=following-sibling::*[1][self::dd]');
+    const quota = consentTableValue(details, ru ? 'Квота' : 'Quota');
     await expect(quota).toBeVisible();
     await expect(quota).toHaveText(ru ? 'Без лимита' : 'Unlimited');
     await expect(
@@ -140,13 +149,31 @@ for (const [language, width, theme] of [
         ? 'Для отладки суточная квота отключена.'
         : 'The daily quota is disabled for debugging.',
     );
+    if (width === 320) {
+      // Expire the proof and activate the still-visible submit in a single task,
+      // before the one-second clock can redraw the footer.
+      await dialog.evaluate((el) => {
+        document.documentElement.dataset.visualStyle = 'folio';
+        const now = Date.now;
+        Date.now = () => now() + 120_000;
+        el.querySelector('.consent-primary button').click();
+      });
+      expect(mock.mutations).toEqual([]);
+    }
     await expect(dialog).toContainText(
       ru
-        ? 'Время ожидания истекло. Повторите запрос и подтвердите передачу данных.'
-        : 'The waiting time expired. Retry the request and confirm sending the data.',
+        ? 'Срок подтверждения истёк. Нажмите «Повторить», затем подтвердите передачу данных.'
+        : 'Confirmation expired. Select “Try again”, then confirm sending the data.',
     );
-    await expect(retry).toBeVisible();
-    await retry.click();
+    const actions = dialog.locator('.modal-actions');
+    await expect(actions.getByRole('button')).toHaveCount(2);
+    await expect(retry).toHaveClass(/button primary/);
+    await retry.scrollIntoViewIfNeeded();
+    await dialog.screenshot({
+      path: test.info().outputPath(`expired-summary-${width}.png`),
+    });
+    await retry.focus();
+    await page.keyboard.press('Enter');
     await expect(
       dialog.getByRole('button', {
         name: ru ? 'Передать данные и создать' : 'Send data and create',
@@ -154,8 +181,10 @@ for (const [language, width, theme] of [
       }),
     ).toBeEnabled();
     expect(previewCount).toBe(2);
+    expect(mock.mutations).toEqual([]);
+    await expect(actions.getByRole('button').last()).toBeFocused();
     await dialog
-      .getByRole('button', { name: ru ? 'Назад' : 'Back', exact: true })
+      .getByRole('button', { name: ru ? 'Отмена' : 'Cancel', exact: true })
       .click();
     for (const status of ['queued', 'pending']) {
       if (status === 'queued') mock.queue();

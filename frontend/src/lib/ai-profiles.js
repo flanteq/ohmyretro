@@ -14,11 +14,14 @@ export function aiRouteProviderLabel(route) {
   if (!route?.provider) return '—';
   const { provider, authMode, recipient } = route;
   // OpenAI profiles use the compatible adapter with a fixed service address.
+  const serviceAddress =
+    typeof recipient === 'string'
+      ? recipient
+      : recipient && recipient.origin + recipient.basePath;
   const value =
     provider === 'openai-compatible' &&
     authMode === 'bearer' &&
-    recipient?.origin === 'https://api.openai.com' &&
-    recipient.basePath === '/v1'
+    serviceAddress === 'https://api.openai.com/v1'
       ? 'openai'
       : provider;
   return (
@@ -56,7 +59,12 @@ export function routeChoices(options, t) {
     });
   }
   for (const grant of options.sharedProfiles || []) {
-    if (grant.remaining < 1) continue;
+    if (
+      grant.remaining < 1 ||
+      (grant.operation !== undefined && grant.operation !== 'summary') ||
+      (grant.profileType !== undefined && grant.profileType !== 'generative')
+    )
+      continue;
     choices.push({
       value: 'shared:' + (grant.profileId ?? grant.grantId),
       label: grant.profileName,

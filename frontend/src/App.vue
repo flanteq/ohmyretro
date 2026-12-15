@@ -1,5 +1,6 @@
 <script setup>
 import { computed, provide, ref, watch } from 'vue';
+import { mySeriesKey, useMySeries } from './lib/my-series';
 import { sharingKey, useSharingInbox } from './lib/ai-profile-sharing';
 import { useRoute } from 'vue-router';
 const currentRoute = useRoute();
@@ -14,6 +15,8 @@ import { dismissConfirmation } from './lib/confirmation';
 import { paletteForStyle, preferences } from './lib/preferences';
 const inbox = useSharingInbox();
 provide(sharingKey, inbox);
+const mySeries = useMySeries(currentRoute);
+provide(mySeriesKey, mySeries);
 const incomingCount = computed(
   () => inbox.data.value?.pendingIncomingCount || 0,
 );
@@ -76,7 +79,11 @@ watch(
           ><span class="brand-dot">.</span></span
         ></RouterLink
       >
-      <nav v-if="session.user" class="main-nav" :aria-label="t('app.boards')">
+      <nav
+        v-if="session.user"
+        class="main-nav"
+        :aria-label="t('app.mainNavigation')"
+      >
         <RouterLink to="/myboards"
           ><Icon name="boards" />{{ t('app.boards') }}</RouterLink
         >
@@ -84,6 +91,13 @@ watch(
           ><Icon name="checklist" />{{
             t('app.actionItems.myTitle')
           }}</RouterLink
+        >
+        <RouterLink
+          v-if="mySeries.state.rows?.length"
+          to="/my-series"
+          :class="{ 'router-link-active': currentRoute.name === 'my-series' }"
+          :aria-current="currentRoute.name === 'my-series' ? 'page' : undefined"
+          ><Icon name="group" />{{ t('app.series.myTitle') }}</RouterLink
         >
       </nav>
       <div class="header-actions">
@@ -137,7 +151,10 @@ watch(
         </button>
       </div>
       <RouterView v-slot="{ Component, route }"
-        ><component :is="Component" v-if="!session.suspended" :key="route.path"
+        ><component
+          :is="Component"
+          v-if="!session.suspended"
+          :key="route.name === 'my-series' ? route.name : route.path"
       /></RouterView>
     </main>
     <ConfirmationDialog />
@@ -179,5 +196,30 @@ watch(
   font-size: 11px;
   line-height: 16px;
   text-align: center;
+}
+@media (min-width: 761px) and (max-width: 880px) {
+  .app-header:has(.main-nav > a:nth-child(3)) {
+    padding-inline: var(--space-3);
+    gap: var(--space-3);
+  }
+  .main-nav:has(> a:nth-child(3)) {
+    gap: var(--space-3);
+  }
+  .main-nav:has(> a:nth-child(3)) > a {
+    gap: var(--space-1);
+  }
+}
+@media (max-width: 400px) {
+  .main-nav:has(> a:nth-child(3)) {
+    gap: var(--space-3);
+  }
+  .main-nav:has(> a:nth-child(3)) > a {
+    gap: var(--space-1);
+  }
+}
+@media (max-width: 359px) {
+  .main-nav:has(> a:nth-child(3)) :deep(svg) {
+    display: none;
+  }
 }
 </style>

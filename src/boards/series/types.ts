@@ -1,6 +1,13 @@
 import type { BoardRole, RetroPhase } from '../boards.policy';
 import type { CommandInput } from '../board-command.types';
 export type SeriesSummary = { id: string; name: string };
+export type MySeriesEntry = SeriesSummary & {
+  boardId: string;
+  accessibleMeetingCount: number;
+  isOwner: boolean;
+  analyticsReportAvailable?: boolean;
+  analyticsJobStatus?: 'queued' | 'running' | 'failed' | null;
+};
 export type ContinuationCapability = {
   canContinue: boolean;
   unavailableReason: null | 'guest' | 'role' | 'phase';

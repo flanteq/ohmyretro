@@ -1,0 +1,980 @@
+/* Original outlines and generator in assets/alloy, AGPL-3.0-only. */
+@font-face {
+  font-family: 'Alloy Segment';
+  src: url('./assets/alloy/alloy-segment.woff') format('woff');
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+  unicode-range: U+002D, U+0030-003A;
+}
+
+:root[data-visual-style='alloy'] {
+  --bg: #dce1df;
+  --surface: #f7f9f5;
+  --surface-soft: #e7ece7;
+  --text: #203033;
+  --muted: #506264;
+  --line: #a4b1b1;
+  --primary: #285d50;
+  --primary-hover: #19493e;
+  --primary-soft: #d7e5d9;
+  --focus: #1d679d;
+  --danger: #a12e38;
+  --presence-offline: #758487;
+  --shadow-color: #16272321;
+  --shadow-card-color: #16272321;
+  --shadow-popover-color: #1627232e;
+  --shadow-dialog-color: #16272347;
+  --tone-1: #639184;
+  --tone-2: #ac7466;
+  --tone-3: #7f7f9f;
+  --tone-4: #648e9d;
+  --tone-5: #ae884b;
+
+  --font-ui: Inter, 'Segoe UI', Roboto, Arial, sans-serif;
+  --font-numeric: ui-monospace, 'DejaVu Sans Mono', monospace;
+  --radius-control: 4px;
+  --radius-panel: 5px;
+  --radius-card: 3px;
+  --radius-badge: 3px;
+  --shadow-card: 0 2px 3px var(--shadow-card-color);
+  --column-tint: 9%;
+
+  --alloy-glint: #fff;
+  --alloy-action-open: color-mix(
+    in srgb,
+    var(--primary) 25%,
+    var(--primary-soft)
+  );
+  --alloy-action-ink: color-mix(in srgb, var(--primary) 48%, var(--text));
+  --alloy-action-press: color-mix(
+    in srgb,
+    var(--primary) 36%,
+    var(--primary-soft)
+  );
+  --frame-rim: #647a7b;
+  --edge-lit: #a7bcba;
+  --alloy-detail-edge: var(--frame-rim);
+  --edge-deep: #203239;
+  --control-housing: #2a3a3f;
+  --housing-ink: #edf3ee;
+  --working-well: #e2e8e4;
+  --alloy-card-input: color-mix(
+    in srgb,
+    var(--working-well) 30%,
+    var(--surface)
+  );
+  --signal: #e0b27f;
+  --panel-head: #33464b;
+  --plate-edge: #70878a;
+  --timer-light: #d3ebce;
+  --timer-glass: #142321;
+  --graphite: linear-gradient(
+    111deg,
+    var(--control-housing),
+    var(--panel-head)
+  );
+}
+:root[data-visual-style='alloy'][data-theme='dark'] {
+  --bg: #1d2629;
+  --surface: #303d40;
+  --surface-soft: #273336;
+  --text: #edf2eb;
+  --muted: #bdc9c7;
+  --line: #5a6b6d;
+  --primary: #afcfbe;
+  --primary-hover: #c6e4d3;
+  --primary-soft: #38524c;
+  --focus: #9dcfff;
+  --danger: #ffafb5;
+  --presence-offline: #aab8bc;
+  --shadow-color: #10191c50;
+  --shadow-card-color: #10191c50;
+  --shadow-popover-color: #0c15186b;
+  --shadow-dialog-color: #080f1399;
+  --tone-1: #8eb6aa;
+  --tone-2: #c68e80;
+  --tone-3: #a9a3c4;
+  --tone-4: #8cb8c9;
+  --tone-5: #ccb174;
+
+  --alloy-glint: #687578;
+  --alloy-action-open: color-mix(
+    in srgb,
+    var(--primary) 12%,
+    var(--primary-soft)
+  );
+  --alloy-action-ink: color-mix(in srgb, var(--primary) 24%, var(--text));
+  --alloy-action-press: color-mix(
+    in srgb,
+    var(--primary) 21%,
+    var(--primary-soft)
+  );
+  --frame-rim: #687d80;
+  --edge-lit: #82989a;
+  --alloy-detail-edge: color-mix(in srgb, var(--edge-lit) 88%, var(--text));
+  --working-well: #263237;
+  --panel-head: #34464b;
+  --control-housing: #253439;
+}
+
+:root[data-visual-style='alloy'] {
+  & .app-header {
+    background: linear-gradient(180deg, var(--surface), var(--surface-soft));
+    border-bottom: 2px solid color-mix(in srgb, var(--frame-rim) 80%, var(--bg));
+  }
+  & .brand-mark {
+    color: #d2e7db;
+    background: linear-gradient(125deg, #445b60, #24373d 72%);
+    clip-path: polygon(
+      0 0,
+      calc(100% - 5px) 0,
+      100% 5px,
+      100% 100%,
+      5px 100%,
+      0 calc(100% - 5px)
+    );
+    box-shadow: inset 0 1px #8eaaa8;
+  }
+  & .button.secondary {
+    box-shadow: inset 0 1px
+      color-mix(in srgb, var(--alloy-glint) 65%, transparent);
+  }
+  & .visibility-options .blind-switch {
+    --switch-off: var(--edge-deep);
+    --switch-on: #327261;
+    --switch-fill: var(--switch-off);
+    --switch-rim: var(--alloy-detail-edge);
+    border: 0;
+    border-radius: var(--radius-marker);
+    background: transparent;
+
+    &:checked {
+      --switch-fill: var(--switch-on);
+      --switch-rim: var(--primary);
+    }
+    &::before {
+      /* Clip the painted track, leaving the input's focus outline visible. */
+      --cut: 5px;
+      --corner: var(--switch-rim) calc(var(--cut) * 0.7071 + var(--border-width)),
+        transparent 0;
+      inset: 0;
+      width: auto;
+      height: auto;
+      border-radius: 0;
+      transform: none;
+      clip-path: polygon(
+        0 0,
+        calc(100% - var(--cut)) 0,
+        100% var(--cut),
+        100% 100%,
+        var(--cut) 100%,
+        0 calc(100% - var(--cut))
+      );
+      background:
+        linear-gradient(225deg, var(--corner)),
+        linear-gradient(45deg, var(--corner)),
+        var(--switch-fill);
+      box-shadow:
+        inset 0 0 0 var(--border-width) var(--switch-rim),
+        inset 0 1px 3px var(--shadow-color);
+    }
+    &::after {
+      --grip-color: #647a7b;
+      content: '';
+      position: absolute;
+      inset: 2px auto 2px 2px;
+      width: 17px;
+      clip-path: polygon(0 0, 100% 0, 76% 100%, 4px 100%, 0 calc(100% - 4px));
+      background:
+        linear-gradient(
+          90deg,
+          transparent 5px,
+          var(--grip-color) 5px 6px,
+          transparent 6px 8px,
+          var(--grip-color) 8px 9px,
+          transparent 9px
+        ) left center / 100% 7px no-repeat,
+        linear-gradient(#edf3ee, #a7bcba);
+      box-shadow: inset 0 1px #fff;
+      transition: transform 160ms;
+    }
+    &:checked::after {
+      transform: translateX(13px);
+      clip-path: polygon(4px 0, calc(100% - 4px) 0, 100% 4px, 100% 100%, 0 100%);
+      background-position: 3px center, center;
+    }
+  }
+  @media (hover: hover) {
+    & .visibility-options label:hover .blind-switch:enabled {
+      --switch-off: var(--panel-head);
+      --switch-on: #367f6b;
+      --switch-rim: var(--primary);
+    }
+  }
+  & :is(.panel, .modal, .dropdown-menu) {
+    border-color: var(--frame-rim);
+  }
+  & :is(.board-tile, .panel, .empty-state) {
+    box-shadow:
+      inset 0 1px var(--alloy-glint),
+      var(--shadow);
+  }
+  &
+    :is(
+      .status-badge,
+      .tile-badges > .phase-label,
+      .board-tile-role,
+      .ai-edited-badge
+    ) {
+    border-color: color-mix(
+      in srgb,
+      var(--filter-ink, var(--alloy-detail-edge)) 45%,
+      var(--alloy-detail-edge)
+    );
+  }
+  &
+    :is(
+      .phase-label:not(.status-badge, .tile-badges *, .board-title-line *),
+      .blind-phase-badge,
+      .card-edit-badge,
+      .ai-previous-result
+    ) {
+    box-shadow: inset 0 0 0 1px var(--alloy-detail-edge);
+  }
+  & .workspace-title-row > .count,
+  & .column-heading .count {
+    min-width: 24px;
+    justify-content: center;
+    font: 650 12px/1.3 var(--font-numeric);
+    color: #f1f5ed;
+    border: 1px solid
+      color-mix(in srgb, var(--socket, var(--edge-lit)) 55%, transparent);
+    background: #19282d;
+    box-shadow: inset 0 1px 2px #0e181bb0;
+  }
+  & .page-heading .eyebrow::before {
+    content: '';
+    display: inline-block;
+    width: 20px;
+    height: 7px;
+    margin-inline-end: var(--space-2);
+    transform: skewX(-36deg);
+    background: repeating-linear-gradient(
+      90deg,
+      var(--frame-rim) 0 4px,
+      transparent 4px 8px
+    );
+  }
+  & .workspace-dashboard .filter-value b {
+    font-family: var(--font-numeric);
+  }
+  & .modal:not(.compact-popover) {
+    --cut: 12px;
+    --frame-width: var(--border-width);
+    --frame-color: var(--frame-rim);
+    --frame-fill: var(--surface);
+    --frame-edge: linear-gradient(var(--frame-color) 0 0);
+    --frame-sheet: linear-gradient(var(--frame-fill) 0 0);
+    --frame-corner:
+      transparent 50%, var(--frame-color) 0 calc(50% + var(--frame-width)),
+      var(--frame-fill) 0;
+    border: 0;
+    border-radius: 0;
+    background:
+      linear-gradient(225deg, var(--frame-corner)) top right / var(--cut)
+        var(--cut) no-repeat,
+      linear-gradient(45deg, var(--frame-corner)) bottom left / var(--cut)
+        var(--cut) no-repeat,
+      var(--frame-edge) top left / calc(100% - var(--cut)) var(--frame-width)
+        no-repeat,
+      var(--frame-edge) bottom right / calc(100% - var(--cut))
+        var(--frame-width) no-repeat,
+      var(--frame-edge) top left / var(--frame-width) calc(100% - var(--cut))
+        no-repeat,
+      var(--frame-edge) bottom right / var(--frame-width)
+        calc(100% - var(--cut)) no-repeat,
+      var(--frame-sheet) top left / calc(100% - var(--cut))
+        calc(100% - var(--cut)) no-repeat,
+      var(--frame-sheet) bottom right / calc(100% - var(--cut))
+        calc(100% - var(--cut)) no-repeat;
+    background-origin: border-box;
+  }
+  & .workspace-dashboard :is(:where(.dashboard-panels) > .panel, .filter-card) {
+    --cut: 12px;
+    --frame-width: var(--border-width);
+    --frame-color: var(--frame-rim);
+    --frame-fill: var(--surface);
+    border-color: transparent;
+    border-radius: 0;
+    box-shadow: none;
+  }
+  & .workspace-dashboard .dashboard-panels > .panel,
+  & .workspace-dashboard .filter-card::before {
+    /* Offset the fill's 45° edge by the same width as the straight frame. */
+    --frame-diagonal: calc(var(--cut) * 0.7071 - var(--frame-width) * 0.4142);
+    --frame-ramp:
+      transparent calc(var(--frame-diagonal) - 0.5px),
+      var(--frame-fill) calc(var(--frame-diagonal) + 0.5px);
+    --frame-body-width: calc(100% - 2 * var(--frame-width));
+    --frame-body-height: calc(50% - var(--frame-width) + 1px);
+    clip-path: polygon(
+      0 0,
+      calc(100% - var(--cut)) 0,
+      100% var(--cut),
+      100% 100%,
+      var(--cut) 100%,
+      0 calc(100% - var(--cut))
+    );
+    background:
+      linear-gradient(225deg, var(--frame-ramp)) top var(--frame-width) center /
+        var(--frame-body-width) var(--frame-body-height) no-repeat,
+      linear-gradient(45deg, var(--frame-ramp)) bottom var(--frame-width)
+        center / var(--frame-body-width) var(--frame-body-height) no-repeat
+        var(--frame-color);
+    background-origin: border-box;
+  }
+  & .workspace-dashboard .filter-card {
+    --frame-color: color-mix(in srgb, var(--filter-ink) 35%, var(--frame-rim));
+    --frame-fill: var(--filter-bg);
+    isolation: isolate;
+    background: transparent;
+
+    &::before {
+      content: '';
+      position: absolute;
+      inset: calc(-1 * var(--border-width));
+      pointer-events: none;
+      z-index: -1;
+    }
+
+    /* Equal inner and outer cuts keep a solid pixel along the thin bevel. */
+    &:not(:has(:checked))::before {
+      --frame-diagonal: calc(var(--cut) * 0.7071);
+    }
+    &:is(:hover, :has(:checked)) {
+      --frame-color: var(--filter-ink);
+    }
+    &:has(:checked) {
+      --frame-width: 2px;
+    }
+  }
+  & .modal:not(.compact-popover)::backdrop {
+    background: #101c20b3;
+  }
+  /* The plate and the controls share the header's block size. */
+  & .modal:not(.compact-popover) > .modal-header {
+    --plate-inset: calc(-1 * var(--modal-padding));
+    --plate-divider: 2px;
+    position: relative;
+    isolation: isolate;
+    color: var(--housing-ink);
+    margin-block: var(--plate-inset) var(--space-3);
+    padding-block: var(--space-2);
+  }
+  & .modal:not(.compact-popover) > .modal-header::before,
+  &[data-theme='dark'] .modal:not(.compact-popover) > .modal-header::after {
+    --plate-cut: var(--cut);
+    content: '';
+    pointer-events: none;
+    position: absolute;
+    z-index: -1;
+    clip-path: polygon(
+      0 0,
+      calc(100% - var(--plate-cut)) 0,
+      100% var(--plate-cut),
+      100% 100%,
+      0 100%
+    );
+    background: var(--graphite);
+  }
+  & .modal:not(.compact-popover) > .modal-header::before {
+    inset: 0 var(--plate-inset);
+    border-bottom: var(--plate-divider) solid var(--plate-edge);
+  }
+  &[data-theme='dark'] .modal:not(.compact-popover) > .modal-header {
+    &::before {
+      background: var(--frame-color);
+    }
+    &::after {
+      --plate-cut: calc(var(--cut) - var(--frame-width) * 0.5858);
+      inset: var(--frame-width) calc(var(--plate-inset) + var(--frame-width))
+        var(--plate-divider);
+    }
+  }
+  & .modal:not(.compact-popover) > .modal-header > .icon-button,
+  & :is(.participants-panel, .board-aside) .board-panel-close,
+  & .board-page:not(.is-presenting) .board-heading-title > .icon-button {
+    color: var(--housing-ink);
+    &:hover {
+      background: #43565a;
+    }
+  }
+  &
+    :is(
+      .board-page:not(.is-presenting) .board-heading,
+      :is(.participants-panel, .board-aside) .presentation-panel-heading,
+      .modal:not(.compact-popover) > .modal-header
+    )
+    :focus-visible {
+    outline-color: #bfe1ff;
+  }
+  & :is(.modal-header, .presentation-panel-heading) .icon-button:focus-visible {
+    outline-offset: -2px;
+  }
+
+  /* Bevel only the background, keeping focus outlines, drop targets and
+     menus outside the decorative edges. */
+  & .board-page:not(.is-presenting) .board-heading {
+    position: relative;
+    isolation: isolate;
+    color: var(--housing-ink);
+    --cut: 15px;
+    padding: 9px 16px;
+  }
+  & .board-page:not(.is-presenting) .board-heading::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    pointer-events: none;
+    clip-path: polygon(
+      0 0,
+      calc(100% - var(--cut)) 0,
+      100% var(--cut),
+      100% 100%,
+      var(--cut) 100%,
+      0 calc(100% - var(--cut))
+    );
+    background:
+      linear-gradient(
+        122deg,
+        transparent 0 calc(100% - 116px),
+        #536b70 calc(100% - 115px),
+        #3b5055 calc(100% - 113px),
+        #223238 99%
+      ),
+      repeating-linear-gradient(0deg, #cfdddd06 0 1px, transparent 1px 3px),
+      linear-gradient(112deg, #34494f, #283a41 55%, #26363a);
+    box-shadow:
+      inset 0 1px #8b9b9f,
+      inset 0 -2px #17272b;
+  }
+  & .board-page:not(.is-presenting) .board-heading::after {
+    content: '';
+    position: absolute;
+    pointer-events: none;
+    z-index: -1;
+    right: 20px;
+    bottom: 8px;
+    width: 27px;
+    height: 4px;
+    transform: skewX(-36deg);
+    background: repeating-linear-gradient(
+      90deg,
+      #7f999b 0 4px,
+      transparent 4px 8px
+    );
+  }
+  & .board-heading-title h1 {
+    font-size: 22px;
+    letter-spacing: -0.025em;
+    font-weight: 720;
+  }
+  & .board-title-line .phase-status-group .phase-label {
+    gap: 7px;
+    color: #ffe3bc;
+    background: #243034;
+    border: 1px solid #708487;
+    box-shadow: inset 0 1px 2px #12201f59;
+  }
+  & .board-title-line .phase-status-group .phase-label::before {
+    content: '';
+    height: 6px;
+    flex: 0 0 6px;
+    background: var(--signal);
+    transform: rotate(45deg);
+  }
+  & .board-page:not(.is-presenting) > .board-toolbar {
+    border-bottom: 1px solid
+      color-mix(in srgb, var(--frame-rim) 50%, transparent);
+  }
+  & .timer-pill {
+    padding-inline: 8px;
+    gap: 6px;
+    border-radius: var(--radius-badge);
+  }
+  & .timer-pill:not(.is-warning):not(.is-expired) {
+    background: linear-gradient(
+      140deg,
+      #111c1a 0%,
+      var(--timer-glass) 58%,
+      #263834
+    );
+    color: var(--timer-light);
+    border-color: #68827e;
+    box-shadow:
+      inset 1px 2px 3px #0e1719c4,
+      0 1px 0 color-mix(in srgb, var(--alloy-glint) 78%, transparent);
+    & .timer-state-marker {
+      background: var(--timer-glass);
+      box-shadow: 0 0 0 1px var(--timer-glass);
+    }
+  }
+  & .timer-value {
+    font:
+      normal 400 24px/1 'Alloy Segment',
+      var(--font-numeric);
+    font-variant-numeric: tabular-nums;
+    letter-spacing: 0.025em;
+    min-inline-size: 4.5ch;
+    text-align: center;
+  }
+  &
+    .board-page:not(.is-presenting)
+    :is(.retro-column, .participants-panel, .controls-sidebar) {
+    position: relative;
+    isolation: isolate;
+    --face-fill: var(--surface);
+    inset: auto;
+  }
+  &
+    .board-page:not(.is-presenting)
+    :is(.retro-column, .participants-panel, .board-aside) {
+    background: transparent;
+    border: 1px solid transparent;
+    border-radius: 0;
+    box-shadow: none;
+  }
+  & .board-page:not(.is-presenting) .retro-column[data-color] {
+    --face-fill: color-mix(
+      in srgb,
+      var(--column-accent) var(--column-tint),
+      var(--working-well)
+    );
+    padding-bottom: 12px;
+  }
+  &
+    .board-page:not(.is-presenting)
+    :is(.retro-column, .participants-panel, .controls-sidebar)::before,
+  &
+    .board-page:not(.is-presenting)
+    :is(.retro-column, .participants-panel, .controls-sidebar)::after {
+    content: '';
+    position: absolute;
+    pointer-events: none;
+    inset: -1px;
+    z-index: -2;
+    --cut: 14px;
+    clip-path: polygon(
+      0 0,
+      calc(100% - var(--cut)) 0,
+      100% var(--cut),
+      100% 100%,
+      var(--cut) 100%,
+      0 calc(100% - var(--cut))
+    );
+    background: linear-gradient(
+      145deg,
+      var(--edge-lit),
+      var(--frame-rim) 10%,
+      var(--frame-rim) 90%,
+      var(--edge-deep)
+    );
+  }
+  &
+    .board-page:not(.is-presenting)
+    :is(.retro-column, .participants-panel, .controls-sidebar)::after {
+    inset: 1px;
+    z-index: -1;
+    --cut: 13px;
+    background: var(--face-fill);
+    box-shadow: inset 0 -3px
+      color-mix(in srgb, var(--frame-rim) 36%, var(--face-fill));
+  }
+  /* The controls scroll inside their frame. Anchor its material to the
+     wrapper and exclude the inter-column gutter at desktop widths. */
+  & .board-page:not(.is-presenting) .controls-sidebar::before {
+    inset: 0 0 0 auto;
+    width: var(--sidebar-width);
+  }
+  & .board-page:not(.is-presenting) .controls-sidebar::after {
+    inset: 2px 2px 2px auto;
+    width: calc(var(--sidebar-width) - 4px);
+  }
+  & .board-page:not(.is-presenting) .column-heading {
+    --plate: color-mix(in srgb, var(--column-accent) 26%, #26373d);
+    --socket: color-mix(in srgb, var(--column-accent) 60%, #cbdad4);
+    --cut: 12px;
+    position: relative;
+    isolation: isolate;
+    gap: 8px;
+    min-height: 39px;
+    margin: -7px -7px 7px;
+    padding: 7px 15px 7px 11px;
+    background: transparent;
+    border: 0;
+    box-shadow: none;
+    color: #f5f8ee;
+  }
+  & .board-page:not(.is-presenting) .column-heading::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    pointer-events: none;
+    clip-path: polygon(
+      0 0,
+      calc(100% - var(--cut)) 0,
+      100% var(--cut),
+      100% 100%,
+      0 100%
+    );
+    background:
+      linear-gradient(
+        117deg,
+        transparent calc(100% - 58px),
+        #b5c5bf55 calc(100% - 57px),
+        #18262c7d calc(100% - 56px)
+      ),
+      linear-gradient(var(--socket), var(--socket)) bottom left / 100% 3px
+        no-repeat,
+      linear-gradient(
+        180deg,
+        color-mix(in srgb, var(--plate) 96%, white),
+        var(--plate)
+      );
+    box-shadow: inset 0 1px #becbc651;
+  }
+  & .board-page:not(.is-presenting) .column-heading h2 {
+    flex: 1;
+    min-width: 0;
+    font-size: 15px;
+    line-height: 1.28;
+    letter-spacing: -0.012em;
+  }
+  & .board-page:not(.is-presenting) .column-heading .count {
+    border-color: transparent;
+    background: transparent;
+    box-shadow: none;
+  }
+  & .board-page:not(.is-presenting) .column-heading::after {
+    content: '';
+    order: -1;
+    flex: 0 0 11px;
+    height: 15px;
+    clip-path: polygon(
+      4px 0,
+      100% 0,
+      100% calc(100% - 4px),
+      calc(100% - 4px) 100%,
+      0 100%,
+      0 4px
+    );
+    background: linear-gradient(120deg, var(--socket), var(--column-accent));
+    box-shadow: inset 0 1px #dee9e57a;
+  }
+  & :is(.participants-panel, .board-aside) .presentation-panel-heading {
+    position: relative;
+    isolation: isolate;
+    color: var(--housing-ink);
+    margin: -9px -9px 9px;
+    padding: 8px 13px;
+    min-height: 36px;
+  }
+  & .board-aside .presentation-panel-heading {
+    margin-inline: -15px;
+    padding-inline: 15px;
+  }
+  & :is(.participants-panel, .board-aside) .presentation-panel-heading::before {
+    content: '';
+    pointer-events: none;
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    clip-path: polygon(0 0, calc(100% - 12px) 0, 100% 12px, 100% 100%, 0 100%);
+    background: var(--graphite);
+    border-bottom: 2px solid var(--plate-edge);
+  }
+
+  & .retro-card:not(.is-golden-card) > .card-face > .card-footer {
+    --card-footer-fill: color-mix(in srgb, var(--line) 13%, var(--surface));
+    background: var(--card-footer-fill);
+    border-top: 1px solid color-mix(in srgb, var(--line) 60%, transparent);
+    border-radius: 1px;
+    box-shadow: 0 0 0 1px var(--card-footer-fill);
+  }
+  & .card-author-container {
+    margin-inline-start: 2px;
+  }
+  /* Moving cards share the board footer. Presentation keeps its static author. */
+  &
+    :is(.board-page:not(.is-presenting), .card-motion-layer)
+    .retro-card:not(.is-golden-card)
+    > .card-face
+    > .card-footer {
+    --section-edge: color-mix(in srgb, var(--frame-rim) 58%, var(--surface));
+    background: transparent;
+    border-top: 0;
+    box-shadow: none;
+    margin-top: 7px;
+    gap: 4px;
+
+    &
+      :is(
+        .card-author-container,
+        .card-author-static,
+        .card-actions,
+        .card-controls
+      ) {
+      position: relative;
+      gap: 0;
+      border-radius: var(--radius-control);
+      background: var(--surface-soft);
+
+      /* One fixed rim above the state fills, without clipping keyboard focus. */
+      &::after {
+        content: '';
+        position: absolute;
+        inset: 0;
+        z-index: 1;
+        pointer-events: none;
+        border: 1px solid var(--section-edge);
+        border-radius: inherit;
+      }
+    }
+    & :is(.card-actions, .card-controls):empty {
+      display: none;
+    }
+    & :is(.card-author-container, .card-author-static) {
+      flex: 1 1 0;
+      min-width: var(--card-action-size);
+    }
+    & .card-author-container {
+      margin-inline-start: 0;
+      container: card-author / inline-size;
+    }
+    & .card-author {
+      width: 100%;
+      justify-content: flex-start;
+      padding-inline: 4px 7px;
+      gap: 5px;
+      border-radius: var(--radius-control);
+      color: var(--text);
+    }
+    & .card-author-name {
+      display: block;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      font: 600 12px/1.35 var(--font-ui);
+    }
+    & .card-author-static {
+      flex-basis: 72px;
+      min-height: var(--card-action-size);
+      padding: 3px 8px;
+      font-weight: 600;
+      color: var(--text);
+    }
+    @container card-author (max-width: 66px) {
+      & .card-author-name {
+        display: none;
+      }
+      & .card-author {
+        justify-content: center;
+        padding: 0;
+      }
+    }
+
+    & :is(.card-action, .card-menu > .icon-button) {
+      min-width: 36px;
+      padding-inline: 5px;
+      border-radius: 0;
+      font-variant-numeric: tabular-nums;
+      color: var(--text-on-soft);
+      background: transparent;
+    }
+    & .card-action:first-child,
+    & .card-menu:first-child > .icon-button {
+      border-start-start-radius: var(--radius-control);
+      border-end-start-radius: var(--radius-control);
+    }
+    & .card-action:last-child,
+    & .card-menu:last-child > .icon-button {
+      border-start-end-radius: var(--radius-control);
+      border-end-end-radius: var(--radius-control);
+    }
+    & .card-action + .card-action,
+    & .card-controls > .card-menu:not(:first-child) {
+      position: relative;
+
+      &::before {
+        content: '';
+        position: absolute;
+        inset-inline-start: 0;
+        inset-block: 21%;
+        width: 1px;
+        z-index: 1;
+        pointer-events: none;
+        background: var(--section-edge);
+      }
+    }
+    /* The compact task marker is hidden with v-show and remains in the DOM. */
+    &.compact-card-footer .card-controls:not(:has(.group-count)) .card-menu {
+      &::before {
+        content: none;
+      }
+      & > .icon-button {
+        border-radius: var(--radius-control);
+      }
+    }
+
+    & :is(.card-author, .card-action, .card-menu > .icon-button) {
+      @media (hover: hover) {
+        &:where(:enabled:hover) {
+          background: color-mix(in srgb, var(--text) 10%, var(--surface-soft));
+          color: var(--text);
+        }
+      }
+      &:where([aria-pressed='true'], [aria-expanded='true']) {
+        background: var(--alloy-action-open);
+        color: var(--alloy-action-ink);
+
+        @media (hover: hover) {
+          &:enabled:hover {
+            background: color-mix(
+              in srgb,
+              var(--alloy-action-open) 55%,
+              var(--alloy-action-press)
+            );
+          }
+        }
+        @media (forced-colors: active) {
+          color: Highlight;
+        }
+      }
+      &:enabled:active {
+        background: var(--alloy-action-press);
+        color: var(--text);
+      }
+      &:focus-visible {
+        position: relative;
+        z-index: 2;
+        outline: 2px solid var(--focus);
+        outline-offset: 1px;
+      }
+    }
+  }
+  & .retro-card:not(.is-golden-card) > .card-face {
+    --card-bg: var(--surface);
+    border: 1px solid color-mix(in srgb, var(--column-accent) 16%, var(--line));
+    border-radius: var(--radius-card);
+    box-shadow:
+      inset 0 1px color-mix(in srgb, var(--alloy-glint) 38%, transparent),
+      var(--shadow-card);
+  }
+  & .retro-card.is-card-stack:not(.is-golden-card) {
+    --stack-step: 5px;
+    --stack-color: var(--column-accent, var(--line));
+
+    &::before,
+    &::after {
+      border-color: color-mix(
+        in srgb,
+        var(--alloy-detail-edge) 80%,
+        var(--stack-color)
+      );
+      background: color-mix(in srgb, var(--surface) 88%, var(--stack-color));
+    }
+  }
+  & :is(.card-composer, .card-edit-form > textarea) {
+    border: var(--border-width) solid var(--frame-rim);
+    background: var(--alloy-card-input);
+    box-shadow: inset 0 1px 3px var(--shadow-card-color);
+  }
+  & .card-composer {
+    --composer-cut: var(--space-2);
+    --composer-rim: var(--frame-rim);
+    position: relative;
+    border-bottom-left-radius: 0;
+    clip-path: polygon(
+      0 0,
+      100% 0,
+      100% 100%,
+      var(--composer-cut) 100%,
+      0 calc(100% - var(--composer-cut))
+    );
+
+    &::after {
+      content: '';
+      position: absolute;
+      bottom: calc(-1 * var(--border-width));
+      left: calc(-1 * var(--border-width));
+      width: var(--composer-cut);
+      height: var(--composer-cut);
+      pointer-events: none;
+      background: linear-gradient(
+        45deg,
+        var(--composer-rim) calc(50% + var(--border-width)),
+        transparent 0
+      );
+    }
+  }
+  & .card-composer-actions {
+    border-block-start: var(--border-width) solid var(--line);
+    background: var(--surface-soft);
+  }
+}
+@media (forced-colors: active) {
+  :root[data-visual-style='alloy'] .card-composer {
+    --composer-rim: CanvasText;
+
+    &::after {
+      forced-color-adjust: none;
+    }
+  }
+  :root[data-visual-style='alloy'] .visibility-options .blind-switch {
+    appearance: auto;
+    border: revert;
+    background: revert;
+
+    &::before,
+    &::after {
+      content: none;
+    }
+  }
+}
+@media (max-width: 760px) {
+  :root[data-visual-style='alloy']
+    .board-page:not(.is-presenting)
+    .board-heading {
+    padding: 6px 9px;
+    --cut: 11px;
+  }
+  :root[data-visual-style='alloy']
+    .board-page:not(.is-presenting)
+    .board-heading::after {
+    display: none;
+  }
+  :root[data-visual-style='alloy'] .button.secondary {
+    box-shadow: inset 0 1px
+      color-mix(in srgb, var(--alloy-glint) 45%, transparent);
+  }
+  :root[data-visual-style='alloy'] .board-heading-title h1 {
+    font-size: 17px;
+  }
+  :root[data-visual-style='alloy'] .timer-value {
+    font-size: 21px;
+  }
+  :root[data-visual-style='alloy'] .timer-pill {
+    padding-inline: 5px;
+    gap: 3px;
+  }
+}
+@media (max-width: 360px) {
+  :root[data-visual-style='alloy']
+    .board-page:not(.is-presenting)
+    .column-heading {
+    margin-inline: -3px;
+  }
+}

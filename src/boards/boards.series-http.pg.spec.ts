@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { AppConfigModule } from '../../src/config/app-config';
 import { testConfig } from '../../test/config-fixture';
 import { Global, Module, INestApplication } from '@nestjs/common';
@@ -20,6 +21,7 @@ import type { BoardsService } from './boards.service';
 import type { commandError } from './board-command.types';
 
 type Context = Awaited<ReturnType<SeriesService['context']>>;
+type MineResult = Awaited<ReturnType<SeriesService['mine']>>;
 type ContinueResult = Awaited<ReturnType<SeriesService['continue']>>;
 type HistoryResult = Awaited<ReturnType<SeriesService['history']>>;
 type InheritedResult = Awaited<ReturnType<SeriesService['inherited']>>;
@@ -114,6 +116,247 @@ r3Describe('R8 HTTP contract with real auth/session/SQL/projections', () => {
       ...(seriesName ? { seriesName } : {}),
     };
   }
+  it('lists series by qualified accessible meetings and counts the accessible history', async () => {
+    const owner = await f.user('google');
+    const member = await f.user('google');
+    const visitor = await f.user('google');
+    const guest = await f.user('guest');
+    const root = await f.board(owner, 'closed');
+    const personalRoot = await f.board(member, 'closed');
+    const append = async (id: string, user: AuthUser, input: ContinueInput) => {
+      const response = await request(`/api/boards/${id}/continue`, user, input);
+      expect(response.status).toBe(201);
+      return readableRefs(await decode<ContinueResult>(response));
+    };
+    const publicMeeting = await append(root.id, owner, body('0', 'Team'));
+    await f.boards.changePhase(publicMeeting.boardId, 'closed');
+    const protectedInput = body();
+    protectedInput.board.access = { mode: 'protected', password: 'team-pass' };
+    const privateMeeting = await append(
+      publicMeeting.boardId,
+      owner,
+      protectedInput,
+    );
+    const personal = await append(
+      personalRoot.id,
+      member,
+      body('0', 'Personal'),
+    );
+    await f.pool.query(
+      `UPDATE boards SET created_at=CASE id WHEN $1 THEN '2026-01-03'::timestamptz
+         WHEN $2 THEN '2026-01-02'::timestamptz WHEN $3 THEN '2026-01-01'::timestamptz
+         ELSE '2025-12-31'::timestamptz END
+       WHERE id IN ($1,$2,$3,$4,$5)`,
+      [
+        personal.boardId,
+        privateMeeting.boardId,
+        publicMeeting.boardId,
+        root.id,
+        personalRoot.id,
+      ],
+    );
+    for (const user of [member, guest])
+      await f.boards.withBoardTransaction(publicMeeting.boardId, ({ client }) =>
+        f.boards.recordParticipation(
+          publicMeeting.boardId,
+          user.sub,
+          'active_phase',
+          client,
+        ),
+      );
+    await f.boards.roleSet(
+      privateMeeting.boardId,
+      member.sub,
+      'moderator',
+      'protected',
+    );
+    await f.boards.roleSet(
+      privateMeeting.boardId,
+      visitor.sub,
+      'participant',
+      'protected',
+    );
+
+    const path = '/api/boards/series/mine';
+    const read = async (user: AuthUser) => {
+      const response = await request(path, user);
+      expect(response.status).toBe(200);
+      expect(response.headers.get('cache-control')).toBe('private, no-store');
+      return (await decode<MineResult>(response)).series;
+    };
+    const unauthenticated = await fetch(base + path);
+    expect(unauthenticated.status).toBe(401);
+    const personalEntry = {
+      id: personal.seriesId,
+      name: 'Personal',
+      boardId: personal.boardId,
+      accessibleMeetingCount: 2,
+      isOwner: true,
+    };
+    const teamEntry = {
+      id: publicMeeting.seriesId,
+      name: 'Team',
+      boardId: privateMeeting.boardId,
+      accessibleMeetingCount: 3,
+      isOwner: false,
+    };
+    expect(await read(member)).toEqual([teamEntry, personalEntry]);
+    expect(await read(owner)).toEqual([{ ...teamEntry, isOwner: true }]);
+    expect(await read(visitor)).toEqual([]);
+    expect(await read(guest)).toEqual([]);
+
+    // Both the chosen board and count see the same ACL snapshot during a revoke.
+    await f.boards.withBoardTransaction(
+      privateMeeting.boardId,
+      async ({ client }) => {
+        await client.query(
+          'UPDATE board_members SET role=NULL WHERE board_id=$1 AND user_id=$2',
+          [privateMeeting.boardId, member.sub],
+        );
+        expect(await read(member)).toEqual([teamEntry, personalEntry]);
+      },
+    );
+    expect(await read(member)).toEqual([
+      {
+        ...teamEntry,
+        boardId: publicMeeting.boardId,
+        accessibleMeetingCount: 2,
+      },
+      personalEntry,
+    ]);
+    const history = await decode<HistoryResult>(
+      await request(
+        `/api/boards/${publicMeeting.boardId}/series/history`,
+        member,
+      ),
+    );
+    expect(history.items.map((item) => item.id)).toEqual([
+      publicMeeting.boardId,
+      root.id,
+    ]);
+
+    const boardPath = `/api/boards/${publicMeeting.boardId}`;
+    const confirmation = await request(
+      boardPath + '/delete-confirmation',
+      owner,
+    );
+    expect(confirmation.status).toBe(200);
+    const { commitRevision, lifecycleGeneration, actionItemsTotal } =
+      await decode<{
+        commitRevision: string;
+        lifecycleGeneration: string;
+        actionItemsTotal: number;
+      }>(confirmation);
+    const trashed = await request(
+      boardPath,
+      owner,
+      {
+        ...commandIntent(),
+        expectedRevision: commitRevision,
+        expectedLifecycleGeneration: lifecycleGeneration,
+        confirmedActionItemsTotal: actionItemsTotal,
+      },
+      'DELETE',
+    );
+    expect(trashed.status).toBe(200);
+    expect(await trashed.json()).toMatchObject({
+      lifecycle: { state: 'trashed' },
+    });
+    expect(await read(member)).toEqual([personalEntry]);
+    expect(await read(owner)).toEqual([
+      { ...teamEntry, accessibleMeetingCount: 2, isOwner: true },
+    ]);
+    await f.boards.deleteBoard(privateMeeting.boardId);
+    expect(await read(owner)).toEqual([
+      {
+        ...teamEntry,
+        boardId: root.id,
+        accessibleMeetingCount: 1,
+        isOwner: true,
+      },
+    ]);
+    await f.sessions.revoke(member.session!);
+    expect((await request(path, member)).status).toBe(401);
+  });
+  it('orders my series by the latest accessible closed meeting and places unfinished series last', async () => {
+    const reader = await f.user('google');
+    const catalog = await f.boards.transaction(async (db) => {
+      async function seed(
+        name: string,
+        meetings: {
+          date: string;
+          phase: 'closed' | 'discussion';
+          access: 'qualified' | 'public' | 'protected' | 'trashed';
+        }[],
+      ) {
+        const seriesId = randomUUID();
+        await db.query('INSERT INTO retro_series(id,name) VALUES($1,$2)', [
+          seriesId,
+          name,
+        ]);
+        const boardIds: string[] = [];
+        for (const { date, phase, access } of meetings) {
+          const boardId = randomUUID();
+          await db.query(
+            'INSERT INTO retro_series_nodes(id,series_id,previous_node_id) VALUES($1,$2,$3)',
+            [boardId, seriesId, boardIds.at(-1) ?? null],
+          );
+          await db.query(
+            `INSERT INTO boards(id,name,series_id,created_at,phase,password_hash,lifecycle_generation,
+                  commit_revision,trashed_at,trash_purge_at)
+             VALUES($1,$2,$3,$4,$5,CASE WHEN $6='protected' THEN 'fixture-only' END,
+                  CASE WHEN $6='trashed' THEN 1 ELSE 0 END,CASE WHEN $6='trashed' THEN 1 ELSE 0 END,
+                  CASE WHEN $6='trashed' THEN now() END,CASE WHEN $6='trashed' THEN now()+interval '1 day' END)`,
+            [boardId, name, seriesId, date, phase, access],
+          );
+          if (access !== 'public')
+            await db.query(
+              `INSERT INTO board_members(board_id,user_id,role,qualified_at,basis)
+               VALUES($1,$2,CASE WHEN $3<>'protected' THEN 'participant'::board_role END,now(),'active_phase')`,
+              [boardId, reader.sub, access],
+            );
+          boardIds.push(boardId);
+        }
+        return { seriesId, boardIds };
+      }
+
+      const early = await seed('Older closing date', [
+        { date: '2026-01-01', phase: 'closed', access: 'qualified' },
+        { date: '2026-05-01', phase: 'discussion', access: 'qualified' },
+        { date: '2026-05-02', phase: 'closed', access: 'protected' },
+        { date: '2026-05-03', phase: 'closed', access: 'trashed' },
+      ]);
+      const latest = await seed('Latest accessible closing date', [
+        { date: '2025-12-01', phase: 'closed', access: 'qualified' },
+        { date: '2026-02-01', phase: 'closed', access: 'public' },
+      ]);
+      const newestUnfinished = await seed('Latest unfinished meeting', [
+        { date: '2026-06-01', phase: 'discussion', access: 'qualified' },
+        { date: '2026-07-02', phase: 'discussion', access: 'public' },
+      ]);
+      const otherUnfinished = await seed('Other unfinished meeting', [
+        { date: '2026-07-01', phase: 'discussion', access: 'qualified' },
+      ]);
+      return { early, latest, newestUnfinished, otherUnfinished };
+    });
+
+    const response = await request('/api/boards/series/mine', reader);
+    expect(response.status).toBe(200);
+    const { series } = await decode<MineResult>(response);
+    const { early, latest, newestUnfinished, otherUnfinished } = catalog;
+    expect(
+      series.map(({ id, boardId, accessibleMeetingCount }) => [
+        id,
+        boardId,
+        accessibleMeetingCount,
+      ]),
+    ).toEqual([
+      [latest.seriesId, latest.boardIds[0], 2],
+      [early.seriesId, early.boardIds[1], 2],
+      [newestUnfinished.seriesId, newestUnfinished.boardIds[0], 2],
+      [otherUnfinished.seriesId, otherUnfinished.boardIds[0], 1],
+    ]);
+  });
   it('C1 response fields, no hidden board DTO, replay precedence, generic409, history exact keys, inherited source identities', async () => {
     const owner = await f.user('google'),
       parent = await f.board(owner, 'closed'),

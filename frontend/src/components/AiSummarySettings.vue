@@ -31,12 +31,20 @@ import {
 } from '../lib/ai-models';
 
 // Named profiles reuse the established connection editor and catalog.
-const props = defineProps({ named: Object, hasGrantedAccess: Boolean });
+const props = defineProps({
+  named: Object,
+  hasGrantedAccess: Boolean,
+  analyticsAvailable: Boolean,
+});
 const emit = defineEmits(['saved', 'close', 'reload']);
 const name = ref(props.named?.item?.name || '');
 const nameInput = ref(null);
 const modelField = ref(null);
 const defaultProfile = ref(false);
+const profileType = ref(
+  props.named?.item?.type ?? props.named?.type ?? 'generative',
+);
+const embedding = computed(() => profileType.value === 'embedding');
 const m = (key) => t(`app.aiSummary.${key}`);
 const actor = captureSession();
 let disposed = false,
@@ -81,7 +89,8 @@ const changed = computed(
   () =>
     connectionChanged.value ||
     (props.named &&
-      (name.value.trim() !== (props.named.item?.name || '') ||
+      (profileType.value !== props.named.type ||
+        name.value.trim() !== (props.named.item?.name || '') ||
         defaultProfile.value !== Boolean(props.named.item?.isDefault) ||
         form.model !== (props.named.item?.route.model || ''))),
 );
@@ -161,7 +170,8 @@ const modelRequired = computed(
 const invalidNamedProfile = computed(
   () =>
     Boolean(props.named) &&
-    (!name.value.trim() ||
+    ((embedding.value && !props.analyticsAvailable) ||
+      !name.value.trim() ||
       !profile.value?.allowedTransportModes.includes(form.transportMode) ||
       (selectedKeyOperation.value === 'replace' &&
         (!secret.value.trim() || !profile.value?.cryptoAvailable)) ||
@@ -181,8 +191,28 @@ const sourceOptions = computed(() => [
   { value: 'personal', label: m('personal') },
 ]);
 const providers = computed(() =>
-  aiProviders.filter((option) => props.named || option.value !== 'openai'),
+  aiProviders.filter((option) =>
+    embedding.value
+      ? ['openai', 'openai-compatible'].includes(option.value)
+      : props.named || option.value !== 'openai',
+  ),
 );
+function changeType(value) {
+  if (
+    busy.value ||
+    conflict.value ||
+    props.named?.item ||
+    !props.analyticsAvailable ||
+    !['embedding', 'generative'].includes(value)
+  )
+    return;
+  if (value !== profileType.value) form.model = '';
+  profileType.value = value;
+  const allowed = allowedNamedModes();
+  if (!allowed.includes(form.transportMode)) form.transportMode = allowed[0];
+  if (!providers.value.some((p) => p.value === form.provider))
+    form.provider = 'openai';
+}
 const modes = computed(() => {
   const allowed = profile.value?.allowedTransportModes || [];
   const options = allowed.map((value) => ({
@@ -275,6 +305,15 @@ function reset(value = profile.value) {
   keyOperation.value = 'keep';
   conflict.value = false;
 }
+function allowedNamedModes() {
+  const config = props.named.config;
+  return (
+    (embedding.value
+      ? config.embeddingAllowedTransportModes
+      : (config.generativeAllowedTransportModes ??
+        config.allowedTransportModes)) || []
+  );
+}
 function showNamedProfile(focus = 'name') {
   const { item, config } = props.named;
   catalog.invalidate();
@@ -282,11 +321,23 @@ function showNamedProfile(focus = 'name') {
   profile.value = {
     override: item?.route || null,
     revision: item?.revision,
-    transportMode: item?.transportMode || config.allowedTransportModes[0],
+    transportMode: item?.transportMode || allowedNamedModes()[0],
     keyConfigured: Boolean(item?.keyConfigured),
-    personalReadiness: item?.personalReadiness,
-    allowedTransportModes: config.allowedTransportModes,
-    globalEnabled: config.globalEnabled,
+    personalReadiness:
+      !config.globalEnabled &&
+      config.generativeEnabled &&
+      !embedding.value &&
+      item?.analyticsReadiness
+        ? { ...item.analyticsReadiness, canDiscoverModels: false }
+        : item?.personalReadiness,
+    get allowedTransportModes() {
+      return allowedNamedModes();
+    },
+    get globalEnabled() {
+      return embedding.value
+        ? config.embeddingEnabled
+        : (config.generativeEnabled ?? config.globalEnabled);
+    },
     cryptoAvailable: config.cryptoAvailable,
   };
   reset();
@@ -379,6 +430,13 @@ async function save(remove = false, modelOnly = false) {
     else if (sameTarget && savedModel) route.model = savedModel;
   }
   if (invalidNamedProfile.value) return;
+  if (
+    props.named &&
+    embedding.value &&
+    (!props.analyticsAvailable ||
+      !providers.value.some((p) => p.value === form.provider))
+  )
+    return;
   if (props.named && !modelOnly) {
     if (form.model.trim()) route.model = form.model.trim();
     else delete route.model;
@@ -417,7 +475,7 @@ async function save(remove = false, modelOnly = false) {
         namedBody.isDefault = defaultProfile.value;
       if (!item) {
         delete namedBody.expectedRevision;
-        namedBody.type = props.named.type;
+        namedBody.type = profileType.value;
         if (namedBody.apiKey.operation === 'keep')
           namedBody.apiKey = { operation: 'remove' };
       }
@@ -637,17 +695,20 @@ onBeforeUnmount(() => {
         <div v-if="named" class="profile-preference-field">
           <span>{{ m('profileType') }}</span>
           <ChoiceDropdown
-            model-value="generative"
+            :model-value="profileType"
+            @update:model-value="changeType"
             :label="m('profileType')"
             :options="[
               { value: 'generative', label: m('generative') },
               {
                 value: 'embedding',
-                label: m('embeddingUnavailable'),
-                disabled: true,
+                label: m(
+                  analyticsAvailable ? 'embedding' : 'embeddingUnavailable',
+                ),
+                disabled: !analyticsAvailable,
               },
             ]"
-            :disabled="busy || conflict"
+            :disabled="busy || conflict || Boolean(named.item)"
           />
         </div>
         <div v-else class="profile-preference-field">
@@ -983,10 +1044,6 @@ onBeforeUnmount(() => {
 .ai-settings-form .modal-actions {
   justify-content: flex-end;
   margin-top: 0;
-}
-.ai-profile-name {
-  font-size: inherit;
-  font-weight: inherit;
 }
 .ai-disclosure.ai-model-access-warning {
   margin-block-start: var(--modal-section-gap);

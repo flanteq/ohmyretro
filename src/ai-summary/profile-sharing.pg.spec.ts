@@ -147,7 +147,9 @@ r3Describe('AI profile sharing on isolated PostgreSQL', () => {
     });
     expect(Object.keys(first.sharing).sort()).toEqual([
       'id',
+      'operation',
       'profileOwner',
+      'profileType',
       'requester',
       'status',
     ]);
@@ -242,6 +244,8 @@ r3Describe('AI profile sharing on isolated PostgreSQL', () => {
     const shared = {
       id,
       status: 'accepted',
+      operation: 'summary',
+      profileType: 'generative',
       requester: { id: owner.sub, name: owner.name },
       profileOwner: { id: provider.sub, name: provider.name },
       profileName: profile.name,

@@ -67,10 +67,13 @@ const providerName = computed(() => {
 const aiAvailable = computed(
   () =>
     session.user?.type !== 'guest' &&
-    session.config?.features?.aiSummary?.enabled === true,
+    (session.config?.features?.aiSummary?.enabled === true ||
+      session.config?.aiAnalyticsAvailable === true),
 );
 const namedProfiles = computed(
-  () => session.config?.features?.aiSummary?.personalProfiles === true,
+  () =>
+    session.config?.features?.aiSummary?.personalProfiles === true ||
+    session.config?.aiAnalyticsAvailable === true,
 );
 const accessAvailable = computed(
   () => aiAvailable.value && namedProfiles.value && sharingEnabled.value,

@@ -19,14 +19,23 @@ import { aiRevision } from '../lib/ai-summary';
 import { aiErrorMessage } from '../lib/ai-summary-i18n';
 import { confirmAction } from '../lib/confirmation';
 import { requestErrorCode } from '../lib/request-error';
-import { captureSession, isSessionCurrent, notify } from '../lib/session';
+import {
+  session,
+  captureSession,
+  isSessionCurrent,
+  notify,
+} from '../lib/session';
 import { t } from '../lib/i18n';
 import Modal from './Modal.vue';
 import Icon from './Icon.vue';
 import { useModalDiscard } from '../lib/modal-discard';
 import AiSummarySettings from './AiSummarySettings.vue';
 import AiSharingInbox from './AiSharingInbox.vue';
-import { isRevocableGrant, sharingKey } from '../lib/ai-profile-sharing';
+import {
+  isRevocableGrant,
+  sharingKey,
+  sharingPurpose,
+} from '../lib/ai-profile-sharing';
 
 const props = defineProps({
   tabsId: { type: String, required: true },
@@ -38,6 +47,9 @@ const props = defineProps({
 const emit = defineEmits(['close-requests', 'consume-create']);
 const m = (key) => t('app.aiSummary.' + key);
 const formRef = ref(null);
+const analyticsAvailable = computed(
+  () => session.config?.aiAnalyticsAvailable === true,
+);
 const config = ref(null),
   editing = ref(null),
   busy = ref(false),
@@ -60,6 +72,11 @@ const editor = computed(() =>
       }
     : null,
 );
+const visibleProfiles = computed(() =>
+  (config.value?.profiles || []).filter(
+    (p) => analyticsAvailable.value || p.type === 'generative',
+  ),
+);
 const listHeading = ref(null);
 const requestsButton = ref(null);
 const createButton = ref(null);
@@ -81,6 +98,7 @@ const delegated = computed(() => {
 const received = computed(() =>
   (inbox.data.value?.outgoing || []).filter(
     (row) =>
+      sharingPurpose(row) &&
       row.status === 'accepted' &&
       row.remaining > 0 &&
       row.provider &&
@@ -158,7 +176,7 @@ async function load() {
       value.profiles.some(
         (item) =>
           !item?.id ||
-          item.type !== 'generative' ||
+          !['generative', 'embedding'].includes(item.type) ||
           !item.route ||
           !aiRevision(item.revision),
       )
@@ -184,7 +202,8 @@ async function saved(item, keepOpen = false) {
   const profiles = config.value.profiles;
   if (item.isDefault) {
     const previous = profiles.find(
-      (entry) => entry.isDefault && entry.id !== item.id,
+      (entry) =>
+        entry.type === item.type && entry.isDefault && entry.id !== item.id,
     );
     if (previous) previous.isDefault = false;
   }
@@ -192,6 +211,7 @@ async function saved(item, keepOpen = false) {
   if (index < 0) profiles.push(item);
   else profiles[index] = item;
   if (keepOpen) {
+    editing.value.type = item.type;
     editing.value.id = item.id;
     return;
   }
@@ -312,17 +332,17 @@ onBeforeUnmount(() => {
       </button>
     </p>
     <template v-if="config">
-      <p v-if="!config.profiles.length" class="hint">
-        {{ m('emptyGenerative') }}
+      <p v-if="!visibleProfiles.length" class="hint">
+        {{ m(analyticsAvailable ? 'emptyProfiles' : 'emptyGenerative') }}
       </p>
       <ul v-else class="profile-list">
-        <li v-for="item in config.profiles" :key="item.id">
+        <li v-for="item in visibleProfiles" :key="item.id">
           <span class="profile-row-name" :title="item.name">{{
             item.name
           }}</span>
           <div class="profile-badges">
             <span class="status-badge status-badge-muted">{{
-              m('generative')
+              m(item.type)
             }}</span>
             <span v-if="item.isDefault" class="status-badge">{{
               m('profileDefault')
@@ -380,6 +400,9 @@ onBeforeUnmount(() => {
           <AiSummarySettings
             ref="formRef"
             :named="editor"
+            :analytics-available="
+              analyticsAvailable && config.embeddingEnabled === true
+            "
             :has-granted-access="
               accessAvailable && delegated.has(editor.item?.id)
             "
@@ -409,11 +432,20 @@ onBeforeUnmount(() => {
       <section v-if="received.length" class="received-profiles">
         <h3>{{ m('receivedProfiles') }}</h3>
         <ul class="received-list">
-          <li v-for="grant in received" :key="grant.profileId ?? grant.id">
+          <li v-for="grant in received" :key="grant.id">
             <span class="profile-row-name" :title="grant.profileName">{{
               grant.profileName
             }}</span>
             <dl class="received-profile-details">
+              <div
+                v-if="
+                  analyticsAvailable ||
+                  sharingPurpose(grant).operation !== 'summary'
+                "
+              >
+                <dt>{{ m('purpose') }}:</dt>
+                <dd>{{ m(sharingPurpose(grant).label) }}</dd>
+              </div>
               <div>
                 <dt>{{ m('sharingOwner') }}:</dt>
                 <dd>{{ grant.profileOwner.name }}</dd>
@@ -442,7 +474,7 @@ onBeforeUnmount(() => {
       </section>
       <AiSharingInbox
         v-if="sharingView"
-        :profiles="config?.profiles || []"
+        :profiles="visibleProfiles"
         :profile="sharingView.profile"
         :return-focus="sharingView.trigger"
         @reload-profiles="load"

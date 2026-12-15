@@ -196,7 +196,10 @@ async function fixture(page, role, initialPhase = 'closed') {
   });
   page.on('pageerror', (error) => errors.push(error.message));
   await page.route('**/api/**', async (route) => {
-    const path = new URL(route.request().url()).pathname;
+    const request = route.request(),
+      path = new URL(request.url()).pathname;
+    if (path === '/api/boards/series/mine' && request.method() === 'GET')
+      return route.fulfill({ json: { series: [] } });
     let json;
     if (path === '/api/auth/me')
       json = {

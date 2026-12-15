@@ -201,6 +201,35 @@ export class BoardsService {
     return board;
   }
 
+  renameBoard(user: AuthUser, boardId: string, name: string) {
+    return this.coordinator.run(boardId, async () => {
+      let refresh = false;
+      try {
+        return await this.boardsRepo.transaction(async (client) => {
+          await this.sessions.lock(client, user);
+          const current = await this.boardsRepo.lockActiveBoard(
+            client,
+            boardId,
+          );
+          await this.boardsRepo.lockBoardOwner(client, boardId, user.sub);
+          const changed = current.name !== name;
+          const board = changed
+            ? await this.boardsRepo.renameBoard(client, boardId, name)
+            : { id: current.id, name: current.name };
+          await this.sessions.final(client, user);
+          refresh = changed;
+          return board;
+        });
+      } catch (error) {
+        refresh &&= !!(error as { commitUnknown?: boolean })?.commitUnknown;
+        throw error;
+      } finally {
+        // A lost COMMIT reply also requires a fresh read of the saved name.
+        if (refresh) this.coordinator.dirty(boardId);
+      }
+    });
+  }
+
   async getBoardState(boardId: string, client?: PoolClient) {
     const board = await this.getBoardById(boardId, client);
     if (!board) throw new Error('BOARD_NOT_FOUND');

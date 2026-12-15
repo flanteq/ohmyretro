@@ -18,7 +18,11 @@ import { BoardsModule } from './boards.module';
 import { BoardsGateway } from './boards.gateway';
 import { BoardsRepository } from './boards.repository';
 import { errorStatus } from './board-command.types';
-import type { ActionItemCore, ActionItemStatus } from '../action-items/types';
+import type {
+  ActionItemCore,
+  ActionItemStatus,
+  PersonalActionItemCounts,
+} from '../action-items/types';
 
 r3Describe(
   'C7 action items browsing and canonical HTTP metadata writes',
@@ -289,6 +293,80 @@ r3Describe(
       expect(timezone.total).toBe(expected.filter(overdue).length);
     });
 
+    it('counts overdue across active statuses and orders the dashboard by deadline', async () => {
+      const visible = await setup();
+      const blocked = await setup('locked');
+      const assigneeId = visible.owner.sub;
+      const completed = await seed(visible, {
+        assigneeId,
+        status: 'done',
+        dueDate: '2000-01-01',
+      });
+      const open = await seed(visible, { assigneeId, dueDate: '2000-01-02' });
+      const inProgress = await seed(visible, {
+        assigneeId,
+        status: 'in_progress',
+        dueDate: '2000-01-03',
+      });
+      const cancelled = await seed(visible, {
+        assigneeId,
+        status: 'cancelled',
+        dueDate: '2000-01-04',
+      });
+      const todayResponse = await request(
+        '/api/action-items/my?view=dashboard',
+        visible.owner,
+      );
+      expect(todayResponse.status).toBe(200);
+      const { today } = (await todayResponse.json()) as { today: string };
+      const dueToday = await seed(visible, { assigneeId, dueDate: today });
+      const undated = await seed(visible, { assigneeId });
+      await seed(blocked, { assigneeId, dueDate: '2000-01-01' });
+      await seed(visible, { assigneeId: blocked.owner.sub });
+
+      const counts = {
+        all: 6,
+        open: 3,
+        in_progress: 1,
+        done: 1,
+        overdue: 2,
+        cancelled: 1,
+      };
+      for (const [filter, expected] of Object.entries({
+        all: [completed, open, inProgress, cancelled, dueToday, undated],
+        open: [open, dueToday, undated],
+        in_progress: [inProgress],
+        overdue: [open, inProgress],
+        done: [completed],
+        cancelled: [cancelled],
+      })) {
+        const response = await request(
+          `/api/action-items/my?view=dashboard&filter=${filter}&page=999`,
+          visible.owner,
+        );
+        expect(response.status).toBe(200);
+        const body = (await response.json()) as {
+          counts: PersonalActionItemCounts;
+          pagination: { total: number; page: number; pages: number };
+          items: ActionItemCore[];
+        };
+        expect(body.counts).toEqual(counts);
+        expect(body.pagination).toEqual({
+          total: expected.length,
+          page: 1,
+          pages: 1,
+        });
+        expect(body.items.map(({ id }) => id)).toEqual(
+          expected.map(({ id }) => id),
+        );
+      }
+      const invalid = await request(
+        '/api/action-items/my?view=dashboard&filter=open&filter=overdue',
+        visible.owner,
+      );
+      expect(invalid.status).toBe(400);
+    });
+
     it('rejects malformed/duplicate query enums and normalizes empty pages without source bodies', async () => {
       const user = await f.user('google');
       for (const query of [
@@ -324,6 +402,10 @@ r3Describe(
         s.board.columns[0],
         '<b>Actual</b>\nsecond line',
       );
+      await f.pool.query(
+        "UPDATE board_columns SET name='First source column', style='bg-success-subtle' WHERE id=$1",
+        [s.board.columns[0]],
+      );
       const item = await seed(s, {
         assigneeId: user.sub,
         sourceCardId: card.id,
@@ -352,17 +434,36 @@ r3Describe(
         expect(detail.actionItem.sourceCard).toEqual({
           id: card.id,
           text: '<b>Actual</b>\nsecond line',
+          columnName: 'First source column',
+          columnColor: 'mint',
         });
       }
-      await f.boards.withBoardTransaction(s.board.id, ({ client }) =>
-        f.cardsRepo.editCard(s.board.id, card.id, 'Fresh text', client),
-      );
-      expect(await (await request(url, user)).json()).toMatchObject({
-        actionItem: {
-          version: '1',
-          sourceCard: { id: card.id, text: 'Fresh text' },
-        },
+      await f.boards.withBoardTransaction(s.board.id, async ({ client }) => {
+        await client.query(
+          "UPDATE board_columns SET name='New source column', style='violet' WHERE id=$1",
+          [s.board.columns[1]],
+        );
+        await f.cardsRepo.moveCard(
+          s.board.columns[0],
+          s.board.columns[1],
+          card.id,
+          client,
+        );
+        await f.cardsRepo.editCard(s.board.id, card.id, 'Fresh text', client);
       });
+      for (const path of [url, '/api/action-items/my/' + item.id]) {
+        expect(await (await request(path, user)).json()).toMatchObject({
+          actionItem: {
+            version: '1',
+            sourceCard: {
+              id: card.id,
+              text: 'Fresh text',
+              columnName: 'New source column',
+              columnColor: 'violet',
+            },
+          },
+        });
+      }
       const privateCard = await f.cardsRepo.createCard(
         foreign.owner,
         foreign.board.columns[0],

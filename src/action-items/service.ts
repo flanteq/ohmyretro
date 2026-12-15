@@ -23,6 +23,8 @@ import {
   ActionItemOperation,
   ActionItemCommand,
   Metadata,
+  PersonalActionItemDashboardQuery,
+  PersonalActionItemQuery,
   PersonalActionItemRow,
   PersonalActionItemSectionsQuery,
 } from './types';
@@ -282,59 +284,66 @@ export class ActionItemsService {
     sort?: unknown,
   ) {
     const query = personalActionItemQuery(requested, filter, sort);
+    if (!id) return this.personalList(user, query);
     return this.boards.transaction(async (db) => {
       await this.sessions.lock(db, user);
-      if (id) {
-        const found = (
-          await db.query<{ source_board_id: string }>(
-            'SELECT source_board_id FROM action_items WHERE id=$1 AND assignee_id=$2',
-            [id, user.sub],
-          )
-        ).rows[0];
-        if (!found) throw new Error('ACTION_ITEM_NOT_FOUND');
-        const board = (
-          await db.query<BoardRow>(
-            'SELECT * FROM boards WHERE id=$1 FOR SHARE',
-            [found.source_board_id],
-          )
-        ).rows[0];
-        if (!board || board.trashed_at != null)
-          throw new Error('ACTION_ITEM_NOT_FOUND');
-        const assertAvailable = async () => {
-          try {
-            await assertGuestBoardUnexpired(db, board);
-          } catch (error) {
-            if (error instanceof BoardExpiredError)
-              throw new Error('ACTION_ITEM_NOT_FOUND');
-            throw error;
-          }
-        };
-        await assertAvailable();
-        const context = { board, client: db };
-        const role = await this.role(context, user.sub);
-        if (!role) throw new Error('ACTION_ITEM_NOT_FOUND');
-        const item = await this.repo.get(board.id, id, db);
-        if (!item || item.assigneeId !== user.sub)
-          throw new Error('ACTION_ITEM_NOT_FOUND');
-        const result = {
-          ...(await this.repo.calendar(db)),
-          actionItem: {
-            ...(await this.viewers([item], context, user, role))[0],
-            sourceCard: await this.repo.sourceCard(item, db),
-            board: {
-              id: board.id,
-              lifecycleGeneration: lifecycleGeneration(board),
-              name: board.name,
-              phase: board.phase,
-              createdAt: board.created_at.toISOString(),
-              anonymous: board.anonymous,
-            },
+      const found = (
+        await db.query<{ source_board_id: string }>(
+          'SELECT source_board_id FROM action_items WHERE id=$1 AND assignee_id=$2',
+          [id, user.sub],
+        )
+      ).rows[0];
+      if (!found) throw new Error('ACTION_ITEM_NOT_FOUND');
+      const board = (
+        await db.query<BoardRow>('SELECT * FROM boards WHERE id=$1 FOR SHARE', [
+          found.source_board_id,
+        ])
+      ).rows[0];
+      if (!board || board.trashed_at != null)
+        throw new Error('ACTION_ITEM_NOT_FOUND');
+      const assertAvailable = async () => {
+        try {
+          await assertGuestBoardUnexpired(db, board);
+        } catch (error) {
+          if (error instanceof BoardExpiredError)
+            throw new Error('ACTION_ITEM_NOT_FOUND');
+          throw error;
+        }
+      };
+      await assertAvailable();
+      const context = { board, client: db };
+      const role = await this.role(context, user.sub);
+      if (!role) throw new Error('ACTION_ITEM_NOT_FOUND');
+      const item = await this.repo.get(board.id, id, db);
+      if (!item || item.assigneeId !== user.sub)
+        throw new Error('ACTION_ITEM_NOT_FOUND');
+      const result = {
+        ...(await this.repo.calendar(db)),
+        actionItem: {
+          ...(await this.viewers([item], context, user, role))[0],
+          sourceCard: await this.repo.sourceCard(item, db),
+          board: {
+            id: board.id,
+            lifecycleGeneration: lifecycleGeneration(board),
+            name: board.name,
+            phase: board.phase,
+            createdAt: board.created_at.toISOString(),
+            anonymous: board.anonymous,
           },
-        };
-        await this.sessions.final(db, user);
-        await assertAvailable();
-        return result;
-      }
+        },
+      };
+      await this.sessions.final(db, user);
+      await assertAvailable();
+      return result;
+    });
+  }
+
+  async personalList(
+    user: AuthUser,
+    query: PersonalActionItemQuery | PersonalActionItemDashboardQuery,
+  ) {
+    return this.boards.transaction(async (db) => {
+      await this.sessions.lock(db, user);
       // Authorization, totals, rows and capabilities linearize at this one SQL
       // statement snapshot. No locks on all historical assigned boards.
       const result = await this.repo.personal(user.sub, query, db);
@@ -345,6 +354,7 @@ export class ActionItemsService {
         todayUtc: result.today_utc,
         today: result.today,
         timeZone: this.repo.timeZone,
+        ...(result.counts ? { counts: result.counts } : {}),
         pagination: {
           total: result.total,
           page: result.page,

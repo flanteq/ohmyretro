@@ -20,7 +20,7 @@ import {
   TransportFailure,
 } from './transport';
 import { abortCheck, type ResolveAddresses } from './transport-policy';
-import type { PersonalConnection } from './types';
+import { OPENAI_ENDPOINT, type PersonalConnection } from './types';
 
 export class NativeCatalogExecutor implements CatalogExecutor {
   constructor(
@@ -33,8 +33,13 @@ export class NativeCatalogExecutor implements CatalogExecutor {
     connection: PersonalConnection,
     credentials: { apiKey?: string; proxy?: unknown },
     signal: AbortSignal,
+    embeddingPolicy?: AiSummaryConfig,
   ): Promise<CatalogResult> {
-    if (!this.config.enabled) throw new AiSummaryError('AI_DISABLED');
+    const config = embeddingPolicy ?? this.config;
+    if (!config.enabled) throw new AiSummaryError('AI_DISABLED');
+    const embedding = embeddingPolicy
+      ? { officialOpenAi: connection.baseUrl === OPENAI_ENDPOINT }
+      : undefined;
     const controller = new AbortController(),
       stop = () => controller.abort();
     signal.addEventListener('abort', stop, { once: true });
@@ -54,7 +59,7 @@ export class NativeCatalogExecutor implements CatalogExecutor {
           const endpoint = catalogEndpoint(connection),
             query = catalogQuery(connection.provider, page, cursor);
           const plan = await prepareConnection(
-            this.config,
+            config,
             connection,
             endpoint,
             controller.signal,
@@ -82,6 +87,7 @@ export class NativeCatalogExecutor implements CatalogExecutor {
             connection.provider,
             response.body,
             page,
+            embedding,
           );
           if (parsed.allInvalid)
             throw new AiSummaryError('AI_CATALOG_UNAVAILABLE');

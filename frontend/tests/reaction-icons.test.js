@@ -38,7 +38,9 @@ describe('reaction SVG icons', () => {
     const icons = await Promise.all(
       REACTION_KEYS.map((key) => renderIcon(key)),
     );
-    expect(new Set(icons).size).toBe(7);
+    expect(
+      new Set(icons.map((svg) => svg.replace(/ data-icon="[^"]+"/, ''))).size,
+    ).toBe(7);
     const clap = await renderIcon('clap'),
       think = await renderIcon('think');
     expect(clap).toContain('retro-reaction-icon');
@@ -60,6 +62,7 @@ describe('reaction SVG icons', () => {
         h(component, {
           size: 17,
           'stroke-width': 1.8,
+          'data-icon': name,
           'aria-hidden': 'true',
         }),
       ),

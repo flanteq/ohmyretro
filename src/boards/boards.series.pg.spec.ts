@@ -567,7 +567,7 @@ r3Describe('R8 linear series PostgreSQL invariants and canonical reads', () => {
           await db.query<{ pid: number }>('SELECT pg_backend_pid() AS pid')
         ).rows[0].pid;
         waiting.release();
-        await new SeriesRepository().lock(db, id);
+        return new SeriesRepository().lock(db, id);
       });
     try {
       await holder.query('BEGIN');
@@ -731,7 +731,7 @@ r3Describe('R8 linear series PostgreSQL invariants and canonical reads', () => {
           await db.query<{ pid: number }>('SELECT pg_backend_pid() AS pid')
         ).rows[0].pid;
         entered.release();
-        await new SeriesRepository().lock(db, id);
+        return new SeriesRepository().lock(db, id);
       });
     const before = f.events.length;
     try {

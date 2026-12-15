@@ -756,6 +756,7 @@ async function group(id) {
               trigger-class="icon-button"
               :label="t('app.actions')"
               align="end"
+              :action-menu="actionView === 'actions'"
               @open="actionView = 'actions'"
             >
               <template #trigger>

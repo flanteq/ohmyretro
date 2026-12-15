@@ -56,6 +56,22 @@ docker compose up -d --build
 docker compose --profile ai up -d --build --force-recreate
 ```
 
+Для [аналитики серий](configuration_RU.md#aianalytics) нужна сборка PostgreSQL
+с доступным pgvector. Сначала примените обычные миграции приложения. Затем
+оператор БД выполняет `CREATE EXTENSION IF NOT EXISTS vector;` в базе приложения,
+а необязательные миграции аналитики применяются из того же образа и с тем же
+конфигом:
+
+```sh
+docker compose --profile ai run --rm --entrypoint node ai-worker \
+  scripts/migrate.cjs --analytics --config /config/config.yml
+```
+
+Установите `ai.analytics.enabled: true` и пересоздайте API и AI-worker.
+Исполнители аналитики и сводок используют существующий worker и обрабатывают
+отдельные очереди. На одну БД одновременно приходится одно активное задание
+аналитики.
+
 API применяет миграции, worker только проверяет готовность нужной версии схемы.
 `--force-recreate` обеспечивает чтение новой конфигурации обоими процессами,
 если приложение уже работало до включения AI.

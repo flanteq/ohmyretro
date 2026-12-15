@@ -104,9 +104,17 @@ function oauth(provider) {
       <span class="eyebrow">{{ t('app.identity.hello') }}</span>
       <h2>{{ t('app.enter') }}</h2>
       <div v-if="session.config?.providers.ldap" class="segmented">
-        <button :class="{ active: mode === 'guest' }" @click="mode = 'guest'">
+        <button
+          :class="{ active: mode === 'guest' }"
+          :aria-pressed="mode === 'guest'"
+          @click="mode = 'guest'"
+        >
           {{ t('ui.tabs.loginGuest') }}</button
-        ><button :class="{ active: mode === 'ldap' }" @click="mode = 'ldap'">
+        ><button
+          :class="{ active: mode === 'ldap' }"
+          :aria-pressed="mode === 'ldap'"
+          @click="mode = 'ldap'"
+        >
           {{ t('app.authProvider.ldap') }}
         </button>
       </div>

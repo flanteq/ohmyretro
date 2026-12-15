@@ -10,13 +10,15 @@ import {
 } from 'vue';
 import ActionItemsDialog from './ActionItemsDialog.vue';
 import Icon from './Icon.vue';
+import Pagination from './Pagination.vue';
+import ActionItemDueDate from './ActionItemDueDate.vue';
+import ActionItemStatus from './ActionItemStatus.vue';
 import { captureSession, isSessionCurrent } from '../lib/session';
 import { createSeriesResource } from '../lib/retro-series';
 import { createHttpActionItems } from '../lib/http-action-items';
-import { t, locale } from '../lib/i18n';
+import { t } from '../lib/i18n';
 import { onCalendarChange } from '../lib/display-time';
 import {
-  formatActionDate,
   actionItemRowProjection,
   actionItemOverdue,
   assigneeLabel,
@@ -419,9 +421,7 @@ defineExpose({
                 class="action-item-chevron"
                 :size="16"
               /><strong>{{ item.title }}</strong>
-              <span class="action-item-status" :data-status="item.status">{{
-                t(`app.actionItems.status.${item.status}`)
-              }}</span>
+              <ActionItemStatus :status="item.status" />
               <span>{{
                 item.assignee
                   ? assigneeLabel(
@@ -432,17 +432,10 @@ defineExpose({
                     )
                   : t('app.actionItems.unassigned')
               }}</span>
-              <time
-                v-if="item.dueDate"
-                :datetime="item.dueDate"
-                :class="{
-                  'action-item-due-overdue': actionItemOverdue(
-                    item,
-                    resource.state.data.today,
-                  ),
-                }"
-                >{{ formatActionDate(item.dueDate, locale) }}</time
-              ><span v-else>{{ t('app.actionItems.noDue') }}</span>
+              <ActionItemDueDate
+                :item="item"
+                :today="resource.state.data.today"
+              />
             </button>
             <div
               v-if="source && selected === item.id"
@@ -481,25 +474,13 @@ defineExpose({
     >
       {{ t('app.series.noInherited') }}
     </p>
-    <div v-if="resource.state.data?.pagination.pages > 1" class="pagination">
-      <button
-        class="icon-button"
-        :disabled="resource.state.loading || page <= 1"
-        :aria-label="t('app.back')"
-        @click="changePage(page - 1)"
-      >
-        <Icon name="back" /></button
-      ><span>{{ page }} / {{ resource.state.data.pagination.pages }}</span>
-      <button
-        class="icon-button"
-        :disabled="
-          resource.state.loading || page >= resource.state.data.pagination.pages
-        "
-        :aria-label="t('app.continue')"
-        @click="changePage(page + 1)"
-      >
-        <Icon name="next" />
-      </button>
-    </div>
+    <Pagination
+      v-if="resource.state.data?.pagination.pages > 1"
+      :label="t('app.inheritedPages')"
+      :page="page"
+      :pages="resource.state.data.pagination.pages"
+      :disabled="resource.state.loading"
+      @change="changePage"
+    />
   </section>
 </template>

@@ -5,7 +5,7 @@ import { t } from '../lib/i18n';
 import { INPUT_LIMITS } from '../lib/input-validation';
 import FormError from './FormError.vue';
 import Icon from './Icon.vue';
-import SelectMenu from './SelectMenu.vue';
+import ChoiceDropdown from './ChoiceDropdown.vue';
 
 const props = defineProps({
   errors: { type: Object, required: true },
@@ -18,7 +18,6 @@ const colorOptions = computed(() =>
   COLUMN_COLORS.map((color) => ({
     value: color,
     label: t(`app.colors.${color}`),
-    color,
   })),
 );
 
@@ -60,13 +59,29 @@ function removeColumn(index) {
           :maxlength="INPUT_LIMITS.columnName"
           required
         />
-        <SelectMenu
+        <ChoiceDropdown
           v-model="column.color"
           class="column-color-select"
-          :label="`${t('app.columnColor')} ${index + 1}: ${t(`app.colors.${column.color}`)}`"
+          :label="`${t('app.columnColor')} ${index + 1}`"
           :disabled="disabled"
           :options="colorOptions"
-        />
+        >
+          <template #selection>
+            <span
+              class="color-swatch"
+              :data-color="column.color"
+              aria-hidden="true"
+            />
+          </template>
+          <template #option="{ option }">
+            <span
+              class="color-swatch"
+              :data-color="option.value"
+              aria-hidden="true"
+            />
+            <span>{{ option.label }}</span>
+          </template>
+        </ChoiceDropdown>
         <button
           type="button"
           class="icon-button"

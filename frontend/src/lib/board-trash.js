@@ -42,7 +42,15 @@ function trashList(value) {
     page.page > page.pages
   )
     throw new Error('PROTOCOL_MISMATCH');
-  return { items: value.items.map(trashRow), pagination: { ...page } };
+  return {
+    items: value.items.map(trashRow),
+    pagination: { ...page },
+    snapshot:
+      typeof value.snapshot === 'string' &&
+      /^[a-f0-9]{64}$/.test(value.snapshot)
+        ? value.snapshot
+        : null,
+  };
 }
 
 // One mounted owner's trash view. No admission, preview or board subscription.
@@ -57,6 +65,7 @@ export function createBoardTrash({
   const state = reactive({
     items: [],
     pagination: { total: 0, page: 1, pages: 1 },
+    snapshot: null,
     loading: false,
     loaded: false,
     fresh: false,
@@ -74,6 +83,8 @@ export function createBoardTrash({
     ownConfirmation;
   const current = () => !disposed && isCurrent();
   const locked = () => state.busy || state.confirming || Boolean(state.pending);
+  const canClear = () =>
+    state.fresh && state.pagination.total > 0 && Boolean(state.snapshot);
   async function read(page = state.pagination.page) {
     if (!current()) return false;
     const id = ++sequence;
@@ -94,6 +105,7 @@ export function createBoardTrash({
       }
       state.items = data.items;
       state.pagination = data.pagination;
+      state.snapshot = data.snapshot;
       state.loaded = state.fresh = true;
       return true;
     } catch (error) {
@@ -265,6 +277,59 @@ export function createBoardTrash({
     }
     return retry();
   }
+  async function clear() {
+    if (!current() || locked() || !canClear()) return false;
+    const snapshot = state.snapshot;
+    const total = state.pagination.total;
+    state.confirming = true;
+    state.notice = '';
+    try {
+      const decision = confirm(t('app.trash.clearTitle'), {
+        message: t('app.trash.clearMessage'),
+        confirmLabel: t('app.trash.clear'),
+        cancelLabel: t('app.doNotDelete'),
+        danger: true,
+      });
+      ownConfirmation = confirmation.value;
+      if (!(await decision) || !current()) return false;
+      state.busy = true;
+    } finally {
+      state.confirming = false;
+      ownConfirmation = null;
+    }
+    state.error = '';
+    try {
+      const result = await request('/api/boards/trash', {
+        method: 'DELETE',
+        body: { confirmed: true, snapshot },
+        isCurrent: current,
+      });
+      if (!current()) return false;
+      if (result?.message !== 'BOARD_TRASH_CLEARED' || result.deleted !== total)
+        throw new Error('PROTOCOL_MISMATCH');
+      state.notice = 'clear';
+      state.items = [];
+      onChanged?.(result);
+      await read(1);
+      return true;
+    } catch (error) {
+      if (!current()) return false;
+      const code = error.code || error.message;
+      const stale = code === 'BOARD_DELETE_CONFIRMATION_CHANGED';
+      const refreshed = await read(1);
+      if (!current()) return false;
+      if (stale) state.error = 'BOARD_TRASH_CLEAR_CHANGED';
+      else if (error.status >= 400 && error.status < 500) state.error = code;
+      else {
+        onChanged?.();
+        if (!refreshed || state.pagination.total > 0)
+          state.error = 'BOARD_TRASH_CLEAR_UNKNOWN';
+      }
+      return false;
+    } finally {
+      state.busy = false;
+    }
+  }
   function showCurrent() {
     if (!current() || state.busy || !state.expired) return;
     forget();
@@ -277,5 +342,15 @@ export function createBoardTrash({
       dismissConfirmation();
     state.items = [];
   }
-  return { state, read, act, retry, showCurrent, dispose, locked };
+  return {
+    state,
+    read,
+    act,
+    clear,
+    retry,
+    showCurrent,
+    dispose,
+    locked,
+    canClear,
+  };
 }

@@ -76,6 +76,8 @@ export async function aiProfilesFixture(
     theme = 'light',
     enabled = true,
     profileSharing = false,
+    analytics = false,
+    embeddingAllowedTransportModes = ['global_proxy'],
     savedAnthropicKey = false,
     savedOptionalKey = false,
     fastModel = 'fast-model',
@@ -178,6 +180,7 @@ export async function aiProfilesFixture(
     intercept.fulfill({
       json: {
         providers: {},
+        ...(analytics ? { aiAnalyticsAvailable: true } : {}),
         displayTimeZone: 'Europe/Moscow',
         serverTime: Date.now(),
         features: {
@@ -202,10 +205,23 @@ export async function aiProfilesFixture(
     if (method === 'GET' && pathname === profilePath) {
       profileReads.push(pathname);
       return reply({
-        profiles,
+        profiles: analytics
+          ? profiles.map((p) => ({
+              ...p,
+              analyticsReadiness: p.personalReadiness,
+            }))
+          : profiles,
         allowedTransportModes,
         cryptoAvailable: true,
         globalEnabled: enabled,
+        ...(analytics
+          ? {
+              embeddingEnabled: true,
+              embeddingAllowedTransportModes,
+              generativeEnabled: true,
+              generativeAllowedTransportModes: allowedTransportModes,
+            }
+          : {}),
       });
     }
 
@@ -229,7 +245,12 @@ export async function aiProfilesFixture(
         return reply({ code: 'AI_CATALOG_UNAVAILABLE' }, 502);
       return reply({
         models: [
-          { id: 'synthetic-catalog-model', label: 'Synthetic catalog model' },
+          current.type === 'embedding'
+            ? { id: 'synthetic-embed-v1', label: 'Synthetic embedding model' }
+            : {
+                id: 'synthetic-catalog-model',
+                label: 'Synthetic catalog model',
+              },
         ],
         complete: true,
         cached: false,
@@ -259,6 +280,7 @@ export async function aiProfilesFixture(
         body.route.model,
         profiles.length === 0,
       );
+      created.type = body.type;
       created.route = route;
       created.transportMode = body.transportMode;
       created.keyConfigured = keyConfigured;

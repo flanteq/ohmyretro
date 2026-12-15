@@ -11,10 +11,10 @@ import { logicalPath } from '../config/app-path';
 type OAuthRequest = Request & { oauthRedirect?: string };
 export function safeAuthRedirect(value: unknown) {
   return typeof value === 'string' &&
-    (/^\/board\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
+    (/^\/(?:board|my-series)\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
       value,
     ) ||
-      ['/myboards', '/profile'].includes(value))
+      ['/myboards', '/profile', '/my-series'].includes(value))
     ? value
     : '/myboards';
 }

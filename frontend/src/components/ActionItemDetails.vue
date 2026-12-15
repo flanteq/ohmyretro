@@ -1,22 +1,21 @@
 <script setup>
-import { computed, shallowRef, watch } from 'vue';
-import { t, locale } from '../lib/i18n';
-import {
-  ACTION_ITEM_STATUSES,
-  formatActionDate,
-  actionItemOverdue,
-  assigneeLabel,
-} from '../lib/action-items';
+import { computed, ref, shallowRef, watch } from 'vue';
+import { t } from '../lib/i18n';
+import { ACTION_ITEM_STATUSES, assigneeLabel } from '../lib/action-items';
 import Icon from './Icon.vue';
+import ActionItemDueDate from './ActionItemDueDate.vue';
+import ActionItemStatus from './ActionItemStatus.vue';
 import ChoiceDropdown from './ChoiceDropdown.vue';
 const props = defineProps({
   item: Object,
   people: { type: Array, default: () => [] },
   disabled: Boolean,
+  readOnly: Boolean,
   metadata: Boolean,
   source: Object,
   hideSource: Boolean,
   personal: Boolean,
+  dashboard: Boolean,
   sourceInteractive: { type: Boolean, default: true },
   today: String,
   hiddenMetadata: { type: Array, default: () => [] },
@@ -58,7 +57,39 @@ const hasMetadata = computed(() =>
     (key) => !props.hiddenMetadata.includes(key),
   ),
 );
-const overdue = computed(() => actionItemOverdue(props.item, props.today));
+const draftStatus = ref(null);
+if (props.dashboard) {
+  watch(
+    [
+      () => props.item.id,
+      () => props.item.version,
+      () => props.item.status,
+      () => props.item.capabilities,
+    ],
+    (
+      [id, version, status, capabilities],
+      [previousId, previousVersion, previousStatus],
+    ) => {
+      if (
+        id !== previousId ||
+        version !== previousVersion ||
+        status !== previousStatus ||
+        (capabilities &&
+          !capabilities.allowedStatuses?.includes(draftStatus.value))
+      ) {
+        draftStatus.value = null;
+      }
+    },
+  );
+}
+function chooseStatus(status) {
+  if (!props.dashboard) return changeStatus(status);
+  if (
+    !inactive.value &&
+    props.item.capabilities?.allowedStatuses.includes(status)
+  )
+    draftStatus.value = status === props.item.status ? null : status;
+}
 function changeStatus(status) {
   if (
     inactive.value ||
@@ -82,31 +113,21 @@ function remove() {
       class="action-item-meta"
       :class="{ 'action-item-meta-partial': hiddenMetadata.length }"
     >
-      <span
+      <ActionItemStatus
         v-if="!hiddenMetadata.includes('status')"
-        class="action-item-status"
-        :data-status="item.status"
-        >{{ t(`app.actionItems.status.${item.status}`) }}</span
-      >
+        :status="item.status"
+      />
       <span v-if="!hiddenMetadata.includes('assignee')">{{
         item.assignee
           ? assigneeLabel(item.assignee, people)
           : t('app.actionItems.unassigned')
       }}</span>
-      <template v-if="!hiddenMetadata.includes('dueDate')"
-        ><time
-          v-if="item.dueDate"
-          :datetime="item.dueDate"
-          :class="{ 'action-item-due-overdue': overdue }"
-          ><span class="action-item-calendar-date">{{
-            formatActionDate(item.dueDate, locale)
-          }}</span
-          ><span v-if="overdue" class="action-item-overdue-label">
-            · {{ t('app.actionItems.overdue') }}</span
-          ></time
-        >
-        <span v-else>{{ t('app.actionItems.noDue') }}</span></template
-      >
+      <ActionItemDueDate
+        v-if="!hiddenMetadata.includes('dueDate')"
+        :item="item"
+        :today="today"
+        :dashboard="dashboard"
+      />
     </div>
     <p v-if="item.description" class="action-item-description">
       {{ item.description }}
@@ -127,16 +148,29 @@ function remove() {
       </button>
       <p v-else class="action-item-source-text">{{ preview.text }}</p>
     </section>
-    <div class="action-item-controls action-item-edit-controls">
+    <slot name="after-description" />
+    <div
+      v-if="!readOnly"
+      class="action-item-controls action-item-edit-controls"
+    >
       <div v-if="allowed.length" class="action-item-status-control">
         <span>{{ t('app.actionItems.statusLabel') }}</span
         ><ChoiceDropdown
-          :model-value="item.status"
+          :model-value="dashboard ? (draftStatus ?? item.status) : item.status"
           :label="t('app.actionItems.statusLabel')"
           :options="options"
           :disabled="inactive"
-          @update:model-value="changeStatus"
+          @update:model-value="chooseStatus"
         />
+        <button
+          v-if="dashboard"
+          type="button"
+          class="button primary field-control task-status-save"
+          :disabled="inactive || !draftStatus"
+          @click="changeStatus(draftStatus)"
+        >
+          {{ t('app.save') }}
+        </button>
       </div>
       <button
         v-if="metadata && presentation?.canEditMetadata"
@@ -155,7 +189,7 @@ function remove() {
         >{{ t('app.actionItems.openBoard') }}<Icon name="next" :size="16"
       /></RouterLink>
       <button
-        v-if="presentation?.canDelete"
+        v-if="!dashboard && presentation?.canDelete"
         type="button"
         class="text-button danger-text action-item-edit-button"
         :aria-disabled="inactive || undefined"

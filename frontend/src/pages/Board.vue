@@ -2,6 +2,7 @@
 import {
   ref,
   reactive,
+  inject,
   computed,
   onMounted,
   onBeforeUnmount,
@@ -9,6 +10,7 @@ import {
   nextTick,
   useId,
 } from 'vue';
+import { mySeriesKey } from '../lib/my-series';
 import { useRoute, useRouter } from 'vue-router';
 import { api, createBoardApiScope } from '../lib/api';
 import {
@@ -197,6 +199,19 @@ const {
   can,
   command,
 } = board;
+const mySeries = inject(mySeriesKey);
+watch(
+  [() => ready.value && state.board.series?.id, () => state.board.phase],
+  ([id, phase], [previousId, previousPhase]) => {
+    // Entering brainstorm qualifies the registered participants already here.
+    if (
+      id &&
+      (id !== previousId ||
+        (previousPhase === 'created' && phase === 'brainstorm'))
+    )
+      mySeries.refresh();
+  },
+);
 const ai = createAiSummaryResource({
   boardId,
   isCurrent: () => board.isCurrent() && ready.value,
@@ -343,51 +358,6 @@ const blindBadgeHint = computed(() =>
         ? t('app.visibility.votesHint')
         : '',
 );
-const blindBadge = ref(null),
-  blindTooltip = ref(null),
-  blindTooltipOpen = ref(false),
-  blindTooltipPosition = ref({});
-function placeBlindTooltip() {
-  if (!blindBadge.value || !blindTooltip.value) return;
-  const box = blindBadge.value.getBoundingClientRect();
-  const width = Math.min(280, window.innerWidth - 16);
-  const height = blindTooltip.value.offsetHeight;
-  blindTooltipPosition.value = {
-    left: `${Math.max(8, Math.min(box.left, window.innerWidth - width - 8))}px`,
-    top: `${Math.max(8, box.bottom + height + 14 <= window.innerHeight ? box.bottom + 6 : box.top - height - 6)}px`,
-  };
-}
-async function showBlindTooltip() {
-  blindTooltipOpen.value = true;
-  await nextTick();
-  placeBlindTooltip();
-}
-function leaveBlindTooltip() {
-  if (!blindBadge.value?.matches(':focus-visible'))
-    blindTooltipOpen.value = false;
-}
-function blurBlindTooltip() {
-  if (!blindBadge.value?.matches(':hover')) blindTooltipOpen.value = false;
-}
-watch(blindBadgeHint, async () => {
-  if (!blindBadgeHint.value) blindTooltipOpen.value = false;
-  if (blindTooltipOpen.value) {
-    await nextTick();
-    placeBlindTooltip();
-  }
-});
-watch(blindTooltipOpen, (open) => {
-  window.removeEventListener('resize', placeBlindTooltip);
-  document.removeEventListener('scroll', placeBlindTooltip, true);
-  if (open) {
-    window.addEventListener('resize', placeBlindTooltip);
-    document.addEventListener('scroll', placeBlindTooltip, true);
-  }
-});
-onBeforeUnmount(() => {
-  window.removeEventListener('resize', placeBlindTooltip);
-  document.removeEventListener('scroll', placeBlindTooltip, true);
-});
 const sort = ref(readBoardText('retro-sort') || 'time');
 watch(sort, (value) => writeBoardText('retro-sort', value));
 watch(
@@ -694,9 +664,27 @@ async function revealBoardCard(result) {
   element.focus({ preventScroll: true });
   scrollToSearchCard(element);
 }
-watch(presentationActive, () => {
-  blindTooltipOpen.value = false;
-});
+// A source link is resolved only after joining and loading the visible board.
+watch(
+  [() => route.query.card, ready, searchAvailable],
+  async ([cardId, connected, available], previous, onCleanup) => {
+    if (typeof cardId !== 'string' || !connected || !available) return;
+    let current = true;
+    onCleanup(() => {
+      current = false;
+    });
+    await nextTick();
+    if (!current) return;
+    const target = state.cards.find((card) => card.id === cardId);
+    if (target) await board.revealSource(target);
+    else notify(t('app.analytics.cardUnavailable'));
+    if (!current || route.query.card !== cardId || !board.isCurrent()) return;
+    const query = { ...route.query };
+    delete query.card;
+    await router.replace({ path: route.path, query, hash: route.hash });
+  },
+  { flush: 'post', immediate: true },
+);
 const presentationCard = computed(() =>
   state.cards.find(
     (card) => card.id === state.presentation?.targetCardId && !card.parent,
@@ -1067,8 +1055,10 @@ async function load() {
   } catch (error) {
     if (!board.isCurrent()) return;
     loadFailed.value = true;
-    report(error);
-    if ([403, 404].includes(error.status)) router.replace('/myboards');
+    if ([403, 404].includes(error.status)) {
+      const failure = await router.replace('/myboards');
+      if (!failure) report(error);
+    }
   } finally {
     loading.value = false;
   }
@@ -1166,7 +1156,7 @@ async function changeClosed() {
   <div v-if="loading" class="loading-state" role="status">
     {{ t('app.loading') }}
   </div>
-  <div v-else-if="loadFailed" class="empty-state">
+  <div v-else-if="loadFailed" class="empty-state" role="alert">
     <h1>{{ t('app.unavailable') }}</h1>
     <button class="button secondary" @click="load">{{ t('app.retry') }}</button>
   </div>
@@ -1238,38 +1228,20 @@ async function changeClosed() {
                 : t('app.loading')
             }}</span>
             <span class="blind-badge-slot">
-              <span
+              <HintTooltip
                 v-if="blindBadgeHint"
-                ref="blindBadge"
-                class="blind-phase-badge"
-                tabindex="0"
-                :aria-describedby="blindBadgeHintId"
-                @pointerenter="showBlindTooltip"
-                @pointerleave="leaveBlindTooltip"
-                @focus="
-                  $event.target.matches(':focus-visible') && showBlindTooltip()
-                "
-                @blur="blurBlindTooltip"
-                @keydown.esc="blindTooltipOpen = false"
+                :key="String(presentationActive)"
+                :id="blindBadgeHintId"
+                :label="t('app.visibility.creation')"
+                :text="blindBadgeHint"
+                trigger-class="blind-phase-badge"
               >
                 <Icon name="eye-off" :size="12" /><span>{{
                   t('app.visibility.creation')
                 }}</span>
-              </span>
+              </HintTooltip>
             </span>
           </span>
-          <Teleport to="body">
-            <span
-              v-if="blindBadgeHint"
-              :id="blindBadgeHintId"
-              ref="blindTooltip"
-              class="blind-badge-tooltip"
-              role="tooltip"
-              :hidden="!blindTooltipOpen"
-              :style="blindTooltipPosition"
-              >{{ blindBadgeHint }}</span
-            >
-          </Teleport>
           <span
             :id="blindHintId"
             class="visually-hidden"
@@ -1531,6 +1503,7 @@ async function changeClosed() {
           trigger-class="icon-button"
           :label="t('app.actions')"
           align="end"
+          action-menu
         >
           <template #trigger><Icon name="more" :size="20" /></template>
           <template #default="{ close }">
@@ -2016,6 +1989,7 @@ async function changeClosed() {
     <SeriesHistoryDialog
       v-if="historyOpen"
       :board-id="boardId"
+      current-board
       @close="historyOpen = false"
       @denied="
         historyOpen = false;

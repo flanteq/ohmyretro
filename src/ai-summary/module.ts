@@ -14,6 +14,7 @@ import { DISABLED_AI_SUMMARY } from '../../scripts/ai-summary-config.cjs';
 import { CatalogService } from './catalog.service';
 import { NativeCatalogExecutor } from './catalog.executor';
 import { CATALOG_EXECUTOR } from './catalog.types';
+import { AnalyticsVectorCapability } from '../ai-analytics/capability';
 
 @Global()
 @Module({
@@ -22,6 +23,7 @@ import { CATALOG_EXECUTOR } from './catalog.types';
     SqlClock,
     AiSummaryRepository,
     AiSummaryService,
+    AnalyticsVectorCapability,
     CatalogService,
     {
       provide: CATALOG_EXECUTOR,
@@ -36,6 +38,11 @@ import { CATALOG_EXECUTOR } from './catalog.types';
     AiSummaryProfileController,
     NamedAiProfileController,
   ],
-  exports: [SqlClock, AiSummaryRepository, AiSummaryService],
+  exports: [
+    SqlClock,
+    AiSummaryRepository,
+    AiSummaryService,
+    AnalyticsVectorCapability,
+  ],
 })
 export class AiSummaryModule {}

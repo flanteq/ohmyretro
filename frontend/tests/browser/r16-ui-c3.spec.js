@@ -1,5 +1,9 @@
 import { test, expect } from '@playwright/test';
-import { aiFixture, openAiViewer } from './r16-ai-summary-fixture';
+import {
+  aiFixture,
+  consentTableValue,
+  openAiViewer,
+} from './r16-ai-summary-fixture';
 
 test.use({ trace: 'off' });
 const aiTab = (page, language = 'ru') =>
@@ -160,10 +164,10 @@ for (const personal of [false, true])
     await page
       .getByRole('button', { name: 'Создать заново', exact: true })
       .click();
-    const recipient = page
-      .locator('.ai-consent-dialog .ai-route-meta dt')
-      .filter({ hasText: /^Адрес сервиса$/ })
-      .locator('xpath=following-sibling::dd[1]');
+    const recipient = consentTableValue(
+      page.getByRole('dialog').getByRole('table'),
+      'Адрес сервиса',
+    );
     await expect(recipient).toContainText(
       'https://configured.example' + (personal ? personalPath : ''),
     );

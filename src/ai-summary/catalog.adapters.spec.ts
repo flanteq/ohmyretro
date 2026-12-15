@@ -27,6 +27,75 @@ const connection = (
   ...overrides,
 });
 describe('C5 bounded catalogue contract and partial personal readiness', () => {
+  it('returns only the OpenAI embedding IDs present in the official catalog', () => {
+    const data = [
+      { id: 'gpt-4o' },
+      { id: 'text-embedding-3-small', created: 1, owned_by: 'openai' },
+      { id: 'text-embedding-3-large', created: 1, owned_by: 'openai' },
+      { id: 'text-embedding-ada-002', created: 1, owned_by: 'openai' },
+      { id: 'text-embedding-future', type: 'embedding' },
+    ];
+    const parse = (rows: typeof data) =>
+      parseCatalogPage('openai-compatible', json({ data: rows }), 1, {
+        officialOpenAi: true,
+      });
+    expect(parse(data).models).toEqual([
+      { id: 'text-embedding-3-small' },
+      { id: 'text-embedding-3-large' },
+      { id: 'text-embedding-ada-002' },
+    ]);
+    expect(parse(data.slice(0, 1))).toMatchObject({
+      models: [],
+      invalid: false,
+      allInvalid: false,
+    });
+  });
+  it('requires explicit embedding metadata on compatible catalogs', () => {
+    const parse = (data: unknown[]) =>
+      parseCatalogPage('openai-compatible', json({ data }), 1, {
+        officialOpenAi: false,
+      });
+    expect(
+      parse([
+        { id: 'embeddings-in-name-only' },
+        { id: 'text-embedding-3-small', owned_by: 'openai' },
+        { id: 'chat', architecture: { output_modalities: ['text'] } },
+        {
+          id: 'bad-metadata',
+          architecture: { output_modalities: 'embeddings' },
+        },
+        { id: 'negative', type: 'non-embedding' },
+        {
+          id: 'text-only',
+          type: 'embedding',
+          architecture: { output_modalities: ['text'] },
+        },
+        { id: 'alias', type: 'embedding' },
+        {
+          id: 'vendor/alias',
+          name: 'Embedding model',
+          architecture: { output_modalities: ['embeddings'] },
+        },
+      ]),
+    ).toMatchObject({
+      models: [
+        { id: 'alias' },
+        { id: 'vendor/alias', label: 'Embedding model' },
+      ],
+      invalid: false,
+      allInvalid: false,
+    });
+    expect(parse([{ id: 'unknown' }])).toMatchObject({
+      models: [],
+      invalid: false,
+      allInvalid: false,
+    });
+    expect(parse([{ type: 'embedding' }])).toMatchObject({
+      models: [],
+      invalid: true,
+      allInvalid: true,
+    });
+  });
   const cfg = testConfig({ ai: { summary: syntheticAiSummary() } }),
     crypto = new AiCrypto(cfg.ai!.summary),
     resolver = new RouteResolver(cfg, crypto);

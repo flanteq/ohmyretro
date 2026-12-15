@@ -181,8 +181,13 @@ html:root[data-visual-style='folio'][data-theme='dark'] {
   background-repeat: no-repeat, repeat;
 }
 :root[data-visual-style='folio'] .participant-entry {
-  border-bottom: 1px solid var(--folio-rule);
   margin-bottom: 0;
+}
+:root[data-visual-style='folio'] .participant-entry::after {
+  content: '';
+  display: block;
+  margin-inline: var(--space-2);
+  border-bottom: var(--border-width) solid var(--folio-rule);
 }
 :root[data-visual-style='folio'] .presentation-panel-heading h2 {
   font-size: 17px;
@@ -397,17 +402,10 @@ html:root[data-visual-style='folio'][data-theme='dark'] {
     .blind-phase-badge,
     .status-badge:not(.status-badge-muted),
     .history-current,
-    .action-item-status[data-status='in_progress'],
     .card-edit-badge
   ) {
   border-color: color-mix(in srgb, var(--primary) 36%, var(--line));
   color: var(--primary);
-}
-:root[data-visual-style='folio'] .action-item-status[data-status='done'] {
-  color: var(--text);
-}
-:root[data-visual-style='folio'] .action-item-status[data-status='cancelled'] {
-  background-color: var(--folio-sheet);
 }
 :root[data-visual-style='folio'] .column-heading .count {
   flex-shrink: 0;
@@ -538,13 +536,11 @@ html:root[data-visual-style='folio'][data-theme='dark'] {
 :root[data-visual-style='folio'] .action-items-dialog .action-item-group {
   background: transparent;
 }
-:root[data-visual-style='folio']
-  .action-items-dialog
-  .action-item-group-heading {
+:root[data-visual-style='folio'] .action-item-group .action-item-group-heading {
   background: color-mix(in srgb, var(--line) 26%, transparent);
 }
 :root[data-visual-style='folio']
-  .action-items-dialog
+  .action-item-group
   .action-item-row:is(:hover, [aria-expanded='true']) {
   background: color-mix(in srgb, var(--line) 18%, transparent);
 }

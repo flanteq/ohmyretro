@@ -1,6 +1,7 @@
 import type { PoolClient } from 'pg';
 
 export const AI_PROTOCOL = 'ai-summary-v1' as const;
+export const OPENAI_ENDPOINT = 'https://api.openai.com/v1';
 export type DeleteResultInput = {
   expectedLifecycleGeneration?: string;
   commandId: string;

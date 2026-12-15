@@ -1,7 +1,7 @@
 <script setup>
 import { computed, inject, onBeforeUnmount, onMounted, ref } from 'vue';
 import { api } from '../lib/api';
-import { sharingKey } from '../lib/ai-profile-sharing';
+import { sharingKey, sharingPurpose } from '../lib/ai-profile-sharing';
 import { assigneeLabel } from '../lib/action-items';
 import { aiGenerationId } from '../lib/ai-summary';
 import { aiErrorMessage } from '../lib/ai-summary-i18n';
@@ -14,6 +14,7 @@ import ChoiceDropdown from './ChoiceDropdown.vue';
 const props = defineProps({
   boardId: { type: String, required: true },
   returnFocus: Object,
+  operation: { type: String, default: 'summary' },
 });
 const emit = defineEmits(['close']);
 const inbox = inject(sharingKey);
@@ -27,7 +28,12 @@ const recipients = ref([]),
 const actor = captureSession();
 const lifetime = new AbortController();
 const current = () => !lifetime.signal.aborted && isSessionCurrent(actor);
-const base = '/api/boards/' + encodeURIComponent(props.boardId) + '/ai-summary';
+const analytics = props.operation !== 'summary';
+const purpose = sharingPurpose({ operation: props.operation });
+const base =
+  '/api/boards/' +
+  encodeURIComponent(props.boardId) +
+  (analytics ? '/series/analytics' : '/ai-summary');
 const options = computed(() => [
   ...(!selected.value
     ? [{ value: '', label: m('choosePerson'), disabled: true }]
@@ -45,11 +51,15 @@ const ownerId = computed(() =>
 );
 const pending = computed(() =>
   inbox.data.value?.outgoing.some(
-    (row) => row.status === 'pending' && row.profileOwner.id === ownerId.value,
+    (row) =>
+      row.status === 'pending' &&
+      sharingPurpose(row)?.operation === props.operation &&
+      row.profileOwner.id === ownerId.value,
   ),
 );
 const canSend = computed(
   () =>
+    Boolean(purpose) &&
     aiGenerationId(ownerId.value) &&
     ownerId.value !== actor.actorId &&
     !pending.value &&
@@ -58,11 +68,16 @@ const canSend = computed(
 async function load() {
   readError.value = false;
   try {
-    const data = await api(base + '/sharing-recipients', {
-      cache: 'no-store',
-      signal: lifetime.signal,
-      isCurrent: current,
-    });
+    const data = await api(
+      base +
+        '/sharing-recipients' +
+        (analytics ? '?operation=' + props.operation : ''),
+      {
+        cache: 'no-store',
+        signal: lifetime.signal,
+        isCurrent: current,
+      },
+    );
     if (current()) {
       if (!Array.isArray(data.recipients)) throw new Error('PROTOCOL_MISMATCH');
       recipients.value = data.recipients;
@@ -82,7 +97,10 @@ async function send() {
   try {
     await api(base + '/sharing-requests', {
       method: 'POST',
-      body: { profileOwnerId: ownerId.value },
+      body: {
+        profileOwnerId: ownerId.value,
+        ...(analytics ? { operation: props.operation } : {}),
+      },
       isCurrent: current,
     });
     if (!current()) return;
@@ -109,7 +127,12 @@ onBeforeUnmount(() => lifetime.abort());
     @close="emit('close')"
   >
     <form class="ai-settings-form" @submit.prevent="send">
-      <p class="hint">{{ m('requestScope') }}</p>
+      <p v-if="purpose" class="sharing-purpose">
+        {{ m('purpose') }} · <strong>{{ m(purpose.label) }}</strong>
+      </p>
+      <p class="hint">
+        {{ m(analytics ? 'requestAnalyticsScope' : 'requestScope') }}
+      </p>
       <div class="form-field">
         <span>{{ m('sharingOwner') }}</span>
         <ChoiceDropdown

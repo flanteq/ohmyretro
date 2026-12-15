@@ -79,6 +79,45 @@ describe('C5 real native GET wire, bounded provider pages and inherited transpor
     expect(p.captured[0].headers['content-length']).toBeUndefined();
     expect(p.captured[0].headers.authorization).toBeUndefined();
   });
+  it('uses the embedding egress policy and filters the normal GET catalog', async () => {
+    const p = await api(true),
+      base = `https://provider.test:${p.port}/v1`,
+      settings = fixtureTransportConfig(base, null, { api: tls.apiCa }),
+      summary = { ...settings, enabled: false },
+      credentials = { apiKey: 'synthetic-own' },
+      executor = new NativeCatalogExecutor(summary, lookup);
+    await expect(
+      executor.list(connection(base), credentials, signal()),
+    ).rejects.toThrow('AI_DISABLED');
+    await expect(
+      executor.list(connection(base), credentials, signal(), {
+        ...settings,
+        egress: { ...settings.egress, rules: [] },
+      }),
+    ).rejects.toThrow('AI_ENDPOINT_FORBIDDEN');
+    expect(p.captured).toHaveLength(0);
+    p.replies.push({
+      body: {
+        data: [
+          { id: 'chat', architecture: { output_modalities: ['text'] } },
+          { id: 'local-vector', type: 'embedding' },
+        ],
+      },
+    });
+    await expect(
+      executor.list(connection(base), credentials, signal(), settings),
+    ).resolves.toEqual({
+      models: [{ id: 'local-vector' }],
+      complete: true,
+    });
+    expect(p.captured).toHaveLength(1);
+    expect(p.captured[0]).toMatchObject({
+      method: 'GET',
+      path: '/v1/models',
+      authMatches: true,
+      headers: { authorization: '[REDACTED]' },
+    });
+  });
   it('TLS and Anthropic version/header retained; opaque cursor encoded, DNS rechecked each page', async () => {
     const p = await api(true),
       base = `https://provider.test:${p.port}/v1`,

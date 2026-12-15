@@ -143,12 +143,17 @@ describe('R4 Origin, proxy and bounded request budgets', () => {
     '/%2f%2fhost',
     '/board/%41',
     '/profile?redirect=evil',
+    '/my-series//foreign.invalid',
+    '/my-series/%41',
   ])('rejects ambiguous OAuth destination %s', (value) => {
     expect(safeAuthRedirect(value)).toBe('/myboards');
   });
-  it('preserves profile and exact board return paths', () => {
+  it('preserves profile, board and series return paths', () => {
     expect(safeAuthRedirect('/profile')).toBe('/profile');
-    const path = '/board/11111111-1111-4111-8111-111111111111';
-    expect(safeAuthRedirect(path)).toBe(path);
+    expect(safeAuthRedirect('/my-series')).toBe('/my-series');
+    for (const section of ['board', 'my-series']) {
+      const path = `/${section}/11111111-1111-4111-8111-111111111111`;
+      expect(safeAuthRedirect(path)).toBe(path);
+    }
   });
 });

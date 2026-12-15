@@ -113,16 +113,22 @@ function manual(close) {
 <style scoped>
 .ai-model-entry {
   display: flex;
+  flex-wrap: wrap;
   gap: var(--control-gap);
   min-width: 0;
 }
 .ai-model-entry > input {
   min-width: 0;
-  flex: 1;
+  flex: 1 1 12ch;
 }
 .ai-model-catalog {
   min-width: 0;
-  max-width: 45%;
+  width: max-content;
+  max-width: 100%;
+}
+.ai-model-catalog :deep(.choice-trigger > span) {
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 .ai-model-catalog :deep(.choice-label) {
   display: none;

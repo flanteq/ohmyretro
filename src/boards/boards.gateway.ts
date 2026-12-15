@@ -2876,14 +2876,27 @@ export class BoardsGateway {
                   throw new Error('ACCESS_DENIED');
                 const revision = context.board.commit_revision;
                 const cached = this.snapshotCache.get(data.boardId, revision);
-                if (cached)
+                if (cached) {
+                  // Names can be edited without changing the content revision.
+                  const series = await this.boardsRepo.getSeries(
+                    context.client,
+                    context.board.series_id,
+                  );
                   return this.snapshot(
                     data.boardId,
                     client,
                     context.client,
                     user,
-                    cached,
+                    {
+                      ...cached,
+                      board: {
+                        ...cached.board,
+                        name: context.board.name,
+                        series,
+                      },
+                    },
                   );
+                }
                 if (isSnapshotRevision(revision))
                   producer = this.snapshotCache.tryProducer(
                     data.boardId,

@@ -4,6 +4,32 @@
 
 ## [unreleased]
 
+## [1.4.0]
+
+### Added
+
+- AI-powered retrospective series analytics: recurring topic detection, trends across meetings,
+  access to source cards and their linked tasks, and management of topic contents and statuses.
+  Separate AI connection settings for embeddings and generation.
+
+- Ability to rename series and retrospectives, including completed retrospectives, without
+  invalidating existing AI summaries or analytics reports.
+
+- Empty Trash removes all boards in Trash after one confirmation.
+
+- Alloy is a new visual style with chamfered panels, a seven-segment board timer,
+  and light and dark palettes.
+
+### Changed
+
+- Redesigned the My Tasks section: status filters, sorting by due date, related cards, and task management.
+
+- Unified interface styling across dashboards, controls, dialogs, and loading states.
+  Improved responsiveness and accessibility.
+
+- The global outbound proxy is now configured via `integrations.proxy`. The legacy `ai.summary.proxy`
+  setting remains supported with a deprecation warning.
+
 ## [1.3.0]
 
 ### Added

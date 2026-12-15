@@ -75,7 +75,7 @@ vi.mock('../src/components/Modal.vue', () => ({
 vi.mock('../src/components/BoardCapacity.vue', () => ({
   default: { render: () => null },
 }));
-vi.mock('../src/components/SelectMenu.vue', () => ({
+vi.mock('../src/components/ChoiceDropdown.vue', () => ({
   default: { render: () => null },
 }));
 vi.mock('../src/components/Icon.vue', () => ({

@@ -242,6 +242,8 @@ async function fixture(
       pathname = new URL(request.url()).pathname;
     expect(pathname.startsWith(`${prefix}/api/`)).toBe(true);
     const path = pathname.slice(prefix.length);
+    if (path === '/api/boards/series/mine' && request.method() === 'GET')
+      return route.fulfill({ json: { series: [] } });
     requests.push({
       path,
       pathname,

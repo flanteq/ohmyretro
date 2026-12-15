@@ -45,6 +45,8 @@
 !scripts/ci/**
 !migrations/
 !migrations/*.sql
+!migrations/analytics/
+!migrations/analytics/*.sql
 !assets/
 !assets/report-fonts/
 !assets/report-fonts/**

@@ -10,6 +10,19 @@ const record = (v: unknown): Record<string, unknown> | null =>
   v !== null && typeof v === 'object' && !Array.isArray(v)
     ? (v as Record<string, unknown>)
     : null;
+const openAiEmbeddingIds = new Set([
+  'text-embedding-3-small',
+  'text-embedding-3-large',
+  'text-embedding-ada-002',
+]);
+
+function advertisesEmbedding(row: Record<string, unknown> | null) {
+  const outputs = record(row?.architecture)?.output_modalities;
+  return Array.isArray(outputs)
+    ? outputs.includes('embeddings')
+    : row?.type === 'embedding';
+}
+
 export function catalogEndpoint(connection: PersonalConnection): URL {
   if (connection.provider === 'cloudflare-workers-ai') {
     if (
@@ -95,6 +108,7 @@ export function parseCatalogPage(
   provider: PersonalConnection['provider'],
   body: Buffer,
   page: number,
+  embedding?: { officialOpenAi: boolean },
 ): CatalogPage {
   if (body.length > CATALOG_LIMITS.pageBytes) throw unavailable();
   let root: Record<string, unknown> | null;
@@ -111,6 +125,7 @@ export function parseCatalogPage(
   if ((cf && root.success !== true) || !Array.isArray(items))
     throw unavailable();
   let invalid = false;
+  let validIdFound = false;
   const models: CatalogModel[] = [];
   // Response bytes bound raw entries; normalized collection has a separate cap.
   for (const item of items) {
@@ -126,6 +141,14 @@ export function parseCatalogPage(
       invalid = true;
       continue;
     }
+    validIdFound = true;
+    if (
+      embedding &&
+      !(embedding.officialOpenAi
+        ? openAiEmbeddingIds.has(id)
+        : advertisesEmbedding(row))
+    )
+      continue;
     const display = label(
       provider === 'anthropic' ? row?.display_name : cf ? undefined : row?.name,
     );
@@ -182,7 +205,7 @@ export function parseCatalogPage(
   return {
     models,
     invalid,
-    allInvalid: items.length > 0 && !models.length,
+    allInvalid: items.length > 0 && !validIdFound,
     more,
     ...(cursor ? { cursor } : {}),
   };

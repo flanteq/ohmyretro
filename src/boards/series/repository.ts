@@ -3,8 +3,9 @@ import { Inject, Injectable, Optional } from '@nestjs/common';
 import type { PoolClient } from 'pg';
 import type { BoardRow } from '../boards.types';
 import type { BoardRole } from '../boards.policy';
-import type { SeriesSummary } from './types';
+import type { MySeriesEntry, SeriesSummary } from './types';
 import type { ActionItemCore } from '../../action-items/types';
+import { ANALYTICS_REPORT_SOURCES_AVAILABLE_SQL } from '../../ai-analytics/report-availability';
 import {
   activeBoardSql,
   assertGuestBoardUnexpired,
@@ -35,10 +36,88 @@ export class SeriesRepository {
   constructor(@Optional() @Inject(APP_CONFIG) config?: AppConfig) {
     this.timeZone = config?.app.displayTimeZone ?? 'UTC';
   }
+  async mine(db: PoolClient, sub: string, includeAnalytics = false) {
+    // The catalog uses the same registered participation and current access as
+    // analytics. Once admitted, the history ACL defines the visible meetings
+    // and their dates for sorting.
+    const { rows } = await db.query<MySeriesEntry>(
+      `WITH anchors AS (
+         SELECT DISTINCT ON (b.series_id) b.series_id, b.id, b.created_at
+         FROM board_members m JOIN boards b ON b.id=m.board_id
+         WHERE m.user_id=$1 AND m.qualified_at IS NOT NULL
+           AND b.series_id IS NOT NULL AND NOT b.is_guest
+           AND ${activeBoardSql()} AND ${ACL}
+         ORDER BY b.series_id, b.created_at DESC, b.id DESC
+       )
+       SELECT s.id, s.name, a.id AS "boardId",
+         (count(*) FILTER (WHERE ${ACL}))::int AS "accessibleMeetingCount",
+         bool_and(m.role IS NOT DISTINCT FROM 'owner' AND NOT EXISTS (
+           SELECT 1 FROM board_members other_owner
+           WHERE other_owner.board_id=b.id AND other_owner.role='owner'
+             AND other_owner.user_id<>$1
+         )) AS "isOwner"${
+           includeAnalytics
+             ? `,
+         EXISTS (SELECT 1 FROM retro_analytics.reports r
+           WHERE r.series_id=s.id AND ${ANALYTICS_REPORT_SOURCES_AVAILABLE_SQL}
+         ) AS "analyticsReportAvailable",
+         (SELECT CASE state
+            WHEN 'queued' THEN 'queued'
+            WHEN 'running' THEN 'running'
+            WHEN 'failed' THEN 'failed'
+            WHEN 'expired' THEN 'failed'
+          END
+          FROM retro_analytics.jobs
+          WHERE series_id=s.id AND owner_id=$1
+          ORDER BY created_at DESC,id DESC LIMIT 1
+         ) AS "analyticsJobStatus"`
+             : ''
+         }
+       FROM anchors a
+       JOIN retro_series s ON s.id=a.series_id
+       JOIN boards b ON b.series_id=s.id AND NOT b.is_guest AND ${activeBoardSql()}
+       LEFT JOIN board_members m ON m.board_id=b.id AND m.user_id=$1
+       GROUP BY s.id, a.id, a.created_at
+       ORDER BY max(b.created_at) FILTER (WHERE b.phase='closed' AND ${ACL}) DESC NULLS LAST,
+         CASE WHEN NOT bool_or(b.phase='closed' AND ${ACL})
+           THEN max(b.created_at) FILTER (WHERE ${ACL}) END DESC NULLS LAST,
+         s.id`,
+      [sub],
+    );
+    return rows;
+  }
   async lock(db: PoolClient, seriesId: string) {
-    await db.query('SELECT id FROM retro_series WHERE id=$1 FOR UPDATE', [
-      seriesId,
-    ]);
+    const { rows } = await db.query<SeriesSummary>(
+      'SELECT id,name FROM retro_series WHERE id=$1 FOR UPDATE',
+      [seriesId],
+    );
+    return rows[0];
+  }
+  async lockOwnedMeetings(db: PoolClient, seriesId: string, userId: string) {
+    // The series lock guards the active set. Lifecycle writers acquire the
+    // board lock first, so lock only the owner memberships here.
+    const { rows } = await db.query<{ id: string; owners: string[] }>(
+      `SELECT b.id, ARRAY(
+         SELECT m.user_id FROM board_members m
+         WHERE m.board_id=b.id AND m.role='owner'
+         ORDER BY m.user_id FOR SHARE
+       ) AS owners
+       FROM boards b
+       WHERE b.series_id=$1 AND NOT b.is_guest AND ${activeBoardSql()}
+       ORDER BY b.id`,
+      [seriesId],
+    );
+    if (!rows.length) throw new Error('SERIES_NOT_FOUND');
+    if (rows.some(({ owners }) => owners.length !== 1 || owners[0] !== userId))
+      throw new Error('ACCESS_DENIED');
+    return rows.map(({ id }) => id);
+  }
+  async rename(db: PoolClient, seriesId: string, name: string) {
+    const { rows } = await db.query<SeriesSummary>(
+      'UPDATE retro_series SET name=$2 WHERE id=$1 RETURNING id,name',
+      [seriesId, name],
+    );
+    return rows[0];
   }
   async slot(db: PoolClient, parentId: string) {
     // Separate statement AFTER series lock, never a subquery of its lock acquisition.

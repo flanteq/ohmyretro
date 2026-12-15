@@ -34,10 +34,11 @@ jobs:
     container: node:26.13.0-bookworm
     services:
       db:
-        image: postgres:16
+        image: pgvector/pgvector:0.8.7-pg16-trixie@sha256:c28c0b700f3f1b5eec14082b31ad6e7c8a566d14386323609c615315e7c0ffc8
         env:
           POSTGRES_PASSWORD: isolated-ci-only
         options: >-
+          --tmpfs /var/lib/postgresql/data:rw,size=1536m
           --health-cmd "pg_isready -U postgres"
           --health-interval 5s --health-timeout 5s --health-retries 20
     env:
@@ -56,6 +57,17 @@ jobs:
       RUN_R3_PG_TESTS: '1'
       RUN_CREATE_BOARD_PG_TESTS: '1'
       RUN_R51_AVATAR_PROFILE: '1'
+      RUN_ANALYTICS_CONTROLLER_PG_TESTS: '1'
+      ANALYTICS_CONTROLLER_QA_DSN: postgresql://postgres:isolated-ci-only@db:5432/retro_analytics_controller_qa
+      RUN_ANALYTICS_JOBS_PG_TESTS: '1'
+      ANALYTICS_JOBS_QA_DSN: postgresql://postgres:isolated-ci-only@db:5432/retro_analytics_jobs_qa
+      RUN_ANALYTICS_VECTOR_CACHE_PG_TESTS: '1'
+      ANALYTICS_VECTOR_CACHE_QA_DSN: postgresql://postgres:isolated-ci-only@db:5432/retro_analytics_cache_qa
+      RUN_ANALYTICS_DISTANCES_PG_TESTS: '1'
+      ANALYTICS_DISTANCES_QA_DSN: postgresql://postgres:isolated-ci-only@db:5432/retro_analytics_distances_qa
+      RUN_ANALYTICS_LIFECYCLE_PG_TESTS: '1'
+      ANALYTICS_LIFECYCLE_QA_DSN: postgresql://postgres:isolated-ci-only@db:5432/retro_analytics_lifecycle_qa
+      ANALYTICS_LIFECYCLE_UPGRADE_QA_DSN: postgresql://postgres:isolated-ci-only@db:5432/retro_analytics_lifecycle_upgrade_qa
     steps:
       - name: Select and validate release candidate
         id: candidate

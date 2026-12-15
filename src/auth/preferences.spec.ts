@@ -32,8 +32,8 @@ describe('R15 private preference validation', () => {
     expect(DEV_ALLOW_PAST_ACTION_ITEM_DUE_DATES).toBe(false);
     expect(DEV_BYPASS_SYSTEM_AI_DAILY_QUOTA).toBe(false);
   });
-  it('accepts exactly Classic and Folio as sparse style patches', () => {
-    expect(VISUAL_STYLES).toEqual(['classic', 'folio']);
+  it('accepts exactly Classic, Folio, and Alloy as sparse style patches', () => {
+    expect(VISUAL_STYLES).toEqual(['classic', 'folio', 'alloy']);
     for (const visualStyle of VISUAL_STYLES) {
       const request = { expectedRevision: '0', patch: { visualStyle } };
       expect(preferencesPatch(request)).toEqual(request);

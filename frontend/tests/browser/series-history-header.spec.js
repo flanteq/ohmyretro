@@ -14,6 +14,21 @@ async function fixture(page, options) {
       json: { items: [], pagination: { total: 0, page: 1, pages: 1 } },
     }),
   );
+  await page.route('**/api/ui', (route) =>
+    route.fulfill({ json: { providers: {}, aiAnalyticsAvailable: true } }),
+  );
+  await page.route('**/api/preferences/ai-profile-sharing', (route) =>
+    route.fulfill({
+      json: { pendingIncomingCount: 0, incoming: [], outgoing: [] },
+    }),
+  );
+  await page.route('**/api/boards/series/mine', (route) =>
+    route.fulfill({
+      json: {
+        series: [{ ...series, boardId: aiBoard, accessibleMeetingCount: 3 }],
+      },
+    }),
+  );
   const reads = [],
     held = [];
   let hold = true,
@@ -91,26 +106,28 @@ for (const sample of [
     theme: 'light',
     width: 1440,
     title: 'Series meetings',
-    seriesLabel: 'Series',
     refresh: 'Refresh',
-    current: 'Current meeting',
+    selected: 'Selected meeting',
+    count: '3 meetings',
+    analytics: 'Analytics',
     unavailable: 'Could not load data',
     close: 'Close',
-    next: 'Continue',
-    back: 'Back',
+    next: 'Next page',
+    back: 'Previous page',
   },
   {
     language: 'ru',
     theme: 'dark',
     width: 390,
     title: 'Встречи серии',
-    seriesLabel: 'Серия',
     refresh: 'Обновить',
-    current: 'Текущая встреча',
+    selected: 'Выбранная встреча',
+    count: '3 встречи',
+    analytics: 'Аналитика',
     unavailable: 'Не удалось загрузить данные',
     close: 'Закрыть',
-    next: 'Продолжить',
-    back: 'Назад',
+    next: 'Следующая страница',
+    back: 'Предыдущая страница',
   },
 ]) {
   test(`series history stable header refresh ${sample.language}/${sample.theme}/${sample.width}`, async ({
@@ -140,36 +157,33 @@ for (const sample of [
     state.release();
     await expect(rows).toHaveCount(2);
     await expect(dialog.locator('.series-history-name')).toHaveText(
-      `${sample.seriesLabel}: ${series.name.trim()}`,
+      series.name.trim(),
     );
-    await expect(dialog.locator('.history-current')).toHaveText(sample.current);
-    const currentBadge = dialog.locator('.history-current');
-    const phaseBadge = currentBadge
-      .locator('..')
-      .locator('.phase-label')
-      .first();
-    const badgeStyles = await Promise.all(
-      [phaseBadge, currentBadge].map((badge) =>
-        badge.evaluate((node) => {
-          const style = getComputedStyle(node);
-          return {
-            height: node.getBoundingClientRect().height,
-            padding: style.padding,
-            border: style.borderTopWidth,
-            background: style.backgroundColor,
-            color: style.color,
-            fontSize: style.fontSize,
-            fontWeight: style.fontWeight,
-          };
-        }),
-      ),
+    await expect(dialog.locator('.series-history-count')).toHaveText(
+      sample.count,
     );
-    expect(badgeStyles[1]).toEqual(badgeStyles[0]);
-    expect(badgeStyles[1].border).toBe('0px');
+    await expect(dialog.locator('.history-current')).toHaveText(
+      sample.selected,
+    );
+    await expect(rows.first()).toHaveAttribute('aria-current', 'true');
+    await expect(rows.first().getByRole('link')).toHaveAttribute(
+      'href',
+      '/board/' + aiBoard,
+    );
+    await expect(rows.nth(1).getByRole('link')).toHaveAttribute(
+      'href',
+      '/board/' + previousBoard,
+    );
+    const analytics = dialog.getByRole('link', {
+      name: sample.analytics,
+      exact: true,
+    });
+    await expect(analytics.locator('svg')).toBeVisible();
+    await expect(analytics).toHaveAttribute('href', '/my-series/' + series.id);
     await expect(refresh).toBeEnabled();
     await expect(dialog.locator('.series-history-name')).toHaveCSS(
       'font-size',
-      '15px',
+      sample.width > 610 ? '15px' : '14px',
     );
     await expect(dialog.locator('.series-history-name')).toHaveCSS(
       'font-weight',
@@ -180,15 +194,17 @@ for (const sample of [
       '0px',
     );
     if (sample.width > 600) {
-      const nameBox = await dialog
-        .locator('.series-history-name')
+      const caption = await dialog
+        .locator('.series-history-caption')
         .boundingBox();
+      const analyticsBox = await analytics.boundingBox();
       const refreshBox = await refresh.boundingBox();
-      expect(
-        Math.abs(
-          nameBox.y + nameBox.height / 2 - refreshBox.y - refreshBox.height / 2,
-        ),
-      ).toBeLessThanOrEqual(1);
+      for (const button of [analyticsBox, refreshBox])
+        expect(
+          Math.abs(
+            caption.y + caption.height / 2 - button.y - button.height / 2,
+          ),
+        ).toBeLessThanOrEqual(1);
     }
     const firstTop = (await rows.first().boundingBox()).y;
     await rows.first().evaluate((node) => {

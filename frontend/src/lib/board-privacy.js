@@ -44,11 +44,23 @@ export const anonymousReaction = (value) =>
     'createdAt',
     'expiresAt',
   ]);
-// A linked-card preview uses only its id and text, regardless of the current
-// board's mode: an inherited task can originate from an anonymous ancestor.
+// An inherited task can originate from an anonymous ancestor. Only personal
+// detail reads also use the source column's name and color in the preview.
 export const sourceItem = (item) =>
   item?.sourceCard
     ? { ...item, sourceCard: pick(item.sourceCard, ['id', 'text']) }
+    : item;
+export const personalSourceItem = (item) =>
+  item?.sourceCard
+    ? {
+        ...item,
+        sourceCard: pick(item.sourceCard, [
+          'id',
+          'text',
+          'columnName',
+          'columnColor',
+        ]),
+      }
     : item;
 export function sourceRead(value) {
   if (!value) return value;

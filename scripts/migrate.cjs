@@ -27,8 +27,25 @@ const ERROR_CODES = new Set([
   'MIGRATION_SQL_FAILED',
   'MIGRATION_COMMIT_OUTCOME_UNKNOWN',
   'MIGRATION_UNTRACKED_SCHEMA',
+  'ANALYTICS_BASE_SCHEMA_REQUIRED',
+  'ANALYTICS_VECTOR_REQUIRED',
 ]);
-const CREATE_LEDGER = `CREATE TABLE public.schema_migrations (
+const BASE_DIRECTORY = resolve(__dirname, '../migrations');
+const ANALYTICS_SCHEMA = 'retro_analytics';
+const BASE_LEDGER = 'public.schema_migrations';
+const ANALYTICS_VECTOR_SUPPORTED_SQL = `EXISTS (
+  SELECT 1 FROM pg_catalog.pg_extension e
+  JOIN pg_catalog.pg_namespace n ON n.oid = e.extnamespace
+  JOIN pg_catalog.pg_proc p ON p.pronamespace = n.oid
+  JOIN pg_catalog.pg_depend d ON d.classid = 'pg_catalog.pg_proc'::regclass
+    AND d.objid = p.oid AND d.refclassid = 'pg_catalog.pg_extension'::regclass
+    AND d.refobjid = e.oid AND d.deptype = 'e'
+  WHERE e.extname = 'vector' AND n.nspname = 'public'
+    AND p.proname = 'l2_normalize' AND p.pronargs = 1
+    AND p.prorettype = pg_catalog.to_regtype('public.vector')
+    AND p.proargtypes[0] = p.prorettype
+)`;
+const CREATE_LEDGER = (ledger) => `CREATE TABLE ${ledger} (
   version integer PRIMARY KEY CHECK(version>0),
   name text UNIQUE NOT NULL,
   checksum text NOT NULL CHECK(checksum ~ '^[0-9a-f]{64}$'),
@@ -154,17 +171,37 @@ async function loadManifest(directory) {
   return files;
 }
 
-async function hasUntrackedObjects(client) {
-  const { rows } = await client.query(`SELECT EXISTS(
+async function hasUntrackedObjects(client, schema) {
+  const { rows } = await client.query(
+    `SELECT EXISTS(
     SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
-    WHERE n.nspname='public' AND c.relkind IN ('r','p','v','m','S','f') AND c.relname<>'schema_migrations'
+    WHERE n.nspname=$1 AND c.relkind IN ('r','p','v','m','S','f') AND c.relname<>'schema_migrations'
     AND NOT EXISTS(SELECT 1 FROM pg_depend d WHERE d.classid='pg_class'::regclass AND d.objid=c.oid AND d.deptype='e')
     UNION ALL SELECT 1 FROM pg_type t JOIN pg_namespace n ON n.oid=t.typnamespace
-    WHERE n.nspname='public' AND t.typtype IN ('e','d')
+    WHERE n.nspname=$1 AND t.typtype IN ('e','d')
     UNION ALL SELECT 1 FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
-    WHERE n.nspname='public' AND NOT EXISTS(SELECT 1 FROM pg_depend d WHERE d.classid='pg_proc'::regclass AND d.objid=p.oid AND d.deptype='e')
-    ) AS present`);
+    WHERE n.nspname=$1 AND NOT EXISTS(SELECT 1 FROM pg_depend d WHERE d.classid='pg_proc'::regclass AND d.objid=p.oid AND d.deptype='e')
+    ) AS present`,
+    [schema],
+  );
   return rows[0].present;
+}
+
+async function requireAnalyticsDependencies(client) {
+  const {
+    rows: [state],
+  } = await client.query(`SELECT
+    pg_catalog.to_regclass('public.schema_migrations') IS NOT NULL AS base,
+    ${ANALYTICS_VECTOR_SUPPORTED_SQL} AS vector`);
+  if (!state.base) throw new Error('ANALYTICS_BASE_SCHEMA_REQUIRED');
+  const baseFiles = await loadManifest(BASE_DIRECTORY);
+  const { rows } = await client.query(
+    `SELECT version,name,checksum,kind,applied_at FROM ${BASE_LEDGER} ORDER BY version`,
+  );
+  verifyLedger(rows, baseFiles);
+  if (rows.length !== baseFiles.length)
+    throw new Error('ANALYTICS_BASE_SCHEMA_REQUIRED');
+  if (!state.vector) throw new Error('ANALYTICS_VECTOR_REQUIRED');
 }
 
 function verifyLedger(rows, files) {
@@ -204,10 +241,13 @@ async function transaction(client, operation) {
 
 async function runMigrations({
   config,
-  directory = resolve(__dirname, '../migrations'),
+  analytics = false,
+  directory = analytics ? join(BASE_DIRECTORY, 'analytics') : BASE_DIRECTORY,
   log = () => {},
 } = {}) {
   if (!config) throw new Error('CONFIG_INVALID config');
+  const schema = analytics ? ANALYTICS_SCHEMA : 'public';
+  const ledger = `${schema}.schema_migrations`;
   const options = databaseConfig(config.database, {
     connectionTimeoutMillis: 5000,
     lock_timeout: 10000,
@@ -225,23 +265,36 @@ async function runMigrations({
     locked = true;
     await client.query("SET lock_timeout='10s'");
     const files = await loadManifest(directory);
+    if (analytics) await requireAnalyticsDependencies(client);
     const exists = (
       await client.query(
-        "SELECT to_regclass('public.schema_migrations') IS NOT NULL AS present",
+        'SELECT pg_catalog.to_regclass($1) IS NOT NULL AS present',
+        [ledger],
       )
     ).rows[0].present;
     if (!exists) {
-      if (await hasUntrackedObjects(client))
+      const analyticsSchemaExists =
+        analytics &&
+        (
+          await client.query(
+            'SELECT pg_catalog.to_regnamespace($1) IS NOT NULL AS present',
+            [schema],
+          )
+        ).rows[0].present;
+      if (analyticsSchemaExists || (await hasUntrackedObjects(client, schema)))
         throw new Error('MIGRATION_UNTRACKED_SCHEMA');
-      await transaction(client, () => client.query(CREATE_LEDGER));
+      await transaction(client, async () => {
+        if (analytics) await client.query(`CREATE SCHEMA ${schema}`);
+        await client.query(CREATE_LEDGER(ledger));
+      });
     }
     const rows = (
       await client.query(
-        'SELECT version,name,checksum,kind,applied_at FROM public.schema_migrations ORDER BY version',
+        `SELECT version,name,checksum,kind,applied_at FROM ${ledger} ORDER BY version`,
       )
     ).rows;
     verifyLedger(rows, files);
-    if (!rows.length && (await hasUntrackedObjects(client)))
+    if (!rows.length && (await hasUntrackedObjects(client, schema)))
       throw new Error('MIGRATION_LEDGER_EMPTY_NONEMPTY_SCHEMA');
     for (const file of files.slice(rows.length)) {
       try {
@@ -249,7 +302,7 @@ async function runMigrations({
           await client.query('SET LOCAL standard_conforming_strings=on');
           await client.query(file.sql);
           await client.query(
-            "INSERT INTO public.schema_migrations(version,name,checksum,kind) VALUES($1,$2,$3,'applied')",
+            `INSERT INTO ${ledger}(version,name,checksum,kind) VALUES($1,$2,$3,'applied')`,
             [file.version, file.name, file.checksum],
           );
         });
@@ -263,9 +316,9 @@ async function runMigrations({
         failure.sqlCode = error.code;
         throw failure;
       }
-      log(`MIGRATION_APPLIED ${file.name}`);
+      log(`${analytics ? 'ANALYTICS_' : ''}MIGRATION_APPLIED ${file.name}`);
     }
-    log('MIGRATIONS_CURRENT');
+    log(`${analytics ? 'ANALYTICS_' : ''}MIGRATIONS_CURRENT`);
   } finally {
     if (locked)
       try {
@@ -280,9 +333,11 @@ async function main() {
     process.argv.slice(2),
     true,
   );
-  if (args.length) throw new Error('MIGRATION_ARGUMENT_INVALID');
+  const analytics = args.length === 1 && args[0] === '--analytics';
+  if (args.length && !analytics) throw new Error('MIGRATION_ARGUMENT_INVALID');
   await runMigrations({
     config: loadConfig(configPath),
+    analytics,
     log: console.log,
   });
 }
@@ -303,6 +358,7 @@ if (require.main === module)
   });
 
 module.exports = {
+  ANALYTICS_VECTOR_SUPPORTED_SQL,
   runMigrations,
   loadManifest,
   validateSql,

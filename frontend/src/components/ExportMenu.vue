@@ -269,6 +269,7 @@ onBeforeUnmount(dispose);
         compact && !outlined ? 'icon-button' : 'button secondary export-trigger'
       "
       align="end"
+      action-menu
       @open="opened"
       @close="menuOpen = false"
     >

@@ -2,7 +2,7 @@ import {
   assertLifecycleGeneration,
   lifecycleGeneration,
 } from '../trash/board-lifecycle';
-import { Injectable } from '@nestjs/common';
+import { Injectable, Optional } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import * as bcrypt from 'bcrypt';
 import type { AuthUser } from '../../auth/auth.context';
@@ -16,6 +16,7 @@ import { columnColor } from '../../columns/column-colors';
 import { text } from '../../common/runtime-validation';
 import { actionItemCapabilities } from '../../action-items/policy';
 import type { ActionItemCore } from '../../action-items/types';
+import { AnalyticsVectorCapability } from '../../ai-analytics/capability';
 import {
   SeriesRepository,
   type InheritedRow,
@@ -38,7 +39,51 @@ export class SeriesService {
     private readonly receipts: CommandReceiptsRepository,
     private readonly columns: ColumnsRepository,
     private readonly rates: RateLimiter,
+    @Optional() private readonly analytics?: AnalyticsVectorCapability,
   ) {}
+  mine(user: AuthUser) {
+    return this.sessions.read(user, async (db) => ({
+      series:
+        user.type === 'guest'
+          ? []
+          : await this.repo.mine(db, user.sub, this.analytics?.storageReady),
+    }));
+  }
+  async rename(user: AuthUser, id: string, name: string) {
+    this.rates.take('actor', user.sub);
+    this.rates.take('board', id);
+    const release = this.rates.admit(user.sub, id);
+    let refreshBoards: string[] = [];
+    try {
+      return await this.boards.transaction(async (db) => {
+        await this.sessions.lock(db, user);
+        if (user.type === 'guest') throw new Error('ACCESS_DENIED');
+        const current = await this.repo.lock(db, id);
+        if (!current) throw new Error('SERIES_NOT_FOUND');
+        const boardIds = await this.repo.lockOwnedMeetings(db, id, user.sub);
+        const changed = current.name !== name;
+        const series = changed ? await this.repo.rename(db, id, name) : current;
+        await this.sessions.final(db, user);
+        if (changed) refreshBoards = boardIds;
+        return series;
+      });
+    } catch (error) {
+      if (!(error as { commitUnknown?: boolean })?.commitUnknown)
+        refreshBoards = [];
+      throw error;
+    } finally {
+      // Queue after any in-flight snapshot, including when COMMIT may have
+      // succeeded but its reply was lost.
+      await Promise.all(
+        refreshBoards.map((boardId) =>
+          this.coordinator.run(boardId, () => {
+            this.coordinator.dirty(boardId);
+            return Promise.resolve();
+          }),
+        ),
+      ).finally(release);
+    }
+  }
   async context(user: AuthUser, id: string) {
     return this.sessions.read(user, async (db) => {
       const r = await this.repo.context(db, user.sub, id);

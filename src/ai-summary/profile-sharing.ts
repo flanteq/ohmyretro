@@ -19,6 +19,29 @@ export const SUMMARY_SHARING = {
   units: 1,
 } as const;
 
+export function analyticsSharing(stage: AiProfileType) {
+  return {
+    operation:
+      stage === 'embedding' ? 'analytics_embedding' : 'analytics_generative',
+    scope: 'recipient_owned_series',
+    profileType: stage,
+    units: 1,
+  } as const;
+}
+
+function findSharingOperation(value: unknown) {
+  if (value === undefined || value === 'summary') return SUMMARY_SHARING;
+  if (value === 'analytics_embedding') return analyticsSharing('embedding');
+  if (value === 'analytics_generative') return analyticsSharing('generative');
+  return null;
+}
+
+export function sharingOperation(value: unknown) {
+  const operation = findSharingOperation(value);
+  if (!operation) throw new InputError('VALIDATION_ERROR', 'operation');
+  return operation;
+}
+
 type Operation = {
   operation: string;
   scope: string;
@@ -100,6 +123,9 @@ export class ProfileSharing {
     private readonly repo: AiSummaryRepository,
     private readonly sessions: SessionService,
     private readonly routes: RouteResolver,
+    private readonly analyticsRoutes?: (
+      type: AiProfileType,
+    ) => RouteResolver | null,
   ) {}
 
   private requirePermanent(user: AuthUser) {
@@ -110,6 +136,8 @@ export class ProfileSharing {
     return {
       id: row.id,
       status: row.status,
+      operation: row.operation,
+      profileType: row.profile_type,
       requester: { id: row.requester_id, name: row.requester_name },
       profileOwner: { id: row.profile_owner_id, name: row.owner_name },
       ...(row.usage_limit !== null
@@ -212,7 +240,7 @@ export class ProfileSharing {
     if (!profile?.provider_override?.model) return {};
     let binding: string;
     try {
-      binding = this.binding(profile);
+      binding = this.binding(profile, group[0]);
     } catch (error) {
       if (error instanceof AiSummaryError) return {};
       throw error;
@@ -266,9 +294,26 @@ export class ProfileSharing {
     return row;
   }
 
-  private binding(profile: ProfileRow) {
-    this.requireReady(profile);
-    return this.routes.crypto.privateHmac(
+  private binding(profile: ProfileRow, row: Sharing) {
+    const operation = findSharingOperation(row.operation);
+    if (
+      !operation ||
+      operation.scope !== row.scope ||
+      operation.profileType !== row.profile_type
+    )
+      throw new AiSummaryError('AI_SHARING_UNAVAILABLE');
+    const routes =
+      operation.operation === 'summary' || !this.analyticsRoutes
+        ? this.routes
+        : this.analyticsRoutes(operation.profileType);
+    if (!routes) throw new AiSummaryError('AI_DISABLED');
+    if (
+      operation.profileType === 'embedding' &&
+      profile.provider_override?.provider !== 'openai-compatible'
+    )
+      throw new AiSummaryError('AI_PROFILE_TYPE_MISMATCH');
+    this.requireReady(profile, routes);
+    return routes.crypto.privateHmac(
       {
         route: profile.provider_override,
         revision: profile.revision,
@@ -276,7 +321,7 @@ export class ProfileSharing {
         transport: profile.transport_mode,
         proxy:
           profile.transport_mode === 'global_proxy'
-            ? this.routes.settings.proxy
+            ? routes.settings.proxy
             : null,
       },
       'sharing',
@@ -324,7 +369,7 @@ export class ProfileSharing {
           profileId,
           profile.name,
           profile.revision,
-          this.binding(profile),
+          this.binding(profile, row),
           limit,
         ],
       );
@@ -366,10 +411,10 @@ export class ProfileSharing {
     });
   }
 
-  private requireReady(profile: ProfileRow) {
-    if (!this.routes.crypto.available)
+  private requireReady(profile: ProfileRow, routes: RouteResolver) {
+    if (!routes.crypto.available)
       throw new AiSummaryError('AI_CRYPTO_UNAVAILABLE');
-    const readiness = this.routes.personalReadiness(profile.user_id, profile);
+    const readiness = routes.personalReadiness(profile.user_id, profile);
     if (!readiness?.generationRouteReady)
       throw new AiSummaryError(readiness?.reason ?? 'AI_ROUTE_UNAVAILABLE');
   }
@@ -400,7 +445,7 @@ export class ProfileSharing {
   private assertBound(profile: ProfileRow, row: Sharing) {
     if (
       profile.revision !== row.route_revision ||
-      this.binding(profile) !== row.route_binding
+      this.binding(profile, row) !== row.route_binding
     )
       throw new AiSummaryError('AI_SHARING_UNAVAILABLE');
   }
@@ -492,7 +537,7 @@ export class ProfileSharing {
       let bound: SharingView[] = [];
       let reason: string | undefined;
       try {
-        const binding = this.binding(profile);
+        const binding = this.binding(profile, group[0]);
         bound = current.filter((row) => row.route_binding === binding);
         if (!bound.length) reason = 'AI_SHARING_UNAVAILABLE';
       } catch (error) {

@@ -1,5 +1,6 @@
 import type { CommandInput } from '../boards/board-command.types';
 import type { BoardRole, RetroPhase } from '../boards/boards.policy';
+import type { COLUMN_COLORS } from '../columns/column-colors';
 export const ACTION_ITEM_STATUSES = [
   'open',
   'in_progress',
@@ -38,12 +39,28 @@ export type ActionItemCapabilities = {
 export type ActionItemViewer = ActionItemCommon & {
   capabilities: ActionItemCapabilities;
 };
-export type ActionItemSourceCard = { id: string; text: string };
+export type ActionItemSourceCard = {
+  id: string;
+  text: string;
+  columnName: string;
+  columnColor: (typeof COLUMN_COLORS)[number] | null;
+};
 export type PersonalActionItemQuery = {
   page: number;
   filter: 'all' | 'overdue' | 'unfinished';
   sort: 'retro_date' | 'deadline';
 };
+export type PersonalActionItemDashboardQuery = Omit<
+  PersonalActionItemQuery,
+  'filter'
+> & {
+  view: 'dashboard';
+  filter: 'all' | 'overdue' | ActionItemStatus;
+};
+export type PersonalActionItemCounts = Record<
+  PersonalActionItemDashboardQuery['filter'],
+  number
+>;
 export type PersonalActionItemSectionsQuery = {
   view: 'sections';
   tasksFilter: 'unfinished' | 'all' | ActionItemStatus;

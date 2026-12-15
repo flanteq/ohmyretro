@@ -5,6 +5,7 @@ import {
   ACTION_ITEM_STATUSES,
   ActionItemCommand,
   ActionItemOperation,
+  PersonalActionItemDashboardQuery,
   PersonalActionItemQuery,
   PersonalActionItemSectionsQuery,
 } from './types';
@@ -22,6 +23,26 @@ export function personalActionItemQuery(
     page: Math.min(page(requested, 'page'), 2147483647),
     filter: filter as PersonalActionItemQuery['filter'],
     sort: sort as PersonalActionItemQuery['sort'],
+  };
+}
+
+export function personalActionItemDashboardQuery(
+  input: Record<string, unknown>,
+): PersonalActionItemDashboardQuery {
+  keys(input, ['view', 'page', 'filter', 'sort']);
+  if (input.view !== 'dashboard')
+    throw new InputError('VALIDATION_ERROR', 'view', 'INVALID_VALUE');
+  const filter = input.filter === undefined ? 'all' : input.filter;
+  if (!['all', 'overdue', ...ACTION_ITEM_STATUSES].includes(filter as string))
+    throw new InputError('VALIDATION_ERROR', 'filter', 'INVALID_VALUE');
+  return {
+    ...personalActionItemQuery(
+      input.page,
+      'all',
+      input.sort === undefined ? 'deadline' : input.sort,
+    ),
+    view: 'dashboard',
+    filter: filter as PersonalActionItemDashboardQuery['filter'],
   };
 }
 

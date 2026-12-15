@@ -2,6 +2,7 @@ import { test, expect } from '@playwright/test';
 import {
   aiFixture,
   aiBoard,
+  consentTableValue,
   openAiBoard,
   openAiViewer,
   syntheticKey,
@@ -34,17 +35,36 @@ for (const language of ['ru', 'en'])
           exact: true,
         })
         .click();
-      const details = dialog(page).locator('.ai-route-meta');
-      await expect(details.locator('dt')).toContainText(
+      const details = dialog(page).getByRole('table');
+      await expect(details.getByRole('rowheader')).toHaveText(
         language === 'ru'
-          ? [/^Данные$/, /^Суточная квота$/, /^ИИ-профили$/]
-          : [/^Data$/, /^Daily quota$/, /^AI profiles$/],
+          ? [
+              'Профиль',
+              'Владелец профиля',
+              'Провайдер',
+              'Адрес сервиса',
+              'Модель',
+              'Соединение',
+              'Данные',
+              'Квота',
+              'ИИ-профили',
+            ]
+          : [
+              'Profile',
+              'Profile owner',
+              'Provider',
+              'Service address',
+              'Model',
+              'Connection',
+              'Data',
+              'Quota',
+              'AI profiles',
+            ],
       );
-      const quota = details
-        .getByText(language === 'ru' ? 'Суточная квота' : 'Daily quota', {
-          exact: true,
-        })
-        .locator('xpath=following-sibling::*[1][self::dd]');
+      const quota = consentTableValue(
+        details,
+        language === 'ru' ? 'Квота' : 'Quota',
+      );
       await expect(quota).toBeVisible();
       await expect(quota).toHaveText(
         language === 'ru'
@@ -204,6 +224,7 @@ test('a saved result on a reopened board explains why regeneration is disabled',
   await expect(tooltip).toBeVisible();
   await expect(regenerate).toHaveAccessibleDescription(reason);
   await regenerate.press('Enter');
+  await regenerate.press('Space');
   await expect(viewer).not.toHaveClass(/ai-consent-dialog/);
 
   await page.keyboard.press('Escape');
@@ -213,6 +234,30 @@ test('a saved result on a reopened board explains why regeneration is disabled',
   await expect(viewer).toHaveCount(0);
   expect(mock.mutations).toEqual([]);
   expect(mock.errors).toEqual([]);
+});
+
+test.describe('disabled summary action on a touch screen', () => {
+  test.use({ hasTouch: true, viewport: { width: 390, height: 844 } });
+
+  test('a tap shows the reason without starting a request', async ({
+    page,
+  }) => {
+    const mock = await aiFixture(page, { phase: 'discussion' });
+    await page.goto('/myboards');
+    await openAiViewer(page);
+    const viewer = dialog(page);
+    const regenerate = viewer.getByRole('button', { name: 'Создать заново' });
+    await regenerate.tap({ force: true });
+    await expect(regenerate).toHaveAccessibleDescription(
+      'Новая генерация будет доступна после завершения ретро.',
+    );
+    const tooltip = viewer.getByRole('tooltip');
+    await expect(tooltip).toBeVisible();
+    await viewer.getByRole('heading', { name: 'ИИ-сводка' }).tap();
+    await expect(tooltip).toBeHidden();
+    expect(mock.mutations).toEqual([]);
+    expect(mock.errors).toEqual([]);
+  });
 });
 
 test('a reader retains the saved-summary action when continuation is no longer permitted', async ({
@@ -258,10 +303,7 @@ test('same-input regeneration requires fresh consent, preserves old text and kee
     .getByRole('button', { name: 'Создать заново', exact: true })
     .click();
   await expect(dialog(page)).toContainText('https://configured.example');
-  const quota = dialog(page)
-    .locator('.ai-route-meta')
-    .getByText('Суточная квота', { exact: true })
-    .locator('xpath=following-sibling::*[1][self::dd]');
+  const quota = consentTableValue(dialog(page).getByRole('table'), 'Квота');
   await expect(quota).toHaveText('Осталось сегодня: 1');
   await expect(dialog(page)).toContainText('Маршрут не использует API-ключ');
   expect(mock.mutations).toHaveLength(0);

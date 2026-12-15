@@ -10,12 +10,14 @@ import {
   Res,
   UnauthorizedException,
   NotFoundException,
+  Optional,
   ParseUUIDPipe,
 } from '@nestjs/common';
 import type { Request, Response } from 'express';
 import { join } from 'path';
 import { BoardsService } from '../boards/boards.service';
 import { sendShell } from './shell';
+import { AnalyticsVectorCapability } from '../ai-analytics/capability';
 import {
   GLOBAL_POLICY,
   BOARD_POLICY,
@@ -29,6 +31,7 @@ export class FrontendController {
     private readonly boardsService: BoardsService,
     private readonly sessions: SessionService,
     @Inject(APP_CONFIG) private readonly appConfig: AppConfig,
+    @Optional() private readonly analytics?: AnalyticsVectorCapability,
   ) {}
 
   @Get('api/ui')
@@ -38,6 +41,7 @@ export class FrontendController {
       basePath: this.appConfig.app.basePath,
       displayTimeZone: this.appConfig.app.displayTimeZone,
       serverTime: Date.now(),
+      aiAnalyticsAvailable: this.analytics?.storageReady ?? false,
       features: {
         aiSummary: {
           enabled: aiSummaryEnabled,
@@ -101,7 +105,15 @@ export class FrontendController {
     return res.sendFile(join(process.cwd(), 'client-dist', 'icon.png'));
   }
 
-  @Get(['/', '/myboards', '/my-action-items', '/profile', '/board/:id'])
+  @Get([
+    '/',
+    '/myboards',
+    '/my-action-items',
+    '/my-series',
+    '/my-series/:id',
+    '/profile',
+    '/board/:id',
+  ])
   shell(@Res() res: Response) {
     return sendShell(res, this.appConfig.app.basePath);
   }

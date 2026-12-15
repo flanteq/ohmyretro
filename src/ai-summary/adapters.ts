@@ -39,14 +39,18 @@ function record(value: unknown): Record<string, unknown> | null {
 export function adapterRequest(
   route: FrozenRoute,
   input: string,
+  instructions?: string,
 ): AdapterRequest {
   if (!input || Buffer.byteLength(input) > AI_LIMITS.maxInputBytes)
     throw new AiSummaryError('AI_CONTEXT_TOO_LARGE');
   if (!route.model || Buffer.byteLength(route.model) > 256)
     throw new AiSummaryError('AI_MODEL_LIMIT');
   const messages = [
-    { role: 'system', content: SUMMARY_PROMPT },
-    { role: 'user', content: providerInput(input) },
+    { role: 'system', content: instructions ?? SUMMARY_PROMPT },
+    {
+      role: 'user',
+      content: instructions === undefined ? providerInput(input) : input,
+    },
   ];
   let path: string, payload: Record<string, unknown>;
   const base = route.baseUrl.replace(/\/$/, '');
@@ -66,7 +70,7 @@ export function adapterRequest(
     path = `${base}/messages`;
     payload = {
       model: route.model,
-      system: SUMMARY_PROMPT,
+      system: messages[0].content,
       messages: [messages[1]],
       max_tokens: AI_LIMITS.maxOutputTokens,
       stream: false,

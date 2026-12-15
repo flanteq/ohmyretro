@@ -29,6 +29,7 @@ const open = ref(false),
   popupStyle = ref({ visibility: 'hidden' });
 let observer,
   placementFrame,
+  opensAbove,
   openIntent = 0;
 const primevue = usePrimeVue();
 const text = (ru, en) => (props.language === 'ru' ? ru : en);
@@ -195,17 +196,24 @@ function place() {
   const naturalHeight = popup.value.scrollHeight + 2;
   const below = Math.max(0, bottom - anchor.bottom - gap - margin),
     above = Math.max(0, anchor.top - view.top - gap - margin);
-  const flip = naturalHeight > below && above > below;
-  const available = flip ? above : below;
+  // Keep the current side as long as it fits, including when switching views.
+  if (opensAbove === undefined || naturalHeight > (opensAbove ? above : below))
+    opensAbove = naturalHeight > below && above > below;
+  const available = opensAbove ? above : below;
   // In short viewports the popup may overlap its anchor, while remaining fully scrollable.
   const maxHeight =
     available < 160 ? Math.max(1, view.height - margin * 2) : available;
   const height = Math.min(naturalHeight, maxHeight);
+  const days = popup.value.querySelector('.range-day-view');
   popupStyle.value = {
+    // Keep the navigation row stationary when a shorter period grid replaces the days.
+    '--day-grid-height': days
+      ? `${days.offsetHeight}px`
+      : popupStyle.value['--day-grid-height'],
     width: `${width}px`,
     maxHeight: `${maxHeight}px`,
     left: `${Math.max(view.left + margin, Math.min(anchor.left, right - width - margin))}px`,
-    top: `${Math.max(view.top + margin, Math.min(flip ? anchor.top - gap - height : anchor.bottom + gap, bottom - height - margin))}px`,
+    top: `${Math.max(view.top + margin, Math.min(opensAbove ? anchor.top - gap - height : anchor.bottom + gap, bottom - height - margin))}px`,
     visibility: 'visible',
   };
 }
@@ -250,6 +258,7 @@ async function show() {
   const intent = ++openIntent;
   setFromModel();
   overlayTarget.value = root.value.closest('dialog') || 'body';
+  opensAbove = undefined;
   popupStyle.value = { visibility: 'hidden' };
   open.value = true;
   await nextTick();
@@ -471,7 +480,7 @@ onBeforeUnmount(() => {
     <button
       ref="trigger"
       type="button"
-      class="button secondary date-range-trigger"
+      class="button secondary field-control date-range-trigger"
       data-test="range-trigger"
       :aria-label="`${title}: ${hasValue ? valueLabel : emptyValueLabel}`"
       aria-haspopup="dialog"
@@ -578,7 +587,6 @@ onBeforeUnmount(() => {
 .date-range-trigger > span {
   flex: 1;
   min-width: 0;
-  font-weight: 400;
 }
 .date-range-trigger > svg {
   flex-shrink: 0;
@@ -663,6 +671,20 @@ onBeforeUnmount(() => {
   width: 16px;
   height: 16px;
 }
+@media (pointer: coarse) {
+  /* Keep the calendar header compact while extending the touch target. */
+  :deep(.range-nav) {
+    position: relative;
+  }
+  :deep(.range-nav::after) {
+    content: '';
+    position: absolute;
+    inset: 50% auto auto 50%;
+    width: var(--action-height);
+    height: var(--action-height);
+    transform: translate(-50%, -50%);
+  }
+}
 :deep(.range-day-view) {
   width: 100%;
   table-layout: fixed;
@@ -706,10 +728,13 @@ onBeforeUnmount(() => {
 }
 :deep(.range-period-view) {
   display: grid;
+  min-height: var(--day-grid-height, 0px);
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 4px;
 }
 :deep(.range-period) {
+  display: grid;
+  place-items: center;
   padding: 8px 3px;
   border-radius: var(--radius-control);
   text-align: center;

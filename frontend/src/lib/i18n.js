@@ -1,5 +1,6 @@
 import { ref, watch } from 'vue';
 import { actionItemMessages, actionItemErrors } from './action-items-i18n';
+import { analyticsMessages } from './series-analytics-i18n';
 import { retroSeriesMessages, retroSeriesErrors } from './retro-series-i18n';
 import { formatInstant } from './display-time';
 import { preferencesMessages } from './preferences-i18n';
@@ -20,6 +21,11 @@ const extra = {
       purgeAfter: 'Хранится до',
       restore: 'Восстановить',
       purge: 'Удалить навсегда',
+      clear: 'Очистить корзину',
+      clearTitle: 'Очистить корзину?',
+      clearMessage:
+        'Все доски в корзине, включая доски на других страницах, будут удалены вместе с карточками, комментариями и задачами. Восстановить их будет нельзя.',
+      clearDone: 'Корзина очищена.',
       restoreTitle: 'Восстановить доску?',
       restoreMessage:
         'Доска «{boardName}» со всеми связанными данными и задачами будет восстановлена в состояние на момент удаления.',
@@ -182,6 +188,10 @@ const extra = {
     close: 'Закрыть',
     closePanel: 'Закрыть панель',
     edit: 'Редактировать',
+    rename: 'Переименовать',
+    renameBoard: 'Переименовать ретроспективу',
+    renameSeries: 'Переименовать серию',
+    renameLabel: 'Название',
     delete: 'Удалить',
     confirmDelete:
       'Удалить доску и все её карточки? Это действие нельзя отменить.',
@@ -220,6 +230,12 @@ const extra = {
       google: 'Google',
       github: 'GitHub',
     },
+    mainNavigation: 'Основные разделы',
+    previousPage: 'Предыдущая страница',
+    nextPage: 'Следующая страница',
+    taskPages: 'Страницы задач',
+    meetingPages: 'Страницы встреч серии',
+    inheritedPages: 'Страницы задач прошлых ретро',
     boards: 'Мои доски',
     reopen: 'Открыть снова',
     confirmClose: 'Завершить ретроспективу?',
@@ -362,6 +378,11 @@ const extra = {
       purgeAfter: 'Kept until',
       restore: 'Restore',
       purge: 'Delete permanently',
+      clear: 'Empty Trash',
+      clearTitle: 'Empty Trash?',
+      clearMessage:
+        'All boards in Trash, including those on other pages, will be deleted along with their cards, comments and action items. This cannot be undone.',
+      clearDone: 'Trash emptied.',
       restoreTitle: 'Restore this board?',
       restoreMessage:
         'The board “{boardName}”, along with all linked data and action items, will be restored to its state at the time of deletion.',
@@ -524,6 +545,10 @@ const extra = {
     close: 'Close',
     closePanel: 'Close panel',
     edit: 'Edit',
+    rename: 'Rename',
+    renameBoard: 'Rename retrospective',
+    renameSeries: 'Rename series',
+    renameLabel: 'Name',
     delete: 'Delete',
     confirmDelete:
       'Delete this board and all its cards? This cannot be undone.',
@@ -562,6 +587,12 @@ const extra = {
       google: 'Google',
       github: 'GitHub',
     },
+    mainNavigation: 'Main navigation',
+    previousPage: 'Previous page',
+    nextPage: 'Next page',
+    taskPages: 'Action item pages',
+    meetingPages: 'Series meeting pages',
+    inheritedPages: 'Inherited action item pages',
     boards: 'My boards',
     reopen: 'Reopen',
     confirmClose: 'Finish this retrospective?',
@@ -751,6 +782,10 @@ const clientErrors = {
     AVATAR_DIMENSIONS: 'Размеры изображения превышают допустимый предел.',
     COMMIT_UNKNOWN:
       'Не удалось подтвердить результат действия. Проверьте доску перед повторной попыткой.',
+    BOARD_TRASH_CLEAR_CHANGED:
+      'Содержимое корзины изменилось. Проверьте список и подтвердите очистку заново.',
+    BOARD_TRASH_CLEAR_UNKNOWN:
+      'Не удалось подтвердить, что корзина очищена. Проверьте её содержимое перед повторной попыткой.',
     COMMAND_EXPIRED:
       'Срок повторной отправки истёк. Обновите доску и проверьте результат действия.',
     COMMAND_ID_REUSED:
@@ -829,6 +864,10 @@ const clientErrors = {
     AVATAR_DIMENSIONS: 'The image dimensions exceed the allowed limit.',
     COMMIT_UNKNOWN:
       'The action outcome could not be confirmed. Check the board before trying again.',
+    BOARD_TRASH_CLEAR_CHANGED:
+      'The contents of Trash changed. Check the list and confirm again.',
+    BOARD_TRASH_CLEAR_UNKNOWN:
+      'Could not confirm that Trash was emptied. Check its contents before trying again.',
     COMMAND_EXPIRED:
       'The retry window has expired. Refresh the board and check the action outcome.',
     COMMAND_ID_REUSED:
@@ -857,6 +896,8 @@ export function t(key) {
     return aiSummaryMessages[lang]?.[key.slice(14)] ?? key;
   if (key.startsWith('app.preferences.'))
     return preferencesMessages[lang]?.[key.slice(16)] ?? key;
+  if (key.startsWith('app.analytics.'))
+    return analyticsMessages[lang]?.[key.slice(14)] ?? key;
   if (key.startsWith('app.series.'))
     return retroSeriesMessages[lang]?.[key.slice(11)] ?? key;
   if (key.startsWith('errors.') && retroSeriesErrors[lang]?.[key.slice(7)])

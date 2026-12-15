@@ -708,8 +708,17 @@ for (const sample of samples) {
       await outside(page);
       await expect(confirm(page)).toHaveCount(0);
       const calendar = dialog.locator('.date-range-trigger');
+      const [assigneeBox, calendarBox] = await Promise.all([
+        assignee.boundingBox(),
+        calendar.boundingBox(),
+      ]);
+      expect(calendarBox.height).toBeCloseTo(assigneeBox.height, 1);
       await calendar.click();
       await expect(page.locator('.date-range-popup')).toBeVisible();
+      const calendarArrows = page.locator('.date-range-popup .range-nav');
+      await expect(calendarArrows).toHaveCount(2);
+      if (width >= 600)
+        expect((await calendarArrows.first().boundingBox()).height).toBe(32);
       await page.keyboard.press('Escape');
       await expect(page.locator('.date-range-popup')).toHaveCount(0);
       await expect(confirm(page)).toHaveCount(0);
@@ -799,6 +808,12 @@ for (const sample of samples) {
         .locator('.action-item-row')
         .filter({ hasText: 'Current task' });
       await expect(row).toHaveAttribute('aria-expanded', 'true');
+      const badge = row.locator('.action-item-status');
+      await expect(badge).toHaveAttribute('data-tone', 'open');
+      await expect(badge).toHaveCSS(
+        'color',
+        theme === 'dark' ? 'rgb(172, 212, 242)' : 'rgb(40, 92, 132)',
+      );
       const previewNode = await parent
           .locator('.action-item-detail')
           .elementHandle(),

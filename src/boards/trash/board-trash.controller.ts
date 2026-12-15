@@ -42,6 +42,15 @@ export class BoardTrashController {
       return this.trash.list(user, query.page);
     });
   }
+  @Delete('trash') @HttpCode(200) clear(
+    @Req() req: Request,
+    @Body() body: unknown,
+  ) {
+    return this.run(req, async (user) => ({
+      message: 'BOARD_TRASH_CLEARED',
+      deleted: await this.trash.clear(user, body),
+    }));
+  }
   @Post(':id/restore') @HttpCode(200) restore(
     @Req() req: Request,
     @Param('id') id: string,

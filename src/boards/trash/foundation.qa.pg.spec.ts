@@ -290,14 +290,16 @@ r3Describe('Independent trash C1 PostgreSQL foundations', () => {
       repo.markTrashed(db, board, foreign.sub),
     );
     const page = await tx((db) => repo.list(db, owner.sub, 1));
-    expect(page.pagination).toEqual({ total: 13, pages: 2, page: 1 });
-    expect(page.items).toHaveLength(12);
+    expect(page.pagination).toEqual({ total: 13, pages: 3, page: 1 });
+    expect(page.items).toHaveLength(5);
     expect(page.items.every((row) => row.canRestore)).toBe(true);
     const last = await tx((db) => repo.list(db, owner.sub, 999));
-    expect(last.pagination).toEqual({ total: 13, pages: 2, page: 2 });
-    expect(last.items.map((row) => row.id)).toEqual([expired.id]);
-    expect(last.items[0].canRestore).toBe(false);
-    expect(Object.keys(last.items[0]).sort()).toEqual(
+    expect(last.pagination).toEqual({ total: 13, pages: 3, page: 3 });
+    expect(last.items).toHaveLength(3);
+    expect(
+      last.items.filter((row) => !row.canRestore).map((row) => row.id),
+    ).toEqual([expired.id]);
+    expect(Object.keys(last.items[2]).sort()).toEqual(
       [
         'id',
         'name',

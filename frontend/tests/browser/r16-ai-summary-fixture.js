@@ -134,6 +134,7 @@ export async function aiFixture(page, options = {}) {
     connections = new Map();
   let preferences = {
     revision: '0',
+    visualStyle: options.visualStyle,
     palette: options.palette || 'default',
     timeZone: null,
   };
@@ -266,6 +267,24 @@ export async function aiFixture(page, options = {}) {
   function send(packet, connection = engine) {
     connection.packets.push(packet);
     connection.waiting.splice(0).forEach((resolve) => resolve());
+  }
+  function publishChange(event, payload) {
+    if (!engine) return;
+    streamRevision++;
+    send(
+      '42' +
+        JSON.stringify([
+          'board:event',
+          {
+            boardId: socketBoard,
+            epoch: 'ai-ui-epoch',
+            subscriptionId: 'ai-ui-subscription',
+            revision: streamRevision,
+            joinRequestId: binding,
+            changes: [{ event, payload }],
+          },
+        ]),
+    );
   }
   function boardSnapshot(payload) {
     return {
@@ -443,6 +462,8 @@ export async function aiFixture(page, options = {}) {
         : request.postDataJSON();
     requests.push({ path, method });
     const reply = (json, status = 200) => intercept.fulfill({ json, status });
+    if (path === '/api/boards/series/mine' && method === 'GET')
+      return reply({ series: [] });
     if (path === '/api/boards/trash' && method === 'GET')
       return reply({ items: [], pagination: { total: 0, page: 1, pages: 1 } });
     if (path === '/api/users/avatar') {
@@ -886,32 +907,12 @@ export async function aiFixture(page, options = {}) {
     setRole(value) {
       role = value;
       revision++;
-      if (engine) {
-        streamRevision++;
-        send(
-          '42' +
-            JSON.stringify([
-              'board:event',
-              {
-                boardId: socketBoard,
-                epoch: 'ai-ui-epoch',
-                subscriptionId: 'ai-ui-subscription',
-                revision: streamRevision,
-                joinRequestId: binding,
-                changes: [
-                  {
-                    event: 'event:role:set',
-                    payload: { client: aiActor, role },
-                  },
-                ],
-              },
-            ]),
-        );
-      }
+      publishChange('event:role:set', { client: aiActor, role });
     },
     setPhase(value) {
       phase = value;
       revision++;
+      publishChange('state:board:phase', { phase });
     },
     bumpUnrelated() {
       revision++;
@@ -967,6 +968,13 @@ export async function openAiBoard(page, prefix = '') {
     'connected',
   );
 }
+export function consentTableValue(table, name) {
+  return table
+    .getByRole('rowheader', { name, exact: true })
+    .locator('..')
+    .getByRole('cell');
+}
+
 export async function openAiViewer(page) {
   const pathname = new URL(page.url()).pathname;
   if (!pathname.endsWith('/myboards')) {

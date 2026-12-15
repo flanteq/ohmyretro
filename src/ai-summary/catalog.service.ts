@@ -1,5 +1,7 @@
 import { Inject, Injectable, Optional } from '@nestjs/common';
 import type { PoolClient } from 'pg';
+import { AnalyticsVectorCapability } from '../ai-analytics/capability';
+import { createAnalyticsRouteResolvers } from '../ai-analytics/route-policy';
 import type { AuthUser } from '../auth/auth.context';
 import { SessionService } from '../auth/session.service';
 import { APP_CONFIG, type AppConfig } from '../config/app-config';
@@ -36,6 +38,7 @@ export function catalogRevision(value: unknown): asserts value is string {
 @Injectable()
 export class CatalogService {
   private readonly routes: RouteResolver;
+  private readonly embeddingRoutes: RouteResolver | undefined;
   private readonly cache = new Map<string, Cached>();
   private readonly active = new Set<string>();
   private readonly rates = new Map<string, { until: number; count: number }>();
@@ -47,11 +50,15 @@ export class CatalogService {
     @Inject(APP_CONFIG) config: AppConfig,
     @Inject(CATALOG_EXECUTOR) private readonly executor: CatalogExecutor,
     @Optional() @Inject(CATALOG_CLOCK) clock?: () => number,
+    @Optional()
+    private readonly analyticsCapability?: AnalyticsVectorCapability,
   ) {
     this.routes = new RouteResolver(
       config,
       new AiCrypto(config.ai?.summary ?? DISABLED_AI_SUMMARY),
     );
+    if (this.routes.crypto.available)
+      this.embeddingRoutes = createAnalyticsRouteResolvers(config)?.embedding;
     this.now = clock ?? Date.now;
   }
   private async read<T>(
@@ -78,21 +85,28 @@ export class CatalogService {
       const named = profileId
         ? await savedNamedProfile(db, user.sub, profileId)
         : null;
-      if (named && named.type !== 'generative')
-        throw new AiSummaryError('AI_PROFILE_TYPE_MISMATCH');
       const profile = named ?? legacy;
       if (
         (named?.profile_revision ?? profile?.revision ?? '0') !==
         expectedRevision
       )
         throw new AiSummaryError('AI_PROFILE_VERSION_CONFLICT');
-      if (!this.routes.settings.enabled)
-        throw new AiSummaryError('AI_DISABLED');
+      const embedding = named?.type === 'embedding';
+      const embeddingRoutes = this.analyticsCapability?.storageReady
+        ? this.embeddingRoutes
+        : undefined;
+      const routes = embedding ? embeddingRoutes : this.routes;
+      if (!routes?.settings.enabled) throw new AiSummaryError('AI_DISABLED');
       if (!profile?.provider_override)
         throw new AiSummaryError('AI_CATALOG_NOT_READY');
+      if (
+        embedding &&
+        profile.provider_override.provider !== 'openai-compatible'
+      )
+        throw new AiSummaryError('AI_PROFILE_TYPE_MISMATCH');
       let saved: ReturnType<RouteResolver['personalConnection']>;
       try {
-        saved = this.routes.personalConnection(user.sub, profile);
+        saved = routes.personalConnection(user.sub, profile);
       } catch (error) {
         if (
           error instanceof AiSummaryError &&
@@ -103,7 +117,8 @@ export class CatalogService {
       }
       return {
         ...saved,
-        key: this.routes.catalogFingerprint(user.sub, saved.connection),
+        key: routes.catalogFingerprint(user.sub, saved.connection),
+        embeddingPolicy: embedding ? routes.settings : undefined,
       };
     });
   }
@@ -199,6 +214,7 @@ export class CatalogService {
           initial.connection,
           initial.credentials,
           signal,
+          initial.embeddingPolicy,
         );
       } catch (failure) {
         error = failure;

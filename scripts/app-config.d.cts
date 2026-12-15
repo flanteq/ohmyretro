@@ -1,4 +1,8 @@
-import type { AiSummaryConfig } from './ai-summary-config.cjs';
+import type {
+  AiAnalyticsConfig,
+  AiProxy,
+  AiSummaryConfig,
+} from './ai-summary-config.cjs';
 export type TlsConfig = Readonly<{
   rejectUnauthorized: boolean;
   caFile?: string;
@@ -47,7 +51,8 @@ export type AppConfig = Readonly<{
     maxConnectionsPerBoard: number;
     trashRetentionDays: number;
   }>;
-  ai?: Readonly<{ summary: AiSummaryConfig }>;
+  ai?: Readonly<{ summary: AiSummaryConfig; analytics?: AiAnalyticsConfig }>;
+  integrations?: Readonly<{ proxy: AiProxy | null }>;
 }>;
 export const DEFAULT_CONFIG_PATH: string;
 export function loadConfig(path?: string): AppConfig;

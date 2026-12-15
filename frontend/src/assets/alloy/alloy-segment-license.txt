@@ -1,0 +1,6 @@
+Alloy Segment Regular 1.0
+Original seven-segment outlines drawn for OhMyRetro.
+The shapes and the font generator originate in make-segments.py.
+No external font files or glyph outlines were used.
+SPDX-License-Identifier: AGPL-3.0-only
+The font and its source generator share the OhMyRetro license.
