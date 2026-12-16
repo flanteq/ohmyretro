@@ -39,6 +39,12 @@ const config = (summaryEnabled: boolean) =>
               basePath: '/v1',
               allowPublicAddresses: true,
             },
+            {
+              id: 'cloudflare',
+              endpointOrigin: 'https://api.cloudflare.com',
+              basePath: '/client/v4/accounts/synthetic-own/ai',
+              allowPublicAddresses: true,
+            },
           ],
         },
       },
@@ -347,6 +353,103 @@ r3Describe('Analytics profile management and stage-specific grants', () => {
       models.list(owner, updated.profile.revision, signal, options),
     ).rejects.toThrow('AUTH_UNAUTHORIZED');
     expect(list).toHaveBeenCalledTimes(2);
+  });
+
+  it('creates, discovers and shares a Cloudflare embedding route using Analytics policy', async () => {
+    const { api, catalog } = setup();
+    const route = {
+      provider: 'cloudflare-workers-ai',
+      accountId: 'synthetic-own',
+      authMode: 'bearer',
+    };
+    const request = { ...form, type: 'embedding', route };
+    const baseUrl =
+      'https://api.cloudflare.com/client/v4/accounts/synthetic-own/ai/v1';
+    const model = '@cf/vendor/embedding';
+    await expect(
+      api.profiles.write(owner, {
+        ...request,
+        route: { ...route, accountId: 'outside-policy' },
+      }),
+    ).rejects.toThrow('AI_ENDPOINT_FORBIDDEN');
+    const created = (await api.profiles.write(owner, request)).profile;
+    expect(created).toMatchObject({
+      type: 'embedding',
+      route: { ...route, baseUrl },
+      personalReadiness: { canDiscoverModels: true, modelSelected: false },
+    });
+    const list = jest
+      .fn<
+        ReturnType<CatalogExecutor['list']>,
+        Parameters<CatalogExecutor['list']>
+      >()
+      .mockResolvedValue({ models: [{ id: model }], complete: true });
+    const catalogService = catalog({ list });
+    const signal = new AbortController().signal;
+    const options = { profileId: created.id };
+    await expect(
+      catalogService.list(requester, created.revision, signal, options),
+    ).rejects.toThrow('AI_PROFILE_NOT_FOUND');
+    await expect(
+      catalogService.list(owner, created.revision, signal, options),
+    ).resolves.toMatchObject({ models: [{ id: model }], cached: false });
+    expect(list).toHaveBeenCalledWith(
+      expect.objectContaining({ ...route, baseUrl }),
+      expect.objectContaining({ apiKey: form.apiKey.value }),
+      signal,
+      expect.objectContaining({ egress: api.config.ai!.analytics!.egress }),
+    );
+    const updated = (
+      await api.profiles.write(
+        owner,
+        {
+          name: created.name,
+          expectedRevision: created.revision,
+          route: { ...route, baseUrl, model },
+          transportMode: form.transportMode,
+          apiKey: { operation: 'keep' },
+        },
+        created.id,
+      )
+    ).profile;
+    expect(updated).toMatchObject({
+      route: { ...route, baseUrl, model },
+      analyticsReadiness: { generationRouteReady: true },
+    });
+    await expect(
+      catalogService.list(owner, updated.revision, signal, options),
+    ).resolves.toMatchObject({
+      cached: true,
+      profileRevision: updated.revision,
+    });
+    const analytics = new AnalyticsRoutes(api.config, api, fixture.sessions);
+    const personal = await fixture.sessions.read(owner, (db) =>
+      analytics.resolve(db, owner.sub, 'embedding', {
+        source: 'profile',
+        profileId: updated.id,
+      }),
+    );
+    expect(personal.route).toMatchObject({ ...route, baseUrl, model });
+    const { sharing } = await fixture.sessions.read(requester, (db) =>
+      analytics.requestSharing(db, requester, 'embedding', owner.sub),
+    );
+    await api.sharing.accept(owner, sharing.id, {
+      profileId: updated.id,
+      expectedProfileRevision: updated.revision,
+      limit: 1,
+    });
+    const shared = await fixture.sessions.read(requester, (db) =>
+      analytics.resolve(
+        db,
+        requester.sub,
+        'embedding',
+        { source: 'shared', grantId: sharing.id },
+        { secrets: true },
+      ),
+    );
+    expect(shared.route).toMatchObject({ ...route, baseUrl, model });
+    expect(shared.credentials.apiKey).toBe(form.apiKey.value);
+    expect(shared.cache.spaceKey).not.toBe(personal.cache.spaceKey);
   });
 
   it('isolates stages through approval, execution and revocation without changing Summary defaults', async () => {

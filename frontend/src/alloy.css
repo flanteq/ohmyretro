@@ -865,9 +865,11 @@
       }
     }
   }
-  & .retro-card:not(.is-golden-card) > .card-face {
+  & .retro-card:not(.is-golden-card) > .card-face,
+  & .analytics-source-card:not(.is-excluded) > .card-face {
     --card-bg: var(--surface);
-    border: 1px solid color-mix(in srgb, var(--column-accent) 16%, var(--line));
+    border: 1px solid
+      color-mix(in srgb, var(--column-accent, var(--line)) 16%, var(--line));
     border-radius: var(--radius-card);
     box-shadow:
       inset 0 1px color-mix(in srgb, var(--alloy-glint) 38%, transparent),

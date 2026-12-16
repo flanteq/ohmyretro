@@ -1,7 +1,9 @@
 import * as https from 'node:https';
 import type { AiProxy } from '../../scripts/ai-summary-config.cjs';
+import { NativeAnalyticsProvider } from '../ai-analytics/provider';
 import { testConfig } from '../../test/config-fixture';
 import {
+  fixtureRoute,
   fixtureTransportConfig,
   generateTransportTls,
   localProvider,
@@ -258,6 +260,135 @@ describe('C5 real native GET wire, bounded provider pages and inherited transpor
     ).rejects.toThrow('AI_ENDPOINT_FORBIDDEN');
     expect(paths).toHaveLength(2);
     expect(resolve).toHaveBeenCalledTimes(2);
+  });
+  it('uses the account embedding endpoint and Analytics policy for catalog and inference', async () => {
+    const accountId = 'synthetic-own';
+    const model = '@cf/vendor/embedding';
+    const aiPath = `/client/v4/accounts/${accountId}/ai`;
+    const base = `https://api.cloudflare.com${aiPath}/v1`;
+    const credentials = { apiKey: 'synthetic-embedding-key' };
+    const captured: unknown[] = [];
+    const server = https.createServer(tls.api, (req, res) => {
+      const chunks: Buffer[] = [];
+      req.on('data', (chunk: Buffer) => chunks.push(chunk));
+      req.on('end', () => {
+        captured.push({
+          method: req.method,
+          path: req.url,
+          authMatches:
+            req.headers.authorization === `Bearer ${credentials.apiKey}`,
+          body: Buffer.concat(chunks).toString('utf8'),
+        });
+        res.setHeader('Content-Type', 'application/json');
+        res.end(
+          JSON.stringify(
+            req.method === 'GET'
+              ? {
+                  success: true,
+                  result: [
+                    { name: model, task: { name: 'Text Embeddings' } },
+                    {
+                      name: '@cf/vendor/chat',
+                      task: { name: 'Text Generation' },
+                    },
+                  ],
+                }
+              : {
+                  data: [
+                    { index: 1, embedding: [0, 1] },
+                    { index: 0, embedding: [1, 0] },
+                  ],
+                  usage: { prompt_tokens: 4 },
+                },
+          ),
+        );
+      });
+    });
+    await new Promise<void>((resolve, reject) => {
+      server.once('error', reject);
+      server.listen(443, '127.0.0.1', resolve);
+    });
+    cleanup.push(
+      () =>
+        new Promise<void>((resolve, reject) =>
+          server.close((error) => (error ? reject(error) : resolve())),
+        ),
+    );
+    const settings = fixtureTransportConfig(base, null, { api: tls.apiCa });
+    const analytics = {
+      ...settings,
+      egress: {
+        ...settings.egress,
+        rules: [{ ...settings.egress.rules[0], basePath: aiPath }],
+      },
+    };
+    const saved = connection(base, {
+      provider: 'cloudflare-workers-ai',
+      accountId,
+    });
+    const executor = new NativeCatalogExecutor(settings, lookup);
+    await expect(
+      executor.list(saved, credentials, signal(), settings),
+    ).rejects.toThrow('AI_ENDPOINT_FORBIDDEN');
+    expect(captured).toHaveLength(0);
+    await expect(
+      executor.list(saved, credentials, signal(), analytics),
+    ).resolves.toEqual({ models: [{ id: model }], complete: true });
+    const route = fixtureRoute(base, 'cloudflare-workers-ai', {
+      accountId,
+      model,
+    });
+    const beforeSend = jest.fn(() => {
+      expect(captured).toHaveLength(1);
+      return Promise.resolve();
+    });
+    const control = { signal: signal(), beforeSend };
+    const denied = new NativeAnalyticsProvider(
+      {
+        ...analytics,
+        egress: { ...analytics.egress, rules: [] },
+      },
+      lookup,
+    );
+    await expect(
+      denied.embed(route, credentials, ['idea'], undefined, control),
+    ).rejects.toThrow('AI_ENDPOINT_FORBIDDEN');
+    const provider = new NativeAnalyticsProvider(analytics, lookup);
+    await expect(
+      provider.embed(
+        { ...route, accountId: 'other' },
+        credentials,
+        ['idea'],
+        undefined,
+        control,
+      ),
+    ).rejects.toThrow('ANALYTICS_PROVIDER_ROUTE');
+    expect(beforeSend).not.toHaveBeenCalled();
+    const input = ['Идея', 'Ещё идея'];
+    await expect(
+      provider.embed(route, credentials, input, 2, control),
+    ).resolves.toMatchObject({
+      vectors: [
+        [1, 0],
+        [0, 1],
+      ],
+      inputTokens: 4,
+    });
+    expect(beforeSend).toHaveBeenCalledTimes(1);
+    expect(captured).toEqual([
+      {
+        method: 'GET',
+        path: `${aiPath}/models/search?page=1&per_page=100&task=Text+Embeddings`,
+        authMatches: true,
+        body: '',
+      },
+      {
+        method: 'POST',
+        path: `${aiPath}/v1/embeddings`,
+        authMatches: true,
+        body: JSON.stringify({ model, input }),
+      },
+    ]);
   });
   it.each(['http', 'https', 'socks5'] as const)(
     'retains %s proxy target pin/credentials and GET wire',

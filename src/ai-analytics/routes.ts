@@ -11,7 +11,10 @@ import {
 } from '../ai-summary/profile-sharing';
 import type { RouteResolver } from '../ai-summary/route';
 import type { AiSummaryService } from '../ai-summary/service';
-import type { AiRouteSelection } from '../ai-summary/types';
+import {
+  supportsEmbeddingProvider,
+  type AiRouteSelection,
+} from '../ai-summary/types';
 import {
   AnalyticsJobError,
   type AnalyticsJob,
@@ -87,7 +90,9 @@ export class AnalyticsRoutes {
     );
     if (
       stage === 'embedding' &&
-      resolved.route.provider !== 'openai-compatible'
+      (profile
+        ? !supportsEmbeddingProvider(resolved.route.provider)
+        : resolved.route.provider !== 'openai-compatible')
     )
       throw new AiSummaryError('AI_PROFILE_TYPE_MISMATCH');
     const fingerprint = resolver.crypto.privateHmac(

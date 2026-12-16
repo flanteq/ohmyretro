@@ -46,6 +46,27 @@ describe('AI Analytics configuration', () => {
     expect(config.ai?.analytics?.egress.requireProxy).toBe(false);
   });
 
+  it('keeps Cloudflare embedding support scoped to named profiles', () => {
+    expect(() =>
+      validateConfig({
+        ...base,
+        ai: {
+          analytics: {
+            enabled: true,
+            embedding: {
+              default: {
+                provider: 'cloudflare-workers-ai',
+                accountId: 'synthetic-own',
+                model: '@cf/vendor/embedding',
+                auth: { mode: 'bearer', apiKey: 'synthetic-key' },
+              },
+            },
+          },
+        },
+      }),
+    ).toThrow('CONFIG_INVALID ai.analytics.embedding.default.provider');
+  });
+
   it('uses the entire new proxy configuration without inheriting legacy credentials', () => {
     const config = validateConfig({
       ...base,

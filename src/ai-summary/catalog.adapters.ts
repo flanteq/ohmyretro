@@ -1,7 +1,8 @@
 import { TextDecoder } from 'node:util';
+import { cloudflareAiUrl } from '../../scripts/ai-summary-config.cjs';
 import { AiSummaryError } from './errors';
 import { CATALOG_LIMITS, type CatalogModel } from './catalog.types';
-import type { PersonalConnection } from './types';
+import type { AiProfileType, PersonalConnection } from './types';
 
 const unavailable = () => new AiSummaryError('AI_CATALOG_UNAVAILABLE');
 const controls = (value: string) =>
@@ -15,26 +16,36 @@ const openAiEmbeddingIds = new Set([
   'text-embedding-3-large',
   'text-embedding-ada-002',
 ]);
+const cloudflareEmbeddingTask = 'Text Embeddings';
 
-function advertisesEmbedding(row: Record<string, unknown> | null) {
+function advertiseEmbedding(
+  provider: PersonalConnection['provider'],
+  row: Record<string, unknown> | null,
+  id: string,
+  officialOpenAi: boolean,
+) {
+  if (provider === 'cloudflare-workers-ai')
+    return record(row?.task)?.name === cloudflareEmbeddingTask;
+  if (officialOpenAi) return openAiEmbeddingIds.has(id);
   const outputs = record(row?.architecture)?.output_modalities;
   return Array.isArray(outputs)
     ? outputs.includes('embeddings')
     : row?.type === 'embedding';
 }
 
-export function catalogEndpoint(connection: PersonalConnection): URL {
+export function catalogEndpoint(
+  connection: PersonalConnection,
+  profileType: AiProfileType = 'generative',
+): URL {
   if (connection.provider === 'cloudflare-workers-ai') {
+    const aiUrl = cloudflareAiUrl(connection.accountId);
     if (
-      !connection.accountId ||
-      !/^[A-Za-z0-9_-]{1,128}$/.test(connection.accountId) ||
+      !aiUrl ||
       connection.baseUrl !==
-        `https://api.cloudflare.com/client/v4/accounts/${connection.accountId}/ai/run`
+        `${aiUrl}/${profileType === 'embedding' ? 'v1' : 'run'}`
     )
       throw unavailable();
-    return new URL(
-      `https://api.cloudflare.com/client/v4/accounts/${connection.accountId}/ai/models/search`,
-    );
+    return new URL(`${aiUrl}/models/search`);
   }
   return new URL(connection.baseUrl.replace(/\/$/, '') + '/models');
 }
@@ -42,6 +53,7 @@ export function catalogQuery(
   provider: PersonalConnection['provider'],
   page: number,
   cursor?: string,
+  profileType: AiProfileType = 'generative',
 ) {
   if (!Number.isInteger(page) || page < 1 || page > CATALOG_LIMITS.pages)
     throw unavailable();
@@ -60,7 +72,10 @@ export function catalogQuery(
   } else if (provider === 'cloudflare-workers-ai') {
     query.set('page', String(page));
     query.set('per_page', String(CATALOG_LIMITS.pageSize));
-    query.set('task', 'Text Generation');
+    query.set(
+      'task',
+      profileType === 'embedding' ? cloudflareEmbeddingTask : 'Text Generation',
+    );
   }
   return query;
 }
@@ -144,9 +159,7 @@ export function parseCatalogPage(
     validIdFound = true;
     if (
       embedding &&
-      !(embedding.officialOpenAi
-        ? openAiEmbeddingIds.has(id)
-        : advertisesEmbedding(row))
+      !advertiseEmbedding(provider, row, id, embedding.officialOpenAi)
     )
       continue;
     const display = label(

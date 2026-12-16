@@ -93,7 +93,15 @@ function endpoint(value, key) {
     fail(key);
   return parsed;
 }
-function providerFields(input, key, requireModel = true) {
+function cloudflareAiUrl(accountId) {
+  return typeof accountId === 'string' &&
+    accountId.length > 0 &&
+    accountId.length <= 128 &&
+    !/[^A-Za-z0-9_-]/.test(accountId)
+    ? `https://api.cloudflare.com/client/v4/accounts/${accountId}/ai`
+    : undefined;
+}
+function providerFields(input, key, requireModel = true, profileType) {
   const provider = choice(
     input.provider,
     ['openai-compatible', 'anthropic', 'cloudflare-workers-ai'],
@@ -103,20 +111,15 @@ function providerFields(input, key, requireModel = true) {
     requireModel || input.model !== undefined
       ? text(input.model, `${key}.model`, 256)
       : undefined;
-  let accountId;
-  if (input.accountId !== undefined) {
-    accountId = text(input.accountId, `${key}.accountId`, 128);
-    if (!/^[A-Za-z0-9_-]+$/.test(accountId)) fail(`${key}.accountId`);
-  }
-  if (provider !== 'cloudflare-workers-ai' && accountId !== undefined)
-    fail(`${key}.accountId`);
-  if (provider === 'cloudflare-workers-ai' && !accountId)
-    fail(`${key}.accountId`);
-  const cloudflare = `https://api.cloudflare.com/client/v4/accounts/${accountId}/ai/run`;
+  const { accountId } = input;
+  let cloudflare;
+  if (provider === 'cloudflare-workers-ai') {
+    const aiUrl = cloudflareAiUrl(accountId);
+    if (!aiUrl) fail(`${key}.accountId`);
+    cloudflare = `${aiUrl}/${profileType === 'embedding' ? 'v1' : 'run'}`;
+  } else if (accountId !== undefined) fail(`${key}.accountId`);
   const baseUrl = endpoint(
-    input.baseUrl === undefined && provider === 'cloudflare-workers-ai'
-      ? cloudflare
-      : input.baseUrl,
+    input.baseUrl === undefined ? cloudflare : input.baseUrl,
     `${key}.baseUrl`,
   );
   const normalized = baseUrl.href.replace(/\/$/, '');
@@ -153,14 +156,14 @@ function validateProviderOverride(input) {
     authMode: authMode(raw.authMode, fields.provider, `${key}.authMode`),
   });
 }
-function validateSavedProviderOverride(input) {
+function validateSavedProviderOverride(input, profileType) {
   const key = 'ai.summary.profile';
   const raw = object(
     input,
     ['provider', 'model', 'baseUrl', 'accountId', 'authMode'],
     key,
   );
-  const fields = providerFields(raw, key, false);
+  const fields = providerFields(raw, key, false, profileType);
   return freeze({
     ...fields,
     authMode: authMode(raw.authMode, fields.provider, `${key}.authMode`),
@@ -606,6 +609,7 @@ function normalizeAiAnalyticsConfig(input, options = {}) {
 
 const DISABLED_AI_SUMMARY = normalizeAiSummaryConfig();
 module.exports = {
+  cloudflareAiUrl,
   normalizeAiSummaryConfig,
   normalizeAiAnalyticsConfig,
   validateProviderOverride,

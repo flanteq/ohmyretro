@@ -4,6 +4,15 @@
 
 ## [unreleased]
 
+## [1.4.1]
+
+### Added
+
+- Cloudflare Workers AI as an embedding provider for personal AI profiles used in series analytics.
+
+- Nexus is a new visual style with ceramic surfaces, polished metal details,
+  and light and dark palettes.
+
 ## [1.4.0]
 
 ### Added

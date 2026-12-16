@@ -193,7 +193,9 @@ const sourceOptions = computed(() => [
 const providers = computed(() =>
   aiProviders.filter((option) =>
     embedding.value
-      ? ['openai', 'openai-compatible'].includes(option.value)
+      ? ['openai', 'openai-compatible', 'cloudflare-workers-ai'].includes(
+          option.value,
+        )
       : props.named || option.value !== 'openai',
   ),
 );

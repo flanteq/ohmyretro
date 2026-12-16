@@ -165,6 +165,32 @@ describe('C5 bounded catalogue contract and partial personal readiness', () => {
       }),
     ).toThrow();
   });
+  it('derives the fixed account endpoint for a named Cloudflare embedding profile', () => {
+    const saved = {
+      provider: 'cloudflare-workers-ai',
+      accountId: 'own',
+      authMode: 'bearer',
+    };
+    const baseUrl = 'https://api.cloudflare.com/client/v4/accounts/own/ai/v1';
+    expect(validateSavedProviderOverride(saved, 'embedding')).toEqual({
+      ...saved,
+      baseUrl,
+    });
+    for (const route of [
+      { ...saved, baseUrl: baseUrl.replace('/ai/v1', '/ai/run') },
+      { ...saved, baseUrl: baseUrl.replace('/own/', '/other/') },
+      {
+        ...saved,
+        baseUrl: baseUrl.replace('api.cloudflare.com', 'other.invalid'),
+      },
+      { ...saved, accountId: 'own\n' },
+      { ...saved, authMode: 'none' },
+    ])
+      expect(() => validateSavedProviderOverride(route, 'embedding')).toThrow();
+    expect(() =>
+      validateSavedProviderOverride({ ...saved, baseUrl }),
+    ).toThrow();
+  });
   it('partial personal remains personal; no ready route or system fallback', () => {
     const p = profile();
     expect(resolver.personalReadiness('owner', p)).toEqual({
@@ -286,6 +312,51 @@ describe('C5 bounded catalogue contract and partial personal readiness', () => {
     );
     expect(catalogQuery(cf.provider, 1).get('task')).toBe('Text Generation');
     expect(catalogQuery('anthropic', 1).has('task')).toBe(false);
+    const embedding = {
+      ...cf,
+      baseUrl: cf.baseUrl.replace('/ai/run', '/ai/v1'),
+    };
+    expect(catalogEndpoint(embedding, 'embedding')).toEqual(
+      catalogEndpoint(cf),
+    );
+    expect(
+      catalogQuery(cf.provider, 1, undefined, 'embedding').toString(),
+    ).toBe('page=1&per_page=100&task=Text+Embeddings');
+    expect(() => catalogEndpoint(cf, 'embedding')).toThrow(
+      'AI_CATALOG_UNAVAILABLE',
+    );
+    expect(() => catalogEndpoint(embedding)).toThrow('AI_CATALOG_UNAVAILABLE');
+    expect(() =>
+      catalogEndpoint({ ...embedding, accountId: 'other' }, 'embedding'),
+    ).toThrow('AI_CATALOG_UNAVAILABLE');
+  });
+  it('selects Cloudflare catalog rows with the Text Embeddings task', () => {
+    expect(
+      parseCatalogPage(
+        'cloudflare-workers-ai',
+        json({
+          success: true,
+          result: [
+            {
+              id: 'opaque-id',
+              name: '@cf/vendor/embedding',
+              task: { name: 'Text Embeddings' },
+            },
+            { name: '@cf/vendor/chat', task: { name: 'Text Generation' } },
+            {
+              name: '@cf/vendor/embedding-metadata-missing',
+              type: 'embedding',
+            },
+          ],
+        }),
+        1,
+        { officialOpenAi: false },
+      ),
+    ).toMatchObject({
+      models: [{ id: '@cf/vendor/embedding' }],
+      invalid: false,
+      allInvalid: false,
+    });
   });
   it('normalizes literal IDs/labels; invalid labels do not lose IDs', () => {
     const page = parseCatalogPage(

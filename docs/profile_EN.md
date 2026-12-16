@@ -9,14 +9,15 @@ current account and are available on other devices.
 
 ## Appearance
 
-Choose **Classic** or **Folio** under **Visual style**. Classic is the default.
-Folio brings paper textures and serif headings to the interface. The choice
-applies across the app.
+Choose **Classic**, **Folio**, **Alloy**, or **Nexus** under **Visual style**.
+Classic is the default. Folio uses paper textures and serif headings. Alloy
+uses chamfered panels. Nexus uses ceramic surfaces and polished metal details.
+The choice applies across the app.
 
 Classic offers **Warm linen** (the default), **Blue porcelain**,
 **Silver and saffron**, **Rosewood**, **Sage**, and **Lavender**.
-The selector shows samples of the main colors. Folio uses its own paper
-palette, so the palette selector is disabled while Folio is selected.
+The selector shows samples of the main colors. Folio, Alloy, and Nexus use
+their own palettes, so the palette selector is disabled for these styles.
 Switching back to Classic restores your saved palette. Column colors remain
 board settings.
 
@@ -79,6 +80,12 @@ it before saving. The model field and catalog then appear in
 the same dialog. Choose a model or enter its identifier and save the selection.
 Choose a personal profile or an available system route when requesting a
 summary. Saving settings alone sends no meeting data. [AI Summary guide](ai-summary_EN.md)
+
+When series analytics is available, choose **Embedding** as the profile type
+to use an embedding model. For Cloudflare Workers AI, enter the Account ID and
+a Workers AI API token, then select an embedding model from the catalog.
+The server's analytics connection policy must allow the Cloudflare account's
+AI endpoint and model catalog. [Server configuration](configuration_EN.md)
 
 To request someone else’s connection, use their user ID. Copy your own ID
 from the top of your profile. Open **Access** next to a profile to manage its

@@ -40,6 +40,7 @@ export class NativeCatalogExecutor implements CatalogExecutor {
     const embedding = embeddingPolicy
       ? { officialOpenAi: connection.baseUrl === OPENAI_ENDPOINT }
       : undefined;
+    const profileType = embedding ? 'embedding' : 'generative';
     const controller = new AbortController(),
       stop = () => controller.abort();
     signal.addEventListener('abort', stop, { once: true });
@@ -56,8 +57,13 @@ export class NativeCatalogExecutor implements CatalogExecutor {
         const resources = new AttemptResources(controller.signal);
         try {
           abortCheck(controller.signal);
-          const endpoint = catalogEndpoint(connection),
-            query = catalogQuery(connection.provider, page, cursor);
+          const endpoint = catalogEndpoint(connection, profileType),
+            query = catalogQuery(
+              connection.provider,
+              page,
+              cursor,
+              profileType,
+            );
           const plan = await prepareConnection(
             config,
             connection,

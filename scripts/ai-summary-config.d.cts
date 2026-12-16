@@ -78,9 +78,11 @@ type TransportNormalizationOptions = {
   sharedProxy?: unknown;
 };
 export const DISABLED_AI_SUMMARY: AiSummaryConfig;
+export function cloudflareAiUrl(accountId: unknown): string | undefined;
 export function validateProviderOverride(input: unknown): ProviderOverride;
 export function validateSavedProviderOverride(
   input: unknown,
+  profileType?: 'generative' | 'embedding',
 ): SavedProviderOverride;
 export function normalizeAiSummaryConfig(
   input: unknown,

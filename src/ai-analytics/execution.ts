@@ -268,7 +268,7 @@ export class AnalyticsExecution {
       const batch = embeddingBatch(
         missing,
         index,
-        embeddingBatchSize(dimension),
+        embeddingBatchSize(dimension, connection.route.provider),
       );
       const start = performance.now();
       const result = await provider.embed(

@@ -99,6 +99,13 @@ export type ProfileRow = {
   secret_envelope: Envelope | null;
 };
 export type AiProfileType = 'generative' | 'embedding';
+export function supportsEmbeddingProvider(
+  provider: ProviderOverride['provider'] | undefined,
+) {
+  return (
+    provider === 'openai-compatible' || provider === 'cloudflare-workers-ai'
+  );
+}
 export type AiRouteSelection =
   | { source: 'system' }
   | { source: 'profile'; profileId: string }

@@ -1,4 +1,5 @@
 import {
+  cloudflareAiUrl,
   DISABLED_AI_SUMMARY,
   type AiSummaryConfig,
 } from '../../scripts/ai-summary-config.cjs';
@@ -15,8 +16,15 @@ import {
   postOnce,
   TransportFailure,
 } from '../ai-summary/transport';
-import { transportPolicy } from '../ai-summary/transport-policy';
-import { AI_LIMITS, type FrozenRoute } from '../ai-summary/types';
+import {
+  transportPolicy,
+  type ResolveAddresses,
+} from '../ai-summary/transport-policy';
+import {
+  AI_LIMITS,
+  supportsEmbeddingProvider,
+  type FrozenRoute,
+} from '../ai-summary/types';
 import { ANALYTICS_VECTOR_CACHE_LIMITS } from './vector-cache';
 
 type AnalyticsOutboundPolicy = Pick<
@@ -26,6 +34,7 @@ type AnalyticsOutboundPolicy = Pick<
 type ProviderRoute = Pick<
   FrozenRoute,
   | 'baseUrl'
+  | 'accountId'
   | 'model'
   | 'authMode'
   | 'transportMode'
@@ -84,11 +93,18 @@ function dimensionValid(dimension: number) {
   );
 }
 
-export function embeddingBatchSize(dimension?: number): number {
+export function embeddingBatchSize(
+  dimension?: number,
+  provider: ProviderRoute['provider'] = 'openai-compatible',
+): number {
   if (dimension === undefined) return 1;
   if (!dimensionValid(dimension))
     throw new AnalyticsProviderError('ANALYTICS_PROVIDER_INPUT');
-  const encodedBytes = 4 * Math.ceil((dimension * 4) / 3) + 128;
+  // Budget for decimal JSON with a separator per component on Workers AI.
+  const encodedBytes =
+    (provider === 'cloudflare-workers-ai'
+      ? 26 * dimension
+      : 4 * Math.ceil((dimension * 4) / 3)) + 128;
   return Math.min(
     ANALYTICS_VECTOR_CACHE_LIMITS.batchCards,
     Math.floor(ANALYTICS_VECTOR_CACHE_LIMITS.batchComponents / dimension),
@@ -186,7 +202,10 @@ export function decodeEmbeddingResponse(
 export class NativeAnalyticsProvider {
   private readonly config: AiSummaryConfig;
 
-  constructor({ proxy, egress, trustProfiles }: AnalyticsOutboundPolicy) {
+  constructor(
+    { proxy, egress, trustProfiles }: AnalyticsOutboundPolicy,
+    private readonly resolve?: ResolveAddresses,
+  ) {
     assertSafeTransportDiagnostics();
     this.config = { ...DISABLED_AI_SUMMARY, proxy, egress, trustProfiles };
   }
@@ -198,20 +217,30 @@ export class NativeAnalyticsProvider {
     expectedDimension: number | undefined,
     control: SendControl,
   ) {
+    const cloudflare = route.provider === 'cloudflare-workers-ai';
     if (
-      route.provider !== 'openai-compatible' ||
+      !supportsEmbeddingProvider(route.provider) ||
       !route.model ||
       Buffer.byteLength(route.model) > 256 ||
       texts.length === 0 ||
-      texts.length > embeddingBatchSize(expectedDimension) ||
+      texts.length > embeddingBatchSize(expectedDimension, route.provider) ||
       texts.some((value) => typeof value !== 'string' || value.includes('\0'))
     )
       throw new AnalyticsProviderError('ANALYTICS_PROVIDER_INPUT');
+    if (cloudflare) {
+      const aiUrl = cloudflareAiUrl(route.accountId);
+      if (
+        !aiUrl ||
+        route.baseUrl !== `${aiUrl}/v1` ||
+        route.authMode !== 'bearer'
+      )
+        throw new AnalyticsProviderError('ANALYTICS_PROVIDER_ROUTE');
+    }
     const body = Buffer.from(
       JSON.stringify({
         model: route.model,
         input: texts,
-        encoding_format: 'base64',
+        ...(!cloudflare && { encoding_format: 'base64' }),
       }),
     );
     try {
@@ -306,6 +335,7 @@ export class NativeAnalyticsProvider {
         route,
         endpoint,
         signal,
+        this.resolve,
       );
       const socket = await openConnection(plan, credentials.proxy, resources);
       resources.check();

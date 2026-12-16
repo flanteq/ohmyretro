@@ -103,9 +103,51 @@ const alloy = {
     '<path fill="currentColor" stroke="none" fill-rule="evenodd" d="M1 4L5 6H9L12 8.5L15 6H19L23 4L22 12L18 16H15L12 20.5L9 16H6L2 12ZM3.8 9L5.9 13H10.4L8.3 9.3ZM20.2 9L18.1 13H13.6L15.7 9.3Z"/>',
 };
 
+const nexusEye =
+  '<path d="M1.8 12C6.5 2.3 17.5 2.3 22.2 12 17.5 21.7 6.5 21.7 1.8 12Z"/><circle fill="currentColor" stroke="none" cx="12" cy="12" r="3.35"/>';
+const nexusSpeech =
+  '<path d="M9 3.5h6c4.5 0 7 2.8 7 7.3s-2.5 7.4-7 7.4h-4L5 21l.9-4C3.2 15.9 2 13.8 2 10.8c0-4.5 2.5-7.3 7-7.3Z"/>';
+
+const nexus = {
+  cards:
+    '<rect x="2" y="4" width="20" height="16" rx="4.2"/><path d="M6.3 8v5M10.5 9h7M10.5 13h4"/>',
+  columns:
+    '<rect x="2" y="3.5" width="20" height="17" rx="4.2"/><path d="M8.8 4v16M15.2 4v16"/>',
+  group:
+    '<path d="M3.3 6.7 9.6 3.5c1.7-.85 3.1-.85 4.8 0l6.3 3.2q2.5 1.3 0 2.6l-6.3 3.2c-1.7.85-3.1.85-4.8 0L3.3 9.3q-2.5-1.3 0-2.6ZM2.6 12.6l7 3.5q2.4 1.2 4.8 0l7-3.5M2.6 16.9l7 3.5q2.4 1.2 4.8 0l7-3.5"/>',
+  calendar:
+    '<rect x="3" y="4.5" width="18" height="17" rx="4.2"/><path d="M7.5 2v5M16.5 2v5M3 10.5h18"/><circle fill="currentColor" stroke="none" cx="8.1" cy="15.8" r="1.9"/>',
+  filter:
+    '<path d="M2.5 7h19M2.5 17h19"/><circle fill="currentColor" stroke="none" cx="8" cy="7" r="3.5"/><circle fill="currentColor" stroke="none" cx="16" cy="17" r="3.5"/>',
+  edit: '<path d="M3 19.8 4.7 14 15.4 3.3a3.7 3.7 0 0 1 5.3 5.2L10 19.2 4.3 21Q2.6 21.4 3 19.8ZM13.6 5.2l5.2 5.2M14 21h7"/>',
+  copy: '<rect x="8" y="8" width="13.5" height="13.5" rx="4"/><path d="M4.6 15.8C3.2 15.2 2.5 14 2.5 12V6.6q0-4.1 4.1-4.1H12c1.9 0 3.2.7 3.8 2.1"/>',
+  checklist:
+    '<path d="m2.4 6.4 2.7 2.7 5.2-5.3M14 7h7m-7 10h7"/><rect x="3.2" y="14" width="6" height="6" rx="2.1"/>',
+  clock:
+    '<circle cx="12" cy="12" r="9.8"/><path d="M12 6v6l4.6 2.6"/><circle fill="currentColor" stroke="none" cx="12" cy="12" r="1.95"/>',
+  readonly: nexusEye,
+  eye: nexusEye,
+  'eye-off':
+    '<path d="M3 3l18 18M8.6 5.7C14 3.8 19.3 6 22.2 12q-1 2.1-2.6 3.7M4.4 8.3Q2.8 9.9 1.8 12c2.9 6 8.2 8.2 13.6 6.3"/><path fill="currentColor" fill-rule="evenodd" stroke="none" d="M8.68 11.6a3.35 3.35 0 0 0 3.72 3.72zM15.32 12.4a3.35 3.35 0 0 0-3.72-3.72z"/>',
+  anonymous:
+    '<path fill="currentColor" fill-rule="evenodd" stroke="none" d="M1.3 6Q1.2 4.6 2.8 5.1C6.2 6.3 9.1 4.4 12 7.6 14.9 4.4 17.8 6.3 21.2 5.1Q22.8 4.6 22.7 6C22.5 13 20.7 17.6 15.4 16.4Q13.9 16.2 12.9 18.5Q12 20.8 11.1 18.5Q10.1 16.2 8.6 16.4C3.3 17.6 1.5 13 1.3 6ZM4.3 9.5Q8.9 8.7 10.4 12.4Q5.5 14.6 4.3 9.5ZM19.7 9.5Q15.1 8.7 13.6 12.4Q18.5 14.6 19.7 9.5Z"/>',
+  lock: '<rect x="3.5" y="10" width="17" height="12" rx="4.5"/><path d="M7 10V7a5 5 0 0 1 10 0v3M12 15v2.65"/><circle fill="currentColor" stroke="none" cx="12" cy="15" r="1.65"/>',
+  comments:
+    nexusSpeech +
+    '<circle fill="currentColor" stroke="none" cx="8.2" cy="11" r="1.2"/><circle fill="currentColor" stroke="none" cx="12" cy="11" r="1.2"/><circle fill="currentColor" stroke="none" cx="15.8" cy="11" r="1.2"/>',
+  icebreaker:
+    nexusSpeech +
+    '<path d="M9.6 8.8c.35-2.9 5.35-2.7 4.9.4-.2 1.4-2.5 1.5-2.5 2.8"/><circle fill="currentColor" stroke="none" cx="12" cy="14.7" r="1.12"/>',
+  sparkles:
+    '<path fill="currentColor" fill-rule="evenodd" stroke="none" d="M8.6 6Q9.5 3.5 10.4 6C12 11 12 11 17 12.6Q19.5 13.5 17 14.4C12 16 12 16 10.4 21Q9.5 23.5 8.6 21C7 16 7 16 2 14.4Q-.5 13.5 2 12.6C7 11 7 11 8.6 6Z"/><path d="M18.5 2v6m-3-3h6"/><circle fill="currentColor" stroke="none" cx="19.8" cy="19.5" r="1.7"/>',
+  presentation:
+    '<rect x="2.3" y="3.3" width="19.4" height="13.4" rx="3.8"/><path d="M12 17v4M7.5 21h9"/><path fill="currentColor" fill-rule="evenodd" stroke="none" d="M10 7.3Q10 6.4 10.9 6.9L15.3 9.5Q16 10 15.3 10.5L10.9 13.1Q10 13.6 10 12.7Z"/>',
+};
+
 const styles = new Map([
   ['folio', folio],
   ['alloy', alloy],
+  ['nexus', nexus],
 ]);
 
 export function iconMarkup(style, name) {

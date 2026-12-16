@@ -10,6 +10,7 @@ import { profileAad, type RouteResolver } from './route';
 import { transportPolicy } from './transport-policy';
 import {
   OPENAI_ENDPOINT,
+  supportsEmbeddingProvider,
   type AiProfileType,
   type AiRouteSelection,
   type ProfileRow,
@@ -237,6 +238,7 @@ export class NamedProfiles {
     value: unknown,
     mode: unknown,
     previous: ProfileRow['provider_override'],
+    type: AiProfileType,
   ): {
     route: NonNullable<ProfileRow['provider_override']>;
     mode: ProfileRow['transport_mode'];
@@ -263,7 +265,7 @@ export class NamedProfiles {
     }
     let route: NonNullable<ProfileRow['provider_override']>;
     try {
-      route = validateSavedProviderOverride(input);
+      route = validateSavedProviderOverride(input, type);
     } catch {
       throw new InputError();
     }
@@ -396,8 +398,9 @@ export class NamedProfiles {
         raw.route,
         raw.transportMode,
         old?.provider_override ?? null,
+        type,
       );
-      if (type === 'embedding' && route.provider !== 'openai-compatible')
+      if (type === 'embedding' && !supportsEmbeddingProvider(route.provider))
         throw new AiSummaryError('AI_PROFILE_TYPE_MISMATCH');
       this.assertProfileEgress(type, route, mode, analytics);
       const profileId = id ?? randomUUID();

@@ -276,7 +276,7 @@ r3Describe('R15 self preferences, real HTTP and PostgreSQL concurrency', () => {
     expect(await preferences.get(a.user)).toEqual(final);
   });
 
-  it.each(['folio', 'alloy'])('stores and resets %s', async (visualStyle) => {
+  it.each(['folio', 'alloy', 'nexus'])('persists %s', async (visualStyle) => {
     const a = await actor();
     const url = base + '/api/preferences';
     const update = (expectedRevision: string, patch: unknown) =>

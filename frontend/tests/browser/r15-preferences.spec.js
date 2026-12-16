@@ -221,6 +221,23 @@ test('visual style survives a preference conflict and remains active across page
   await expect(root).toHaveAttribute('data-visual-style', 'alloy');
   await expect(root).not.toHaveAttribute('data-palette', /./);
   await expect(root).toHaveAttribute('data-theme', 'dark');
+  await selectStyle('Nexus');
+  await expect(palette).toBeDisabled();
+  await expect(palette).toHaveAccessibleName('Palette: Set by style');
+  await save.click();
+  await expect(root).toHaveAttribute('data-visual-style', 'nexus');
+  expect(mock.patches.at(-1)).toEqual({
+    expectedRevision: '3',
+    patch: { visualStyle: 'nexus' },
+  });
+  await page.getByRole('link', { name: 'My boards', exact: true }).click();
+  await expect(page).toHaveURL(/\/myboards$/);
+  await page.reload();
+  await expect(root).toHaveAttribute('data-visual-style', 'nexus');
+  await expect(root).not.toHaveAttribute('data-palette', /./);
+  await expect(root).toHaveAttribute('data-theme', 'dark');
+  await page.goto('/profile');
+  await expect(style).toHaveAccessibleName('Visual style: Nexus');
   await selectStyle('Classic');
   await expect(palette).toBeEnabled();
   await expect(palette).toHaveAccessibleName('Palette: Blue porcelain');
@@ -228,7 +245,7 @@ test('visual style survives a preference conflict and remains active across page
   await expect(root).toHaveAttribute('data-visual-style', 'classic');
   await expect(root).toHaveAttribute('data-palette', 'porcelain');
   expect(mock.patches.at(-1)).toEqual({
-    expectedRevision: '3',
+    expectedRevision: '4',
     patch: { visualStyle: 'classic' },
   });
   expect(mock.errors).toEqual([]);

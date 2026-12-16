@@ -36,6 +36,7 @@ describe('analytics provider', () => {
     expect(embeddingBatchSize()).toBe(1);
     expect(embeddingBatchSize(1536)).toBe(64);
     expect(embeddingBatchSize(3072)).toBe(42);
+    expect(embeddingBatchSize(3072, 'cloudflare-workers-ai')).toBe(12);
   });
 
   it.each([

@@ -1711,7 +1711,7 @@ test('analytics-only profile editor saves the connection then selects a model fr
   await choose(dialog, type, 'Embedding');
   await expect(provider).toHaveAccessibleName('Provider: OpenAI');
   await provider.click();
-  await expect(dialog.getByRole('menuitemradio')).toHaveCount(2);
+  await expect(dialog.getByRole('menuitemradio')).toHaveCount(3);
   await expect(
     dialog.getByRole('menuitemradio', {
       name: 'OpenAI-compatible',
@@ -1770,4 +1770,60 @@ test('analytics-only profile editor saves the connection then selects a model fr
       route: { model: 'synthetic-embed-v1' },
     },
   });
+});
+
+test('a Cloudflare embedding profile saves the account and selects a Workers AI model', async ({
+  page,
+}) => {
+  const accountId = 'a'.repeat(32);
+  const modelId = '@cf/baai/bge-base-en-v1.5';
+  const fixture = await aiProfilesFixture(page, {
+    analytics: true,
+    theme: 'dark',
+  });
+  await page.route('**/api/preferences/ai-profile-sharing', (r) =>
+    r.fulfill({
+      json: { incoming: [], outgoing: [], pendingIncomingCount: 0 },
+    }),
+  );
+  await page.setViewportSize({ width: 390, height: 800 });
+  await page.goto('/profile?tab=ai');
+  await page.getByRole('button', { name: 'New profile', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: 'New profile', exact: true });
+  await dialog.getByLabel('Profile name').fill('Cloudflare embeddings');
+  await choose(
+    dialog,
+    dialog.getByRole('button', { name: /^Profile type:/ }),
+    'Embedding',
+  );
+  await choose(
+    dialog,
+    dialog.getByRole('button', { name: /^Provider:/ }),
+    'Cloudflare Workers AI',
+  );
+  await dialog.getByLabel('Cloudflare Account ID').fill(accountId);
+  await dialog.getByLabel('API key', { exact: true }).fill(syntheticKey);
+  await dialog.getByRole('button', { name: 'Continue', exact: true }).click();
+  await openChoice(dialog.getByRole('button', { name: /^Model list/ }));
+  await dialog
+    .getByRole('menuitemradio', { name: /Synthetic embedding model/ })
+    .click();
+  await expect(dialog.getByLabel('Model', { exact: true })).toHaveValue(
+    modelId,
+  );
+  await dialog.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(profileRow(page, 'Cloudflare embeddings')).toContainText(
+    'Embedding',
+  );
+  const [create, update] = fixture.profileWrites;
+  expect(create.body).toMatchObject({
+    type: 'embedding',
+    route: { provider: 'cloudflare-workers-ai', accountId, authMode: 'bearer' },
+  });
+  expect(fixture.matchesKey(create, syntheticKey)).toBe(true);
+  expect(fixture.catalogReads).toEqual([
+    { id: createdProfileId, expectedRevision: '1' },
+  ]);
+  expect(update.body.route).toMatchObject({ accountId, model: modelId });
 });

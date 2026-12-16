@@ -1,6 +1,7 @@
 @import './folio.css';
 @import './dashboard.css';
 @import './alloy.css';
+@import './nexus.css';
 
 :root {
   --font-ui:
@@ -161,6 +162,7 @@
   white-space: nowrap;
 }
 .modal.ai-summary-dialog.ai-saved-viewer {
+  --ai-viewer-surface: var(--surface);
   display: flex;
   flex-direction: column;
   overflow: hidden;
@@ -280,7 +282,7 @@
   gap: 6px;
   min-height: 64px;
   padding: 36px 8px 5px;
-  background: linear-gradient(transparent, var(--surface) 72%);
+  background: linear-gradient(transparent, var(--ai-viewer-surface) 72%);
   color: var(--muted);
   font-size: 11px;
   line-height: 1.5;
@@ -289,7 +291,6 @@
 .ai-saved-viewer .ai-viewer-actions {
   padding-top: 14px;
   border-top: var(--border-width) solid var(--line);
-  background: var(--surface);
 }
 .modal.ai-summary-dialog.ai-saved-compact {
   display: block;
@@ -312,6 +313,7 @@
   bottom: 0;
   z-index: 1;
   padding-bottom: 8px;
+  background: var(--ai-viewer-surface);
 }
 @media (max-width: 540px) {
   .modal.ai-saved-viewer .ai-viewer-actions {

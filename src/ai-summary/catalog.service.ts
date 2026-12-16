@@ -12,6 +12,7 @@ import { AiSummaryError } from './errors';
 import { AiSummaryRepository } from './repository';
 import { RouteResolver } from './route';
 import { savedNamedProfile } from './named-profiles';
+import { supportsEmbeddingProvider } from './types';
 import {
   CATALOG_CLOCK,
   CATALOG_EXECUTOR,
@@ -101,7 +102,7 @@ export class CatalogService {
         throw new AiSummaryError('AI_CATALOG_NOT_READY');
       if (
         embedding &&
-        profile.provider_override.provider !== 'openai-compatible'
+        !supportsEmbeddingProvider(profile.provider_override.provider)
       )
         throw new AiSummaryError('AI_PROFILE_TYPE_MISMATCH');
       let saved: ReturnType<RouteResolver['personalConnection']>;

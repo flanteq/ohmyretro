@@ -1,0 +1,681 @@
+/* Ceramic surfaces, polished steel edges and column-coloured inlays. */
+:root[data-visual-style='nexus'] {
+  --font-ui: Inter, 'Segoe UI', Roboto, Arial, sans-serif;
+  --font-numeric: ui-monospace, 'DejaVu Sans Mono', monospace;
+  --primary-hover: #064952;
+  --danger: #983b43;
+  --focus: #104c72;
+  --presence-offline: #717e88;
+  --shadow-color: #27344323;
+  --shadow-card-color: #27344324;
+  --shadow-popover-color: #14263330;
+  --shadow-dialog-color: #14263347;
+  --tone-1: #639287;
+  --tone-2: #ba7664;
+  --tone-3: #9583b3;
+  --tone-4: #648e9d;
+  --tone-5: #ae884b;
+  --nx-hover-bg: #d6e5e2;
+  --nx-hover-ink: #1e3e42;
+  --nx-disabled-ink: #4f5c60;
+  --nx-disabled-opacity: 0.72;
+  --bg: #e5e6e5;
+  --surface: #fcfcfa;
+  --surface-soft: #eeefee;
+  --text: #202c33;
+  --muted: #4b5a63;
+  --line: #b6bec2;
+  --primary: #075e69;
+  --primary-soft: #daefed;
+  --radius-panel: 17px;
+  --nx-pitch: 28px;
+  --radius-card: 10px;
+  --radius-control: 8px;
+  --radius-badge: 5px;
+  --nx-grid: #66758014;
+  --nx-grid-dot: #42515f35;
+
+  --nx-hull-top: #fffffc;
+  --nx-hull-bottom: #e6e8e7;
+  --nx-well: #e7e9e9;
+  --nx-well-tint: 7%;
+  --nx-rim-light: white;
+  --nx-rim-shade: #7e8a91;
+  --nx-seam: #a7b0b3;
+  --nx-card: #fffffc;
+  --nx-rule: #c1cace;
+  --nx-active: #cbe8e8;
+  --nx-active-ink: #144950;
+  --nx-control-edge: #697780;
+  --nx-phase-ink: #235358;
+  --nx-phase-fill: #eef6f5;
+  --nx-phase-dot: #059e99;
+  --nx-plate-fill: #fffefa;
+  --nx-plate-ink: #1b2b30;
+  --nx-plate-tint: 24%;
+  --nx-cavity: #203239;
+  --nx-metal-hi: #fff;
+  --nx-metal-mid: #d6dcdf;
+  --nx-metal: #aeb8bf;
+  --nx-metal-lo: #839098;
+  --nx-metal-edge: #626e78;
+  --nx-instrument: #12363e;
+  --nx-display-ink: #aefff0;
+  --nx-key: #f5f7f7;
+  --nx-glaze: #ffffff9e;
+  --nx-under: #12233530;
+  --nx-under-soft: #15293814;
+  --nx-bevel:
+    inset 0 2px 1px var(--nx-glaze), inset 0 -2px 0 var(--nx-metal-lo),
+    inset 0 -3px 1px var(--nx-rim-light), inset 1px 0 1px var(--nx-metal-mid),
+    inset -1px 0 1px var(--nx-metal-mid);
+  --nx-shadow-card: 0 1px 1px var(--nx-under), 0 3px 4px var(--nx-under-soft);
+  --nx-polish: linear-gradient(
+    112deg,
+    var(--nx-metal-hi),
+    var(--nx-metal) 6%,
+    var(--nx-metal-hi) 19%,
+    var(--nx-metal-mid) 31%,
+    var(--nx-metal-edge) 47%,
+    var(--nx-metal-hi) 65%,
+    var(--nx-metal) 80%,
+    var(--nx-metal-hi) 96%,
+    var(--nx-metal-lo)
+  );
+  --nx-metal-rim: linear-gradient(
+    163deg,
+    var(--nx-metal-hi) 0%,
+    var(--nx-metal) 16%,
+    var(--nx-metal-hi) 28%,
+    var(--nx-metal-lo) 49%,
+    var(--nx-metal-hi) 67%,
+    var(--nx-metal) 79%,
+    var(--nx-metal-edge) 96%
+  );
+  --nx-ring: conic-gradient(
+    from 25deg,
+    var(--nx-metal-mid),
+    var(--nx-metal-edge) 11%,
+    var(--nx-metal-hi) 24%,
+    var(--nx-metal) 41%,
+    var(--nx-metal-hi) 50%,
+    var(--nx-metal-edge) 61%,
+    var(--nx-metal-hi) 75%,
+    var(--nx-metal-lo) 89%,
+    var(--nx-metal-mid)
+  );
+  --nx-ceramic:
+    linear-gradient(120deg, var(--nx-glaze), transparent 31%),
+    linear-gradient(165deg, var(--nx-hull-top), var(--nx-hull-bottom));
+}
+:root[data-visual-style='nexus'][data-theme='dark'] {
+  --primary-hover: #b9e6e7;
+  --danger: #f0a2b3;
+  --focus: #8ce2df;
+  --presence-offline: #a7bacc;
+  --shadow-color: #04080e6b;
+  --shadow-card-color: #04080e6b;
+  --shadow-popover-color: #03081180;
+  --shadow-dialog-color: #030811a8;
+  --nx-hover-bg: #385362;
+  --nx-hover-ink: #edf5f5;
+  --nx-disabled-ink: #b9c9d4;
+  --nx-disabled-opacity: 0.64;
+  --bg: #0e1620;
+  --surface: #212e3c;
+  --surface-soft: #192532;
+  --text: #eff5fc;
+  --muted: #c2cedb;
+  --line: #526170;
+  --primary: #8de5e5;
+  --primary-soft: #25414a;
+  --nx-grid: #84b5ec11;
+  --nx-grid-dot: #799ebd39;
+
+  --nx-hull-top: #2e3c4b;
+  --nx-hull-bottom: #18232f;
+  --nx-well: #131e2a;
+  --nx-well-tint: 5%;
+  --nx-rim-light: #607080;
+  --nx-rim-shade: #344452;
+  --nx-seam: #465769;
+  --nx-card: #263545;
+  --nx-rule: #475b70;
+  --nx-active: #20444c;
+  --nx-active-ink: #a0eeee;
+  --nx-control-edge: #92a7b9;
+  --nx-phase-ink: #acefef;
+  --nx-phase-fill: #16323a;
+  --nx-phase-dot: #69ebe0;
+  --nx-plate-fill: #283543;
+  --nx-plate-ink: #f6f9ff;
+  --nx-plate-tint: 19%;
+  --nx-cavity: #101c26;
+  --nx-metal-hi: #9aaebe;
+  --nx-metal-mid: #405161;
+  --nx-metal: #2c3b4a;
+  --nx-metal-lo: #1a2834;
+  --nx-metal-edge: #101924;
+  --nx-instrument: #10232c;
+  --nx-display-ink: #96ffed;
+  --nx-key: #233242;
+  --nx-glaze: #b1d6f711;
+  --nx-under: #02080dae;
+  --nx-under-soft: #03081160;
+}
+:root[data-visual-style='nexus'] {
+  & .app-header {
+    background:
+      var(--nx-polish) bottom/100% 2px no-repeat,
+      var(--nx-ceramic);
+    border-color: var(--nx-metal-edge);
+    box-shadow:
+      inset 0 1px var(--nx-rim-light),
+      0 2px 4px var(--nx-under-soft);
+  }
+  & .brand-mark {
+    border: 2px solid transparent;
+    border-radius: var(--radius-card);
+    background:
+      var(--nx-ceramic) padding-box,
+      var(--nx-metal-rim) border-box;
+    box-shadow:
+      0 0 0 1px var(--nx-seam),
+      0 1px 2px var(--nx-under);
+  }
+  & .app-shell {
+    background-color: var(--bg);
+    background-image:
+      radial-gradient(
+        circle at 1px 1px,
+        var(--nx-grid-dot) 0 1px,
+        transparent 1.2px
+      ),
+      linear-gradient(90deg, var(--nx-grid) 1px, transparent 1px),
+      linear-gradient(var(--nx-grid) 1px, transparent 1px);
+    background-size: var(--nx-pitch) var(--nx-pitch);
+  }
+
+  /* Same moulded plate on scrollable panels, tiles and dialogs. Keep
+     content in the shared layout and paint the rim inside its border. */
+  &
+    :is(
+      .workspace-page .panel,
+      .empty-state,
+      .modal:not(.compact-popover),
+      .board-sidebar > .panel,
+      .participants-panel
+    ) {
+    border-color: var(--nx-rim-shade);
+    background: var(--nx-ceramic);
+    box-shadow: var(--nx-bevel), var(--shadow);
+  }
+  & .board-tile {
+    border-inline-color: var(--nx-rim-shade);
+    border-bottom-color: var(--nx-rim-shade);
+    background: var(--nx-ceramic);
+    box-shadow: var(--nx-bevel), var(--shadow);
+  }
+  & .modal:not(.compact-popover) {
+    box-shadow: var(--nx-bevel), var(--shadow-dialog);
+    &::backdrop {
+      background: #0d1b27b3;
+    }
+  }
+  /* The reading fade and sticky actions meet the same solid lower surface. */
+  & .modal.ai-saved-viewer {
+    --ai-viewer-surface: color-mix(
+      in srgb,
+      var(--nx-hull-top) 20%,
+      var(--nx-hull-bottom)
+    );
+    background:
+      linear-gradient(transparent 25%, var(--ai-viewer-surface) 60%),
+      var(--nx-ceramic);
+  }
+  & :is(.dropdown-menu, .compact-popover.modal) {
+    border-color: var(--nx-rim-shade);
+    border-radius: var(--radius-card);
+  }
+  & .workspace-dashboard .filter-card {
+    background:
+      linear-gradient(160deg, var(--nx-glaze), transparent 56%),
+      var(--filter-bg);
+    box-shadow:
+      inset 0 1px var(--nx-glaze),
+      var(--shadow-card);
+    &:has(:checked) {
+      box-shadow:
+        inset 0 0 0 1px var(--filter-ink),
+        inset 0 2px 4px var(--nx-under);
+    }
+  }
+  & .workspace-dashboard .filter-value b {
+    font-family: var(--font-numeric);
+  }
+  & .profile-tabs > [aria-selected='true'] {
+    border-color: var(--primary);
+    box-shadow: inset 0 -1px var(--primary);
+  }
+  & .profile-badges > .status-badge-muted {
+    border-color: var(--nx-control-edge);
+  }
+  & .button.secondary {
+    border-color: var(--nx-control-edge);
+    box-shadow:
+      inset 0 1px var(--nx-glaze),
+      0 1px 1px var(--nx-under-soft);
+    &:not(.active, [aria-expanded='true'], :hover, :disabled) {
+      background-image: linear-gradient(var(--nx-hull-top), var(--nx-key));
+    }
+  }
+  &
+    :is(
+      .choice-trigger,
+      .card-composer,
+      .card-edit-form > textarea,
+      .comment-form input
+    ),
+  &
+    .board-aside
+    :is(.blind-switch, input[type='number'], .input-group > .icon-button) {
+    border-color: var(--nx-control-edge);
+  }
+  & .card-composer {
+    background: var(--nx-card);
+    border-style: solid;
+    margin-inline: var(--space-2);
+    box-shadow: inset 0 1px 3px var(--nx-under-soft);
+  }
+  & .card-composer-actions {
+    border-top: 1px solid var(--line);
+    background: var(--surface-soft);
+  }
+  & .board-toolbar .button.secondary:is(.active, [aria-expanded='true']) {
+    background: var(--nx-active);
+    color: var(--nx-active-ink);
+    box-shadow:
+      inset 0 2px 3px var(--nx-under),
+      0 1px 0 var(--nx-rim-light);
+  }
+  & .board-title-line .phase-status-group .phase-label {
+    gap: 7px;
+    color: var(--nx-phase-ink);
+    background: var(--nx-phase-fill);
+    border: 1px solid
+      color-mix(in srgb, var(--nx-phase-dot) 45%, var(--nx-seam));
+    border-radius: var(--radius-control);
+    box-shadow: inset 0 1px
+      color-mix(in srgb, var(--nx-rim-light) 65%, transparent);
+    &::before {
+      content: '';
+      width: 7px;
+      height: 7px;
+      border-radius: var(--radius-round);
+      background:
+        radial-gradient(circle at 35% 24%, var(--nx-glaze), transparent 45%),
+        var(--nx-phase-dot);
+      box-shadow:
+        inset 0 1px 2px var(--nx-under),
+        0 1px 0 var(--nx-rim-light);
+    }
+  }
+  & .timer-pill:not(.is-warning):not(.is-expired) {
+    color: var(--nx-display-ink);
+    background:
+      linear-gradient(167deg, #ffffff21, transparent 52%), var(--nx-instrument);
+    border-color: #13252a;
+    box-shadow:
+      inset 0 2px 4px #0007,
+      0 1px 0 var(--nx-rim-light),
+      0 0 0 1px var(--nx-metal-lo);
+    & .timer-state-marker {
+      background: var(--nx-instrument);
+      box-shadow: 0 0 0 1px var(--nx-instrument);
+    }
+  }
+  & .timer-value {
+    font: 600 16px/1 var(--font-numeric);
+    font-variant-numeric: tabular-nums;
+    letter-spacing: 0.055em;
+  }
+  & .column-heading .count,
+  & .workspace-title-row > .count {
+    min-width: 30px;
+    min-height: 30px;
+    padding: 0 5px;
+    border: 3px solid transparent;
+    border-radius: var(--radius-pill);
+    font: 600 13px/1 var(--font-numeric);
+    background:
+      linear-gradient(
+          var(--nx-cavity),
+          color-mix(
+            in srgb,
+            var(--nx-cavity) 85%,
+            var(--column-accent, var(--primary))
+          )
+        )
+        padding-box,
+      var(--nx-ring) border-box;
+    color: #f7fffe;
+    box-shadow:
+      inset 0 1px 3px #0008,
+      0 0 0 1px var(--nx-rim-shade),
+      0 2px 2px var(--nx-under);
+  }
+  & .participant-entry .avatar,
+  & .header-actions .avatar {
+    box-shadow:
+      inset 0 1px 1px #fff9,
+      0 0 0 1px var(--nx-seam),
+      0 1px 2px var(--nx-under);
+  }
+  & .board-page:not(.is-presenting) {
+    & .board-heading {
+      padding: 3px 4px 7px;
+    }
+    & .board-heading-title h1 {
+      font-size: 24px;
+      letter-spacing: -0.025em;
+      font-weight: 680;
+    }
+    & :is(.participants-panel, .board-aside) .presentation-panel-heading {
+      min-height: 42px;
+      padding: 1px 2px 9px;
+      border-bottom: 1px solid var(--nx-seam);
+      box-shadow: 0 1px 0
+        color-mix(in srgb, var(--nx-rim-light) 68%, transparent);
+      & h2 {
+        font-size: 14px;
+      }
+    }
+
+    /* A recessed column and the toolbar use the same thin steel edge. */
+    & > .board-toolbar,
+    & .retro-column {
+      position: relative;
+      isolation: isolate;
+      border: 1px solid var(--nx-rim-shade);
+      border-radius: var(--radius-panel);
+      background: var(--nx-metal-rim);
+      box-shadow: inset 0 -1px var(--nx-under);
+      &::before {
+        content: '';
+        position: absolute;
+        pointer-events: none;
+        inset: 1px 1px 2px;
+        z-index: -1;
+        border-radius: calc(var(--radius-panel) - 2px);
+      }
+    }
+    & > .board-toolbar {
+      --radius-panel: 14px;
+      z-index: 4;
+      margin-bottom: 7px;
+      padding: 8px 10px;
+      column-gap: 9px;
+      box-shadow:
+        inset 0 -1px var(--nx-under),
+        0 2px 3px var(--nx-under-soft);
+      &::before {
+        background:
+          linear-gradient(
+            115deg,
+            transparent 11%,
+            var(--nx-glaze) 32%,
+            transparent 46%,
+            var(--nx-glaze) 70%,
+            transparent 87%
+          ),
+          linear-gradient(
+            var(--nx-hull-top),
+            var(--nx-metal-mid) 79%,
+            var(--nx-metal)
+          );
+        box-shadow:
+          inset 0 1px 1px var(--nx-rim-light),
+          inset 0 -2px 3px var(--nx-under-soft);
+      }
+    }
+    & .retro-column[data-color] {
+      padding: 3px 3px 7px;
+      &::before {
+        background: linear-gradient(
+          color-mix(
+            in srgb,
+            var(--column-accent) var(--nx-well-tint),
+            var(--nx-well)
+          ),
+          color-mix(
+            in srgb,
+            var(--column-accent) calc(var(--nx-well-tint) + 2%),
+            var(--nx-well)
+          )
+        );
+        box-shadow:
+          inset 0 1px 5px var(--nx-under),
+          inset 0 -1px 0 var(--nx-rim-light);
+      }
+    }
+    & .column-heading {
+      --nx-plate: color-mix(
+        in srgb,
+        var(--column-accent) var(--nx-plate-tint),
+        var(--nx-plate-fill)
+      );
+      position: relative;
+      min-height: 50px;
+      margin: -1px -1px 5px;
+      padding: 9px 14px 11px 16px;
+      gap: 7px;
+      color: var(--nx-plate-ink);
+      border-radius: calc(var(--radius-panel) - 3px)
+        calc(var(--radius-panel) - 3px) 0 0;
+      background: linear-gradient(
+        color-mix(in srgb, var(--nx-plate) 75%, var(--nx-hull-top)),
+        var(--nx-plate) 70%,
+        color-mix(in srgb, var(--nx-plate) 87%, var(--nx-metal))
+      );
+      box-shadow:
+        inset 0 1px var(--nx-glaze),
+        inset 0 -1px var(--nx-under),
+        0 2px 3px var(--nx-under-soft);
+      &::after {
+        content: '';
+        position: absolute;
+        height: 4px;
+        inset: auto 16px -1px;
+        border-radius: 4px;
+        background:
+          linear-gradient(0deg, transparent 35%, #fff5), var(--column-accent);
+        box-shadow:
+          inset 0 1px 1px var(--nx-under),
+          0 1px 0 var(--nx-rim-light);
+      }
+      & h2 {
+        font-size: 16px;
+        line-height: 1.26;
+        letter-spacing: -0.025em;
+      }
+    }
+    & .column-cards {
+      gap: 10px;
+    }
+  }
+  /* The material follows the card. Presentation and analytics keep their
+     own content layout, and excluded sources keep the muted treatment. */
+  & .retro-card:not(.is-golden-card) > .card-face,
+  & .analytics-source-card:not(.is-excluded) > .card-face {
+    border: 1px solid
+      color-mix(
+        in srgb,
+        var(--nx-rule) 88%,
+        var(--column-accent, var(--nx-rule))
+      );
+    background:
+      linear-gradient(128deg, var(--nx-glaze), transparent 34%), var(--nx-card);
+    box-shadow:
+      inset 0 1px 0 var(--nx-glaze),
+      var(--nx-shadow-card);
+  }
+  &
+    .presentation-root:not(.is-golden-card)
+    > .card-face
+    > .presentation-composer {
+    background: transparent;
+  }
+  & .retro-card:not(.is-golden-card) > .card-face::before,
+  & .analytics-source-card[data-color]:not(.is-excluded) > .card-face::before {
+    content: '';
+    position: absolute;
+    inset: 12px auto auto 0;
+    width: 3px;
+    height: 22px;
+    border-radius: 0 4px 4px 0;
+    background: var(--column-accent);
+    box-shadow: inset 0 1px 1px var(--nx-under);
+    pointer-events: none;
+  }
+
+  /* The drag layer is outside the scroller and mirrors the same card. */
+  & :is(.board-page:not(.is-presenting), .card-motion-layer) {
+    & .retro-card:not(.is-golden-card) > .card-face {
+      --nx-card-start: 13px;
+      --nx-card-end: 10px;
+      --nx-card-bottom: 6px;
+      padding-inline: var(--nx-card-start) var(--nx-card-end);
+      padding-bottom: var(--nx-card-bottom);
+      & > .card-footer {
+        margin: 7px calc(-1 * var(--nx-card-end))
+          calc(-1 * var(--nx-card-bottom)) calc(-1 * var(--nx-card-start));
+        padding: 2px 7px 3px;
+        border-radius: 0 0 calc(var(--radius-card) - 1px)
+          calc(var(--radius-card) - 1px);
+        border-top: 1px solid
+          color-mix(in srgb, var(--nx-rule) 65%, transparent);
+        background: color-mix(in srgb, var(--nx-card) 82%, var(--nx-rule));
+        box-shadow:
+          inset 0 1px var(--nx-glaze),
+          inset 0 -1px 2px var(--nx-under-soft);
+        &:has(~ .comments, ~ .card-children) {
+          border-radius: 0;
+          margin-bottom: 0;
+        }
+        & .card-author-container {
+          margin-inline-start: 2px;
+        }
+        & .card-author-name {
+          color: var(--text-on-soft);
+        }
+        & .card-action.selected {
+          background: var(--nx-active);
+          color: var(--nx-active-ink);
+          box-shadow: inset 0 1px 2px var(--nx-under);
+        }
+      }
+    }
+  }
+  &
+    :is(.board-toolbar, .board-aside)
+    :is(.button.secondary, .icon-button):hover:enabled,
+  & .participant-trigger:hover:enabled,
+  &
+    :is(.board-page:not(.is-presenting), .card-motion-layer)
+    .retro-card:not(.is-golden-card)
+    > .card-face
+    > .card-footer
+    .card-action:hover:enabled {
+    color: var(--nx-hover-ink);
+    background: var(--nx-hover-bg);
+    box-shadow: inset 0 0 0 1px var(--nx-control-edge);
+  }
+  & :is(.board-toolbar, .card-footer) button:focus-visible {
+    outline: 2px solid var(--focus);
+    outline-offset: 2px;
+  }
+  & .board-toolbar :is(.sort-menu, .dropdown-menu) button:focus-visible,
+  & .board-aside .phase-menu button:focus-visible {
+    color: var(--nx-hover-ink);
+    background: var(--nx-hover-bg);
+    outline-offset: -2px;
+  }
+  & :is(.board-aside, .board-toolbar) button:disabled,
+  &
+    .retro-card:not(.is-golden-card)
+    > .card-face
+    > .card-footer
+    button:disabled {
+    color: var(--nx-disabled-ink);
+    opacity: var(--nx-disabled-opacity);
+  }
+  & .board-aside .blind-switch:disabled {
+    opacity: var(--nx-disabled-opacity);
+  }
+}
+@media (min-width: 1101px) {
+  :root[data-visual-style='nexus'] .board-page:not(.is-presenting) {
+    padding: 18px 22px 16px;
+    & .board-body {
+      --sidebar-width: clamp(204px, 16vw, 244px);
+      --board-sidebar-gap: var(--space-3);
+    }
+    & .board-right-content,
+    &
+      .board-right-slot:not(
+        .controls-slot-enter-from,
+        .controls-slot-leave-to
+      ) {
+      width: calc(var(--sidebar-width) + var(--board-sidebar-gap));
+    }
+  }
+}
+@media (max-width: 760px) {
+  :root[data-visual-style='nexus'] {
+    & .board-page:not(.is-presenting) {
+      padding-top: 11px;
+      & .board-heading-title h1 {
+        font-size: 18px;
+      }
+      & > .board-toolbar {
+        margin-bottom: 5px;
+        padding: 6px;
+        gap: 4px;
+      }
+    }
+    & .timer-value {
+      font-size: 14px;
+    }
+  }
+}
+/* Leave room for a three-digit minute value and the vote limit. The sound
+   action moves into the overflow menu only at 360px. */
+@media (max-width: 410px) {
+  :root[data-visual-style='nexus'] .board-page:not(.is-presenting) {
+    & > .board-toolbar {
+      &,
+      & .board-toolbar-actions {
+        gap: 2px;
+      }
+      & .sort-trigger,
+      & .timer-pill {
+        padding-inline: 3px;
+        gap: 2px;
+      }
+      & .timer-value {
+        letter-spacing: normal;
+      }
+    }
+  }
+}
+@media (max-width: 380px) {
+  :root[data-visual-style='nexus'] .board-page:not(.is-presenting) {
+    padding-inline: var(--space-2);
+    & > .board-toolbar {
+      padding-inline: var(--space-1);
+      & .timer-value {
+        font-size: 12px;
+      }
+    }
+  }
+}

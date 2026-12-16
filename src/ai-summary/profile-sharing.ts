@@ -10,7 +10,11 @@ import {
 } from './named-profiles';
 import type { AiSummaryRepository } from './repository';
 import type { RouteResolver } from './route';
-import type { AiProfileType, ProfileRow } from './types';
+import {
+  supportsEmbeddingProvider,
+  type AiProfileType,
+  type ProfileRow,
+} from './types';
 
 export const SUMMARY_SHARING = {
   operation: 'summary',
@@ -309,7 +313,7 @@ export class ProfileSharing {
     if (!routes) throw new AiSummaryError('AI_DISABLED');
     if (
       operation.profileType === 'embedding' &&
-      profile.provider_override?.provider !== 'openai-compatible'
+      !supportsEmbeddingProvider(profile.provider_override?.provider)
     )
       throw new AiSummaryError('AI_PROFILE_TYPE_MISMATCH');
     this.requireReady(profile, routes);

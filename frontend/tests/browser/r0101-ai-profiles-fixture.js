@@ -20,7 +20,14 @@ const anthropicEndpoint = 'https://api.anthropic.com/v1';
 const matchesPath = (path) => (url) =>
   url.pathname === path || url.pathname.startsWith(`${path}/`);
 
-function normalizedRoute(route) {
+function normalizedRoute(route, type) {
+  if (route.provider === 'cloudflare-workers-ai') {
+    const path = type === 'embedding' ? 'v1' : 'run';
+    return {
+      ...route,
+      baseUrl: `https://api.cloudflare.com/client/v4/accounts/${route.accountId}/ai/${path}`,
+    };
+  }
   return {
     ...route,
     baseUrl:
@@ -243,15 +250,21 @@ export async function aiProfilesFixture(
         (id === createdProfileId && !createdCatalogReady)
       )
         return reply({ code: 'AI_CATALOG_UNAVAILABLE' }, 502);
+      const model =
+        current.type === 'embedding'
+          ? {
+              id:
+                current.route.provider === 'cloudflare-workers-ai'
+                  ? '@cf/baai/bge-base-en-v1.5'
+                  : 'synthetic-embed-v1',
+              label: 'Synthetic embedding model',
+            }
+          : {
+              id: 'synthetic-catalog-model',
+              label: 'Synthetic catalog model',
+            };
       return reply({
-        models: [
-          current.type === 'embedding'
-            ? { id: 'synthetic-embed-v1', label: 'Synthetic embedding model' }
-            : {
-                id: 'synthetic-catalog-model',
-                label: 'Synthetic catalog model',
-              },
-        ],
+        models: [model],
         complete: true,
         cached: false,
         profileRevision: current.revision,
@@ -268,7 +281,7 @@ export async function aiProfilesFixture(
     if (method === 'POST' && !id) {
       if (!allowedTransportModes.includes(body.transportMode))
         return reply({ code: 'AI_TRANSPORT_FORBIDDEN' }, 422);
-      const route = normalizedRoute(body.route);
+      const route = normalizedRoute(body.route, body.type);
       const keyConfigured = body.apiKey.operation === 'replace';
       if (requiresKey(route) && !keyConfigured)
         return reply({ code: 'AI_PROFILE_KEY_REQUIRED' }, 422);
@@ -313,7 +326,7 @@ export async function aiProfilesFixture(
       )
         return reply({ code: 'VALIDATION_ERROR' }, 400);
       const { operation } = body.apiKey;
-      const route = normalizedRoute(body.route);
+      const route = normalizedRoute(body.route, current.type);
       if (
         route.provider !== current.route.provider &&
         current.keyConfigured &&
