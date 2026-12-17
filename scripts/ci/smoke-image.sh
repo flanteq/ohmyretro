@@ -15,7 +15,8 @@ mkdir -p "$SMOKE_ARTIFACTS"
 SMOKE_ARTIFACTS=$(cd "$SMOKE_ARTIFACTS" && pwd)
 export SMOKE_RUN_DIR SMOKE_ARTIFACTS
 umask 077
-mkdir -p "$SMOKE_RUN_DIR/config/certs" "$SMOKE_RUN_DIR/tls" "$SMOKE_RUN_DIR/avatars"
+mkdir -p "$SMOKE_RUN_DIR/config/certs" "$SMOKE_RUN_DIR/tls" \
+  "$SMOKE_RUN_DIR/avatars" "$SMOKE_RUN_DIR/backup"
 
 compose() {
   docker compose --env-file /dev/null --project-name "$project" \
@@ -31,12 +32,13 @@ cleanup() {
       printf 'Smoke cleanup failed. Project: %s. Temporary files: %s\n' "$project" "$SMOKE_RUN_DIR" >&2
       exit 1
     fi
-    # The API container may own directories beneath the test avatar bind mount.
+    # The app or CLI may own files beneath the test bind mounts.
     if ! docker run --rm --network none --entrypoint sh \
       --mount "type=bind,source=$SMOKE_RUN_DIR/avatars,target=/smoke-avatars" \
-      "$IMAGE_SMOKE_IMAGE" -ec 'find /smoke-avatars -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +'
+      --mount "type=bind,source=$SMOKE_RUN_DIR/backup,target=/smoke-backup" \
+      "$IMAGE_SMOKE_IMAGE" -ec 'find /smoke-avatars /smoke-backup -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +'
     then
-      printf 'Smoke avatar cleanup failed. Temporary files: %s\n' "$SMOKE_RUN_DIR" >&2
+      printf 'Smoke data cleanup failed. Temporary files: %s\n' "$SMOKE_RUN_DIR" >&2
       exit 1
     fi
   fi
@@ -70,7 +72,7 @@ check_context() {
   exported="$SMOKE_RUN_DIR/context-export"
   mkdir "$context"
   cp .dockerignore "$context"
-  for path in package.json frontend/public/icon.png migrations/001_initial.sql; do
+  for path in package.json frontend/public/icon.png migrations/001_initial.sql scripts/backup/cli.cjs; do
     mkdir -p "$context/$(dirname "$path")"
     printf 'synthetic public build input\n' >"$context/$path"
   done
@@ -79,7 +81,7 @@ check_context() {
     .env .env.local config.yml config.local.yml config/certs/fixture.pem \
     docs-internal/fixture.md static/avatars/fixture.png .work/fixture.log \
     frontend/public/.env.local frontend/public/config.local.yml \
-    scripts/ci/docker-compose.override.yaml
+    scripts/ci/docker-compose.override.yaml scripts/backup/config.yml
   do
     mkdir -p "$context/$(dirname "$path")"
     printf 'synthetic private build input\n' >"$context/$path"
@@ -91,6 +93,7 @@ DOCKERFILE
   [ -f "$exported/context/package.json" ]
   [ -f "$exported/context/frontend/public/icon.png" ]
   [ -f "$exported/context/migrations/001_initial.sql" ]
+  [ -f "$exported/context/scripts/backup/cli.cjs" ]
   if grep -R -l 'synthetic private build input' "$exported/context"; then
     echo 'Private fixture escaped .dockerignore' >&2
     exit 1
@@ -156,12 +159,15 @@ board_id=$(docker run --rm --network none --entrypoint node -i "$IMAGE_SMOKE_IMA
   -e 'process.stdin.on("data", chunk => data += chunk).on("end", () => console.log(JSON.parse(data).boardId)); let data = "";' \
   < "$SMOKE_RUN_DIR/state.json")
 compose exec -T ohmyretro node - close "$board_id" < scripts/ci/smoke-fixture.cjs
+archive=$(compose exec -T ohmyretro backup image-smoke.tar.gz --non-interactive)
+[ "$archive" = image-smoke.tar.gz ]
 
 previous_app=$(compose ps -q ohmyretro)
 compose up --detach --force-recreate --no-deps --wait --wait-timeout 60 ohmyretro
 [ "$(compose ps -q ohmyretro)" != "$previous_app" ]
 assert_image ohmyretro
 compose exec -T ohmyretro node < scripts/ci/image-probe.cjs
+compose exec -T ohmyretro inspect "$archive" --non-interactive
 compose --profile ai up --detach --wait --wait-timeout 60 ai-worker
 assert_image ai-worker
 run_browser after

@@ -29,8 +29,8 @@ preliminary server budget is provided in the
 3. Create an avatar directory **outside the checkout** and specify its absolute
    path as the source of the `/app/static/avatars` bind mount. In the Compose
    example, replace `/absolute/path/to/avatars` with your directory. It must be
-   writable by the container user. Preserve the database and avatars independently
-   of the image.
+   writable by the container user. Create a private host directory for the
+   `/backup` mount. See [backup and recovery](backup_EN.md).
 4. Configure the reverse proxy and start the application:
 
 ```sh
@@ -72,6 +72,10 @@ docker compose --profile ai run --rm --entrypoint node ai-worker \
 Set `ai.analytics.enabled: true` and recreate the API and AI worker. The
 analytics executor and the summary executor share the existing worker service
 and consume separate queues. There is one active analytics job per database.
+
+The Compose example sets `OHMYRETRO_AI_LOG_FORMAT: text` for readable worker
+diagnostics in `docker compose logs ai-worker`. Set the worker's environment
+value to `json` if a log consumer expects structured events.
 
 The API applies migrations; the worker only checks that the required schema
 version is ready. `--force-recreate` ensures both processes read the new
@@ -169,9 +173,8 @@ does not require a new account. An active presentation ends on restart. See the
 Before updating, save the previous version's image and a consistent backup of
 PostgreSQL and the avatar directory. Rolling back the image alone does not undo
 a schema update: verify data restoration and version compatibility in advance.
-For backup and restore, use `pg_dump` and `pg_restore` of the same major version
-as the PostgreSQL server. Utilities in the application image may have a different
-version; having a backup file does not prove it can be restored.
+Use the [administrative backup and restore commands](backup_EN.md) in the
+application image and rehearse a restore on a separate clean installation.
 Do not edit applied files in `migrations/`: the ledger stores their SHA-256 hashes.
 The migrator serializes execution with an advisory lock and applies each file
 in a transaction. Altered history, an unknown partial schema or an ambiguous

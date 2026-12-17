@@ -9,6 +9,7 @@ const {
   safeConfigError,
 } = require('./app-config.cjs');
 const { databaseConfig } = require('./pg-client.cjs');
+const { acquireRuntimeLease } = require('./backup-runtime.cjs');
 
 const hash = (value) => createHash('sha256').update(value).digest('hex');
 const modes = new Set(['inspect', 'import', 'verify', 'cleanup']);
@@ -21,6 +22,7 @@ const safeErrors = new Set([
   'AVATAR_SCHEMA_REQUIRED',
   'AVATAR_MAINTENANCE_LIMIT',
   'AVATAR_VERIFICATION_FAILED',
+  'RUNTIME_RESTORE_IN_PROGRESS',
   'DATABASE_URL_REQUIRED',
   'DATABASE_URL_INVALID',
   'DATABASE_URL_TIMEOUT_OPTIONS_UNSUPPORTED',
@@ -99,7 +101,10 @@ async function run(options) {
     config.options += ' -c default_transaction_read_only=on';
   const pool = new Pool({ ...config, max: 1 });
   pool.on('error', () => {});
+  let release;
   try {
+    if (['import', 'cleanup'].includes(options.mode))
+      release = await acquireRuntimeLease(snapshot);
     const identity = (
       await pool.query(`SELECT current_database() AS database,
         inet_server_addr()::text AS address, inet_server_port() AS port,
@@ -194,7 +199,11 @@ async function run(options) {
     }
     return result;
   } finally {
-    await pool.end();
+    try {
+      await pool.end();
+    } finally {
+      await release?.();
+    }
   }
 }
 

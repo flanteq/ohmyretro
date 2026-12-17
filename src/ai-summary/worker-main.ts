@@ -7,6 +7,7 @@ import {
 import { Pool } from 'pg';
 import { loadConfig, parseConfigArgs } from '../../scripts/app-config.cjs';
 import { databaseConfig } from '../../scripts/pg-client.cjs';
+import { acquireRuntimeLease } from '../../scripts/backup-runtime.cjs';
 import { SessionService } from '../auth/session.service';
 import { SecuritySettings } from '../auth/security.settings';
 import { AiSummaryRepository } from './repository';
@@ -46,7 +47,9 @@ export async function workerMain(
   process.once('SIGTERM', stop);
   process.once('SIGINT', stop);
   signal?.addEventListener('abort', stop, { once: true });
+  let release: (() => Promise<void>) | undefined;
   try {
+    release = await acquireRuntimeLease(config);
     try {
       const files = await loadManifest(resolve(__dirname, '../../migrations'));
       const { rows } = await pool.query<MigrationLedgerRow>(
@@ -103,11 +106,19 @@ export async function workerMain(
     process.removeListener('SIGINT', stop);
     signal?.removeEventListener('abort', stop);
     sessions.onModuleDestroy();
-    await pool.end();
+    try {
+      await pool.end();
+    } finally {
+      await release?.();
+    }
   }
 }
 if (require.main === module)
-  void workerMain().catch(() => {
-    console.error('AI_WORKER_UNAVAILABLE');
+  void workerMain().catch((error: unknown) => {
+    console.error(
+      error instanceof Error && error.message === 'RUNTIME_RESTORE_IN_PROGRESS'
+        ? error.message
+        : 'AI_WORKER_UNAVAILABLE',
+    );
     process.exitCode = 1;
   });

@@ -1,4 +1,4 @@
-import { logAiDiagnostic, responseShape } from './logging';
+import { logAiDiagnostic, responseShape, writeAiWorkerEvent } from './logging';
 import { AI_LIMITS } from './types';
 
 const SECRET = 'SYNTHETIC_PRIVATE_CARD_KEY_HEADER_BODY_URL_ACCOUNT';
@@ -12,6 +12,35 @@ const BASE = {
 };
 describe('allowlisted AI worker diagnostics', () => {
   afterEach(() => jest.restoreAllMocks());
+
+  it('renders summary and analytics events as readable lines in text mode', () => {
+    const info = jest.spyOn(console, 'info').mockImplementation(() => {});
+    const previous = process.env.OHMYRETRO_AI_LOG_FORMAT;
+    process.env.OHMYRETRO_AI_LOG_FORMAT = 'text';
+    try {
+      logAiDiagnostic({ ...BASE, response: { json: 'object', body: SECRET } });
+      writeAiWorkerEvent({
+        event: 'ai_analytics',
+        jobId: BASE.jobId,
+        kind: 'stage',
+        stage: 'embedding',
+        edge: 'start',
+        at: Date.parse('2026-01-01T12:00:00Z'),
+        monotonicMs: 42,
+      });
+      expect(info).toHaveBeenNthCalledWith(
+        1,
+        `[AI summary] Provider response | provider=cloudflare-workers-ai | stage=response | jobId=${BASE.jobId} | duration=12 ms | httpStatus=200 | response: json=object`,
+      );
+      expect(info).toHaveBeenNthCalledWith(
+        2,
+        `[AI analytics] Stage | jobId=${BASE.jobId} | stage=embedding | edge=start | at=2026-01-01T12:00:00.000Z | monotonicMs=42`,
+      );
+    } finally {
+      if (previous === undefined) delete process.env.OHMYRETRO_AI_LOG_FORMAT;
+      else process.env.OHMYRETRO_AI_LOG_FORMAT = previous;
+    }
+  });
   it('rebuilds every level and never logs input/result/errors/headers/route metadata or unknown strings', () => {
     const info = jest.spyOn(console, 'info').mockImplementation(() => {});
     const shape = responseShape(

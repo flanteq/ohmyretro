@@ -94,6 +94,7 @@ and the limits of these estimates.
 
 - [Installation and operation](docs/deployment_EN.md): Docker Compose,
   configuration, HTTPS, storage, upgrades, migrations, and startup checks.
+- [Backup and restore](docs/backup_EN.md): installation archives, recovery and transfers.
 - [Hardware requirements](docs/hardware-requirements_EN.md): verified capacity
   and approximate server specifications.
 - [Development and testing](docs/development_EN.md): running from source,

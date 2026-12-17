@@ -36,6 +36,11 @@
 !scripts/app-path.cjs
 !scripts/app-path.d.cts
 !scripts/avatars.cjs
+!scripts/backup-command
+!scripts/backup-runtime.cjs
+!scripts/backup-runtime.d.cts
+!scripts/backup/
+!scripts/backup/**
 !scripts/migrate.cjs
 !scripts/migrate.d.cts
 !scripts/migrate.sh

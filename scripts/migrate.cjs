@@ -335,17 +335,23 @@ async function main() {
   );
   const analytics = args.length === 1 && args[0] === '--analytics';
   if (args.length && !analytics) throw new Error('MIGRATION_ARGUMENT_INVALID');
-  await runMigrations({
-    config: loadConfig(configPath),
-    analytics,
-    log: console.log,
-  });
+  const config = loadConfig(configPath);
+  const { acquireRuntimeLease } = require('./backup-runtime.cjs');
+  const release = await acquireRuntimeLease(config);
+  try {
+    await runMigrations({ config, analytics, log: console.log });
+  } finally {
+    await release();
+  }
 }
 
 if (require.main === module)
   main().catch((error) => {
     const code =
       safeConfigError(error) ||
+      (error.message === 'RUNTIME_RESTORE_IN_PROGRESS'
+        ? error.message
+        : null) ||
       (ERROR_CODES.has(error.message) ? error.message : 'MIGRATION_FAILED');
     const name = /^\d{3,}_[a-z0-9_]+\.sql$/.test(error.migration || '')
       ? ` ${error.migration}`

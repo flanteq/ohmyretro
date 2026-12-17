@@ -54,6 +54,65 @@ const SHAPE = {
 } as const;
 const USAGE = ['promptTokens', 'completionTokens', 'totalTokens'] as const;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+type LogField = string | number | undefined;
+type LogDetails = Record<string, LogField>;
+type WorkerEvent = Record<string, LogField | LogDetails>;
+
+const SUMMARY_LABELS: Record<string, string> = {
+  ai_attempt_started: 'Attempt started',
+  ai_provider_response: 'Provider response',
+  ai_attempt_finished: 'Attempt finished',
+};
+const ANALYTICS_LABELS: Record<string, string> = {
+  queue: 'Job claimed',
+  stage: 'Stage',
+  cache: 'Embedding cache',
+  request: 'Provider request',
+  failure: 'Job failed',
+};
+
+function displayField(key: string, value: string | number): string {
+  if (typeof value !== 'number') return `${key}=${value}`;
+  if (key === 'at' || key === 'enqueuedAt')
+    return `${key}=${new Date(value).toISOString()}`;
+  if (key === 'durationMs') return `duration=${value} ms`;
+  return `${key}=${value}`;
+}
+
+// Render only diagnostics already selected by the worker, never provider data.
+export function writeAiWorkerEvent(event: WorkerEvent): void {
+  try {
+    if (process.env.OHMYRETRO_AI_LOG_FORMAT !== 'text') {
+      console.info(JSON.stringify(event));
+      return;
+    }
+    const { event: name, kind, ...details } = event;
+    const analytics = name === 'ai_analytics';
+    const area = analytics ? 'AI analytics' : 'AI summary';
+    const labels = analytics ? ANALYTICS_LABELS : SUMMARY_LABELS;
+    const key = analytics ? kind : name;
+    const title = typeof key === 'string' ? labels[key] : undefined;
+    const fields: string[] = [];
+    for (const [key, value] of Object.entries(details)) {
+      if (value === undefined) continue;
+      if (typeof value === 'object') {
+        const nested = Object.entries(value)
+          .filter(
+            (entry): entry is [string, string | number] =>
+              entry[1] !== undefined,
+          )
+          .map(([field, item]) => displayField(field, item));
+        if (nested.length) fields.push(`${key}: ${nested.join(', ')}`);
+      } else {
+        fields.push(displayField(key, value));
+      }
+    }
+    console.info([`[${area}] ${title ?? 'Diagnostic'}`, ...fields].join(' | '));
+  } catch {
+    /* A diagnostic output failure must not change the result of a job. */
+  }
+}
+
 function object(value: unknown): Record<string, unknown> | null {
   return value && typeof value === 'object' && !Array.isArray(value)
     ? (value as Record<string, unknown>)
@@ -91,7 +150,7 @@ export function logAiDiagnostic(input: unknown): void {
       !STAGES.has(value.stage)
     )
       return;
-    const out: Record<string, unknown> = {
+    const out: WorkerEvent = {
       event: value.event,
       provider: value.provider,
       stage: value.stage,
@@ -108,7 +167,7 @@ export function logAiDiagnostic(input: unknown): void {
       out.httpStatus = value.httpStatus;
     const response = object(value.response);
     if (response) {
-      const shape: Record<string, unknown> = {};
+      const shape: LogDetails = {};
       for (const key of Object.keys(SHAPE) as (keyof typeof SHAPE)[]) {
         const field = response[key];
         if (
@@ -121,7 +180,7 @@ export function logAiDiagnostic(input: unknown): void {
         if (integer(response[key], 1000000000)) shape[key] = response[key];
       out.response = shape;
     }
-    console.info(JSON.stringify(out));
+    writeAiWorkerEvent(out);
   } catch {
     /* Best-effort diagnostics never alter execution or expose errors. */
   }

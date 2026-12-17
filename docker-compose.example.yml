@@ -16,11 +16,19 @@ services:
         # Replace this placeholder with an absolute directory outside the checkout.
         source: /absolute/path/to/avatars
         target: /app/static/avatars
+      - type: bind
+        # Create a private directory on the host before enabling backup and restore.
+        source: /absolute/path/to/backup
+        target: /backup
+        bind:
+          create_host_path: false
   ai-worker:
     profiles: [ai]
     image: ohmyretro:local
     entrypoint: [node, dist/ai-summary/worker-main.js]
     command: [--config, /config/config.yml]
+    environment:
+      OHMYRETRO_AI_LOG_FORMAT: text
     depends_on:
       - ohmyretro
     restart: on-failure

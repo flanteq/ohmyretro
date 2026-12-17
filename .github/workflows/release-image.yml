@@ -246,6 +246,8 @@ jobs:
           load: true
           push: false
           tags: ${{ steps.release.outputs.image }}
+          build-args: |
+            OHMYRETRO_BUILD_REVISION=${{ needs.checks.outputs.sha }}
           labels: |
             org.opencontainers.image.source=https://github.com/${{ github.repository }}
             org.opencontainers.image.revision=${{ needs.checks.outputs.sha }}

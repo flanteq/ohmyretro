@@ -30,6 +30,11 @@ services:
         target: /app/static/avatars
         bind:
           create_host_path: false
+      - type: bind
+        source: ${SMOKE_RUN_DIR:?}/backup
+        target: /backup
+        bind:
+          create_host_path: false
     depends_on:
       db:
         condition: service_healthy

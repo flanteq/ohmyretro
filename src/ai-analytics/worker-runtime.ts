@@ -2,6 +2,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { Pool } from 'pg';
 import { databaseConfig } from '../../scripts/pg-client.cjs';
 import type { SessionService } from '../auth/session.service';
+import { writeAiWorkerEvent } from '../ai-summary/logging';
 import type { AiSummaryService } from '../ai-summary/service';
 import type { AppConfig } from '../config/app-config';
 import { AnalyticsVectorCapability } from './capability';
@@ -60,7 +61,7 @@ export async function runAnalyticsWorker(
     const routes = new AnalyticsRoutes(config, summary, sessions, pool);
     const jobs = new AnalyticsJobs(pool, routes.hooks);
     const trace = (jobId: string, event: object) =>
-      console.info(JSON.stringify({ event: 'ai_analytics', jobId, ...event }));
+      writeAiWorkerEvent({ event: 'ai_analytics', jobId, ...event });
     const execute = new AnalyticsExecution(
       pool,
       (job) => routes.executionRoutes(job),

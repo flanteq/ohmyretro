@@ -4,6 +4,17 @@
 
 ## [unreleased]
 
+## [1.5.0]
+
+### Added
+
+- Administrative `backup`, `inspect`, and `restore` commands in the application
+  image for entire installations. See the [backup and recovery guide](docs/backup_EN.md).
+
+### Changed
+
+- The example deployment enables readable diagnostics for the AI worker.
+
 ## [1.4.1]
 
 ### Added

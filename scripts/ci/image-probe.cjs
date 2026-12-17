@@ -239,6 +239,7 @@ async function main() {
       'LICENSE',
       'THIRD_PARTY_NOTICES.md',
       'assets',
+      'build-revision',
       'client-dist',
       'dist',
       'entrypoint.sh',
@@ -250,6 +251,10 @@ async function main() {
       'static',
     ],
     'Unexpected runtime image contents',
+  );
+  assert.match(
+    fs.readFileSync('/app/build-revision', 'utf8').trim(),
+    /^[a-zA-Z0-9._-]{0,128}$/,
   );
   assert.deepEqual(fs.readdirSync('/app/src'), ['i18n']);
   assert.deepEqual(fs.readdirSync('/app/src/i18n'), ['lang']);
